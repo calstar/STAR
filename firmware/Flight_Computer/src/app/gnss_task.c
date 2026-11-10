@@ -4,6 +4,7 @@
 #include "board_time.h"
 #include "board_uart9.h"
 #include "cmsis_os2.h"
+#include "daq_task.h"
 #include "emmc_stm32.h"
 #include "health_task.h"
 #include "main.h"
@@ -39,6 +40,7 @@ static void set_baud(void* ctx, uint32_t baud) {
 
 static void to_emmc(void* ctx, uint8_t type, const void* data, uint8_t len) {
     (void)ctx;
+    daq_record(type, data, len);
     uint32_t t = osKernelGetTickCount();
     (void)emmc_log_append(emmc_stm32_log(), type, t, data, len);
     (void)emmc_log_append(nand_stm32_log(), type, t, data, len); /* backup */

@@ -2,6 +2,7 @@
 
 #include "bringup_task.h"
 #include "cmsis_os2.h"
+#include "daq_task.h"
 #include "emmc_stm32.h"
 #include "gnss_task.h"
 #include "health_task.h"
@@ -54,6 +55,7 @@ bool app_start(void) {
         health_task_set_active(HEALTH_LOG, false);
     }
     ok = start_nand() && ok;
+    ok = daq_task_start() && ok;
     ok = sensors_task_start() && ok;
     ok = gnss_task_start() && ok;
     ok = radio_task_start() && ok;
