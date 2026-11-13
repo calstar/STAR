@@ -1,4 +1,4 @@
-# `diablo_transitions.csv` — the short rows, repaired (pending DAQ team confirmation)
+# `engine_transitions.csv` — the short rows, repaired (pending DAQ team confirmation)
 
 The header declares 21 columns (a label plus 20 states). Until 2026-11-23 ten rows of
 the DAQ's `state_transitions.csv` (`daq-server/config/profiles/default/` and
@@ -42,7 +42,7 @@ and "constrains nothing" is not "allows everything".
 
 ## The actuator table has its own problems
 
-`diablo_actuators.csv` is well-formed (21 cells per row) and is read exactly as
+`engine_actuators.csv` is well-formed (21 cells per row) and is read exactly as
 written. Four cells cannot be what anybody meant:
 
 | state | commands OPEN | why it is wrong |
