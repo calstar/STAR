@@ -24,7 +24,7 @@
 #include "config/LoadActiveBoards.hpp"
 #include "time/BoardClockSync.hpp"
 
-// Board type enum (matches DiabloAvionics / config [boards.*])
+// Board type enum (matches StarAvionics / config [boards.*])
 using BoardType = fsw::config::ActiveBoardKind;
 
 struct BoardConfig {

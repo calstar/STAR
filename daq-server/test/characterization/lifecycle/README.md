@@ -19,7 +19,7 @@ freezes (STYLE S15): the ready lines `[HeartbeatService] Started`, `[StacklightS
 `[ConfigBroadcast] Started`, `[OTAService] Listening on port`, `[Sequencer] Listening on port`,
 `Controller running. PWM gated to FIRE state` (plus a TCP connect to the control port: the line is
 printed when the detached control thread is spawned, before it binds), `[t7_bridge boards.labjack_1]
-Elodin connected, tables registered`, `Listening for DiabloAvionics packets`, `[Cal] Connected to
+Elodin connected, tables registered`, `Listening for StarAvionics packets`, `[Cal] Connected to
 Elodin, registered calibrated VTables, subscribed.`; and the handler lines, matched by
 `Shutting down|Caught signal` and frozen byte for byte, plus the service's final line. Nothing else a
 service prints after the signal is frozen (LEDGER D89): running loops and the db keep logging on

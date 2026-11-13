@@ -836,7 +836,7 @@ def session(r: Run):
 
     t0 = time.monotonic()
     br = r.svc("daq_bridge", "daq_bridge", r.cfg)
-    ok = br.wait_log(r"Listening for DiabloAvionics packets", 20)
+    ok = br.wait_log(r"Listening for StarAvionics packets", 20)
     time.sleep(0.5)
     r.emit(g, f"daq_bridge: ready: {ok}")
     for key in LISTENERS:
@@ -1722,7 +1722,7 @@ def signals(r: Run):
             ["--config", r.cfg, "--adjustments", adj_path] + elodin_cli,
             r"\[Cal\] Connected to Elodin, registered calibrated VTables, subscribed\.",
         ),
-        "daq_bridge": ([r.cfg], r"Listening for DiabloAvionics packets"),
+        "daq_bridge": ([r.cfg], r"Listening for StarAvionics packets"),
         "sequencer_service": (
             ["--config", r.cfg, "--port", str(P["P_SEQ"])],
             r"\[Sequencer\] Listening on port",
