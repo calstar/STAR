@@ -6,13 +6,13 @@
 
 #include <vector>
 
-#include "DiabloPacketUtils.h"
+#include "DaqPacketUtils.h"
 #include "ball_valve_current.h"
 #include "daq-protocol.h"
 
 // The protocol library is not a PlatformIO lib in the native env; compile it in, as
 // test_packet_roundtrip does.
-#include "DiabloPacketUtils.cpp"
+#include "DaqPacketUtils.cpp"
 
 namespace bvc = ball_valve_current;
 

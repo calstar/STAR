@@ -31,7 +31,7 @@ namespace control {
 //  PWM Packet Format (matches combined_gui.py EXACTLY)
 //
 //  Header:  packet_type (u8) = 10
-//           version     (u8) = DIABLO_COMMS_VERSION
+//           version     (u8) = COMMS_VERSION
 //           timestamp   (u32 LE) = ms since epoch & 0xFFFFFFFF
 //  Body:    num_commands (u8)
 //  Per-cmd: actuator_id  (u8)
@@ -67,7 +67,7 @@ bool ControllerService::sendPWMCommand(const PWMTarget& target, float duty_cycle
 
     // ── Header: <BBI> ──────────────────────────────────────────────────
     packet[offset++] = PACKET_TYPE_PWM;  // packet_type = 10
-    packet[offset++] = DIABLO_COMMS_VERSION;
+    packet[offset++] = COMMS_VERSION;
 
     // Timestamp: milliseconds since epoch, truncated to uint32
     auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -138,7 +138,7 @@ bool ControllerService::sendPWMCommands(const PWMTarget& t1, float duty1, const 
     size_t offset = 0;
 
     packet[offset++] = PACKET_TYPE_PWM;
-    packet[offset++] = DIABLO_COMMS_VERSION;
+    packet[offset++] = COMMS_VERSION;
     auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::system_clock::now().time_since_epoch())
                       .count();

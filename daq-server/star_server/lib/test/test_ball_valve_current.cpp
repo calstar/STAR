@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "DiabloPacketUtils.h"
+#include "DaqPacketUtils.h"
 #include "calibration/ValveCommandCurrent.hpp"
 #include "daq-protocol.h"
 

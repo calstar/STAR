@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-#include "DiabloPackets.h"
+#include "DaqPackets.h"
 
 namespace fsw {
 namespace calibration {

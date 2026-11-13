@@ -1,5 +1,5 @@
 // Characterization: the board wire protocol as compiled into daqv2_comms
-// (lib/daq-protocol/src: DiabloEnums.h, DiabloPackets.h, DiabloPacketUtils.{h,cpp}).
+// (lib/daq-protocol/src: DaqEnums.h, DaqPackets.h, DaqPacketUtils.{h,cpp}).
 //
 //   wire_layout.txt     enum numbering, sizeof/alignof/offsetof of every packed wire struct
 //   wire_encode.txt     every create_* with known values, one named field per line; error returns
@@ -46,7 +46,7 @@ constexpr uint32_t kTs = 0x12345678u;
 int do_layout() {
     Out o;
     o.line("# DAQv2 wire protocol layout (lib/daq-protocol/src)");
-    o.line("DIABLO_COMMS_VERSION=" + std::to_string(DIABLO_COMMS_VERSION));
+    o.line("COMMS_VERSION=" + std::to_string(COMMS_VERSION));
     o.line("MAX_SENSORS_PER_BOARD=" + std::to_string(MAX_SENSORS_PER_BOARD));
     o.line("MAX_ACTUATORS_PER_BOARD=" + std::to_string(MAX_ACTUATORS_PER_BOARD));
     o.line("MAX_CHUNKS_PER_PACKET=" + std::to_string(MAX_CHUNKS_PER_PACKET));

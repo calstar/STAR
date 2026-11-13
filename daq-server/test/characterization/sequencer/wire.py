@@ -1,7 +1,7 @@
 """Decode and normalise what reached the capture port. The rules here are the README's N1-N7.
 
-Layouts are ported from lib/daq-protocol/src/DiabloPackets.h (PacketHeader, ActuatorCommandPacket,
-PWMActuatorCommandPacket) and DiabloEnums.h (PacketType). Every packet starts with the 6-byte
+Layouts are ported from lib/daq-protocol/src/DaqPackets.h (PacketHeader, ActuatorCommandPacket,
+PWMActuatorCommandPacket) and DaqEnums.h (PacketType). Every packet starts with the 6-byte
 PacketHeader: u8 packet_type, u8 version, u32 timestamp (LE). Bytes 2..5 are a clock, so they are
 masked everywhere (N1) and the raw hex is printed with them as `........`.
 """

@@ -8,7 +8,7 @@ static void le32(uint8_t* p, uint32_t v) {
 }
 static void header(uint8_t* p, uint8_t type, uint32_t ms) {
     p[0] = type;
-    p[1] = 0; /* DIABLO_COMMS_VERSION */
+    p[1] = 0; /* COMMS_VERSION */
     le32(p + 2, ms);
 }
 static uint16_t channel(uint8_t id) {

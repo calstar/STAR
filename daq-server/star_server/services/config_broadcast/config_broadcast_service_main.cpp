@@ -38,7 +38,7 @@ static inline void store_u32(uint8_t* dst, uint32_t v) {
 #include <string>
 #include <vector>
 
-#include "DiabloPacketUtils.h"
+#include "DaqPacketUtils.h"
 #include "calibration/ValveCommandCurrent.hpp"
 #include "config/Config.hpp"
 #include "daq-protocol.h"

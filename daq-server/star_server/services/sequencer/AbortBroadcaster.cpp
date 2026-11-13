@@ -14,8 +14,8 @@
 #include <thread>
 
 // daqv2comms — PacketHeader + PacketType
-#include "DiabloEnums.h"
-#include "DiabloPackets.h"
+#include "DaqEnums.h"
+#include "DaqPackets.h"
 #include "daq-protocol.h"
 #include "net/DaqInterface.hpp"
 
@@ -90,7 +90,7 @@ void AbortBroadcaster::cancelDoneLocked() {
 void AbortBroadcaster::sendPacket(uint8_t packet_type_byte) {
     daq::PacketHeader hdr{};
     hdr.packet_type = static_cast<daq::PacketType>(packet_type_byte);
-    hdr.version = DIABLO_COMMS_VERSION;
+    hdr.version = COMMS_VERSION;
     hdr.timestamp = host_timestamp_ms();
 
     int sock = socket(AF_INET, SOCK_DGRAM, 0);

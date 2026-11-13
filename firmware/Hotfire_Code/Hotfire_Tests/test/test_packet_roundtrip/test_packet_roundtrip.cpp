@@ -10,12 +10,12 @@
 #include <vector>
 
 // DAQv2-Comms (uses our Arduino.h stub via -I stubs)
-#include "DiabloEnums.h"
-#include "DiabloPacketUtils.h"
-#include "DiabloPackets.h"
+#include "DaqEnums.h"
+#include "DaqPacketUtils.h"
+#include "DaqPackets.h"
 
 // Pull in the implementation
-#include "DiabloPacketUtils.cpp"
+#include "DaqPacketUtils.cpp"
 
 // ---------------------------------------------------------------------------
 // Board Heartbeat
@@ -511,7 +511,7 @@ void test_abort_done_version_matches_other_encoders() {
     uint8_t beat[64];
     TEST_ASSERT_GREATER_THAN(
         0, daq::create_board_heartbeat_packet(hb, 1u, beat, sizeof(beat)));
-    TEST_ASSERT_EQUAL_HEX8(DIABLO_COMMS_VERSION, done[1]);
+    TEST_ASSERT_EQUAL_HEX8(COMMS_VERSION, done[1]);
     TEST_ASSERT_EQUAL_HEX8(beat[1], done[1]);
 }
 
