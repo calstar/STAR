@@ -1,6 +1,6 @@
 # STYLE S8–S14 debate — round 1, advocate C: criticality classes, errors as values
 
-Anchors: 85a02f9a, paths under `daq-server/diablo_server/`.
+Anchors: 85a02f9a, paths under `daq-server/star_server/`.
 
 ## The case
 

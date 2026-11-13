@@ -18,7 +18,7 @@
  * cut to its one notification; statecsv: G8, an idle-mode state-CSV deploy and what the next client
  * is handed (README "The WP6 gap sessions").
  *
- * Run from diablo_server/backend (NODE_PATH there) so `ws` resolves.
+ * Run from star_server/backend (NODE_PATH there) so `ws` resolves.
  */
 import WebSocket from 'ws';
 import * as fs from 'fs';

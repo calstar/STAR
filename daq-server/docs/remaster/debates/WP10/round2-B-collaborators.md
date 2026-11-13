@@ -1,7 +1,7 @@
 # WP10 round 2 — B: rebuttal and revised position
 
 Lines: `backend-remastered` @ b2599617 (C's 4241556b has identical product code: `git diff
---stat` over `diablo_server/` is empty). Paths under `daq-server/diablo_server/`.
+--stat` over `star_server/` is empty). Paths under `daq-server/star_server/`.
 
 ## 1. Against A
 

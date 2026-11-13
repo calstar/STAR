@@ -100,7 +100,7 @@ Parked): `repro_relay_race.sh:8` and `start_manual_no_tmux.sh:5` `PROJECT="/home
 `:15`/`:12` `/home/aidan/.cargo/bin/elodin-db`; `:37`/`:32` `./build/FSW/daq_bridge` (binaries
 build to `build/bin/`); `:22`/`:19` `npm run relay` and `:28`/`:25` `ELODIN_RELAY_URL=ws://localhost:9090`
 (`server.ts` never reads it, BLOAT-MAP §2a); `test_vtable_subscription.js:4`
-`require('../../diablo_server/backend/src/elodin-client.js')` — the source is `elodin-client.ts`
+`require('../../star_server/backend/src/elodin-client.js')` — the source is `elodin-client.ts`
 and the only `.js` was under `dist/` (deleted by WP1), so the script needs tsx, not a path. Hand to
 WP12 with `docs/DEBUGGING_AND_TESTING_SCRIPTS.md` (BLOAT-MAP §7: "relay-era tooling").
 

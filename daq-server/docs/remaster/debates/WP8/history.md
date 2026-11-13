@@ -6,7 +6,7 @@
 > `ConfigFile`, §3-§5, the §6 pass taxonomy and steps, §7 gaps with the first gate classification,
 > §8 risks, the open questions, and the design/cpp2 amendments: §A alternatives A/B/C with
 > "Decision: A, as reviewed", §B stub table, §C walkthroughs. Line numbers in it are
-> `backend-remastered` @ `b2599617`, whose `diablo_server/` is the same blob as at `91ee0bc8`
+> `backend-remastered` @ `b2599617`, whose `star_server/` is the same blob as at `91ee0bc8`
 > (= `main` @ `15b5a0c5`).
 >
 > Overridden by the verdict (`verdict.md` §2-§3, §5), applied in `DESIGN-WP8.md`:
@@ -40,7 +40,7 @@ Design only: nothing here changes a golden, and every observable listed in §6 s
 
 Line numbers are for `backend-remastered` @ b2599617 (product code identical to `main` @ 15b5a0c5;
 only `test_integration.sh`, `.gitignore` and the top `CMakeLists.txt` differ). Paths are relative
-to `daq-server/diablo_server/` unless they start with `test/` or `docs/`. The `packets/` and
+to `daq-server/star_server/` unless they start with `test/` or `docs/`. The `packets/` and
 `elodin/` characterization areas are **not on `backend-remastered` yet**: they are on `queue/C1`
 (f872c788); read them with `git show queue/C1:daq-server/test/characterization/packets/...`.
 
@@ -817,15 +817,15 @@ New defect candidates found while writing this section (report, never fix; for L
 
 Declaration-only stubs, STYLE-S36 doc comments (owns / threads and locks / must not know /
 contract surfaces and their goldens), in `docs/remaster/design-stubs/cpp/` — not under
-`diablo_server/`, in no CMake target:
+`star_server/`, in no CMake target:
 
 | stub | target path | §, pass |
 |---|---|---|
-| `lib/include/service/StopSignals.hpp` | `diablo_server/lib/include/service/StopSignals.hpp` | §2.1, pass 1 |
-| `lib/include/net/UdpSocket.hpp` | `diablo_server/lib/include/net/UdpSocket.hpp` | §2.2, pass 1 |
-| `lib/include/net/TcpCommandServer.hpp` | `diablo_server/lib/include/net/TcpCommandServer.hpp` | §2.3, pass 1 |
-| `lib/include/elodin/SequencerStateFollower.hpp` | `diablo_server/lib/include/elodin/SequencerStateFollower.hpp` | §2.4, pass 1 (name amended) |
-| `lib/include/config/ConfigFile.hpp` | `diablo_server/lib/include/config/ConfigFile.hpp` | §2.5, pass 2 (names amended) |
+| `lib/include/service/StopSignals.hpp` | `star_server/lib/include/service/StopSignals.hpp` | §2.1, pass 1 |
+| `lib/include/net/UdpSocket.hpp` | `star_server/lib/include/net/UdpSocket.hpp` | §2.2, pass 1 |
+| `lib/include/net/TcpCommandServer.hpp` | `star_server/lib/include/net/TcpCommandServer.hpp` | §2.3, pass 1 |
+| `lib/include/elodin/SequencerStateFollower.hpp` | `star_server/lib/include/elodin/SequencerStateFollower.hpp` | §2.4, pass 1 (name amended) |
+| `lib/include/config/ConfigFile.hpp` | `star_server/lib/include/config/ConfigFile.hpp` | §2.5, pass 2 (names amended) |
 
 Signatures are §2's, with the amended names. Each stub restates the rules of §7.3 that keep the
 config harness byte-identical: no identifier `main`, nothing at static initialisation (STYLE-S26).

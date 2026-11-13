@@ -18,7 +18,7 @@ cd "$SRC"
 
 routes() { grep -ohE "url\.pathname( === '[^']+'|\.startsWith\('[^']+'\))( && req\.method === '[A-Z]+')?" "$@" | sort; }
 old=$(mktemp)
-git -C "$ROOT" show "$REV:daq-server/diablo_server/backend/src/api-server.ts" > "$old"
+git -C "$ROOT" show "$REV:daq-server/star_server/backend/src/api-server.ts" > "$old"
 if ! diff <(routes "$old") <(routes api-server.ts api/*.ts 2>/dev/null); then echo "BAD route table"; rc=1; fi
 rm -f "$old"
 

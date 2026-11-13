@@ -22,9 +22,9 @@ calibration-save walkthrough — is preserved verbatim in
 [`debates/WP9/history.md`](debates/WP9/history.md).
 
 **Baseline.** Every line number below is from `git show backend-remastered:daq-server/<path>` at
-`backend-remastered` @ **`e5e257cc`**, whose `diablo_server/` is byte-identical to `main` @
+`backend-remastered` @ **`e5e257cc`**, whose `star_server/` is byte-identical to `main` @
 `15b5a0c5` (and to `b2599617`, the reviewed note's anchor). Paths are relative to
-`daq-server/diablo_server/` unless they start with `test/`, `docs/` or `lib/CMakeLists.txt`;
+`daq-server/star_server/` unless they start with `test/`, `docs/` or `lib/CMakeLists.txt`;
 harness files are under `test/characterization/`: `service_run.py`, `run.sh`, `check_golden.sh`,
 `golden/stack.txt` and `calibration/CMakeLists.txt` under its `calibration/`, `lifecycle.py` under
 its `lifecycle/` (`test/characterization/lifecycle/lifecycle.py`), `gate.sh`,
@@ -44,7 +44,7 @@ queue WP9 after it.
 
 **Scope.** WP3 → WP8 → **WP9** → WP10. WP9 edits `services/calibration/calibration_main.cpp`,
 creates the TUs of §2 beside it, and edits `services/CMakeLists.txt:45`. `lib/` is untouched
-(`git diff --stat backend-remastered...HEAD -- diablo_server/lib` empty is a check). No harness
+(`git diff --stat backend-remastered...HEAD -- star_server/lib` empty is a check). No harness
 file is re-pointed; a harness diff in a WP9 package is a review stop.
 
 **Rules applied:** D5, D12(e), D17, D18/D20, D22 and the LEDGER WP9 row (no arithmetic
@@ -425,8 +425,8 @@ bash test/characterization/with_stack_lock.sh \
 # `#include "Conversions.hpp"` etc. would otherwise add their file names; D58) — same filter pre
 # and post. The comment strip is safe here: no string literal in the file contains `//` or `*/`.
 strip() { perl -0777 -pe 's{//[^\n]*|/\*.*?\*/}{}gs' "$@" | grep -v '^#include'; }
-strip diablo_server/services/calibration/calibration_main.cpp | grep -o '"\([^"\\]\|\\.\)*"' | sort > /tmp/wp9-literals-pre.txt
-strip diablo_server/services/calibration/calibration_main.cpp | grep -oE '[0-9]+\.[0-9]+([eE][-+]?[0-9]+)?' | sort > /tmp/wp9-floats-pre.txt
+strip star_server/services/calibration/calibration_main.cpp | grep -o '"\([^"\\]\|\\.\)*"' | sort > /tmp/wp9-literals-pre.txt
+strip star_server/services/calibration/calibration_main.cpp | grep -oE '[0-9]+\.[0-9]+([eE][-+]?[0-9]+)?' | sort > /tmp/wp9-floats-pre.txt
 nm -C --undefined-only build-wp9/bin/calibration_service | sort > /tmp/wp9-undef-pre.txt
 nm -C --defined-only build-wp9/bin/calibration_service | sort > /tmp/wp9-def-pre.txt
 objdump -d build-wp9/bin/calibration_service > /tmp/wp9-asm-pre.txt
@@ -657,7 +657,7 @@ Release; the lib is `SHARED` (`lib/CMakeLists.txt:45`) and the service is one TU
   `grep | sed | sort -u` over `/logs/build.log` of the pre run and of the post run (Release,
   gcc-12; the pre copy kept aside, §6.1's Linux block), and the two sets must be equal —
   `-Wunused-function` from a header `static` is what this would show.
-- **(g) Lib diff empty.** `git diff --stat backend-remastered...HEAD -- diablo_server/lib`.
+- **(g) Lib diff empty.** `git diff --stat backend-remastered...HEAD -- star_server/lib`.
 - **(h) Prefix-strip moved-code diff — macOS only** (the Linux export has no `.git`,
   `linux_gate.sh:45`; the Linux leg's evidence is (a)-(d) and (f)). In a scratch copy of the WP9
   tip (`git worktree add /tmp/wp9-strip HEAD`), from its `daq-server/`, strip the prefixes in the
@@ -666,9 +666,9 @@ Release; the lib is `SHARED` (`lib/CMakeLists.txt:45`) and the service is one TU
   (D69):
   ```
   perl -pi -e 's/\b(ctx|stream)\.//g; s/\(ctx, /(/g; s/\(ctx\)/()/g; s/, stream\b//g' \
-    diablo_server/services/calibration/*.hpp diablo_server/services/calibration/*.cpp
+    star_server/services/calibration/*.hpp star_server/services/calibration/*.cpp
   git diff -M --color-moved=dimmed-zebra --color-moved-ws=allow-indentation-change \
-    $(git merge-base backend-remastered HEAD) -- diablo_server/services/calibration
+    $(git merge-base backend-remastered HEAD) -- star_server/services/calibration
   ```
   `perl -pi -e`, not `sed`: the same four expressions and `\b` behave identically on macOS and
   Linux, where BSD sed has no `\b` and GNU sed's `-i` differs. The second and third expressions

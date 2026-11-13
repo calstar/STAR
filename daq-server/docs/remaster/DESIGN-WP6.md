@@ -1,14 +1,14 @@
-# DESIGN-WP6 — split `diablo_server/backend/src/server.ts`
+# DESIGN-WP6 — split `star_server/backend/src/server.ts`
 
 The WP6 design as decided (LEDGER D39, D40, D42-D44, D48, and the simplicity rulings of D49 and
 D51). It says what an implementer must do and why. Design only: nothing here has been executed.
-Paths are relative to `daq-server/diablo_server/backend/src/` unless stated. How the design got
+Paths are relative to `daq-server/star_server/backend/src/` unless stated. How the design got
 here — the amendments A1-A10, struck text, superseded baselines and checks, the debate, the
 alternatives, the walkthroughs — is in `debates/WP6/history.md`.
 
 **Baseline.** Line numbers are `server.ts` on `backend-remastered` @ `bcb96252` (blob `646524ff`,
 1885 lines; the same blob as at `b2599617`), re-verified against
-`git show backend-remastered:daq-server/diablo_server/backend/src/server.ts`. WP6 runs after
+`git show backend-remastered:daq-server/star_server/backend/src/server.ts`. WP6 runs after
 WP5, which moves `server.ts:1409-1467` out (`sendToActuatorService` becomes `sendToSequencer` in
 `sequencer-client.ts`, which owns `SEQUENCER_PORT`; the dead `sendToControllerService` is
 deleted), renames `legacy/` → `state-csv/` and adds `boardSlot()` to `sensor-config.ts`. Lines
@@ -17,7 +17,7 @@ symbol names; use line numbers only to orient.** Below, `sendToSequencer` and `s
 the post-WP5 names.
 
 **Prerequisites.** C1 and WP5 merged on `backend-remastered`; `npx tsc --noEmit` in
-`diablo_server/backend/` is a merge-gate step (D40); the gaps of §7 that guard a step exist
+`star_server/backend/` is a merge-gate step (D40); the gaps of §7 that guard a step exist
 before it.
 
 **Contract (frozen, D5/D17):** everything in §6.5, plus TCP :9998 command lines and reply
@@ -408,9 +408,9 @@ reading imported bindings), `applyDeployedConfigChange` (body verbatim with 852-
 
 **Every step-1 and step-2 commit** (no ports, no stack lock):
 
-1. `npx tsc --noEmit` in `diablo_server/backend/` — exit 0 (D40).
+1. `npx tsc --noEmit` in `star_server/backend/` — exit 0 (D40).
 2. Backend `npm test`: no failure outside `test/characterization/baseline_vitest_failures.txt`.
-3. Cycle grep, in `diablo_server/backend/` — both print nothing (`ws-connection` is the one
+3. Cycle grep, in `star_server/backend/` — both print nothing (`ws-connection` is the one
    importer of `commands`; nothing imports `ws-connection` or `ingest`; no `api` edge):
    `grep -lE "from '\./(ws-connection|ingest)\.js'|from '\.\./(api-server\.js|api/)" src/server/*.ts` and
    `grep -lE "from '\./commands\.js'" src/server/*.ts | grep -v '/ws-connection\.ts$'`
@@ -425,13 +425,13 @@ reading imported bindings), `applyDeployedConfigChange` (body verbatim with 852-
    under 1 s and writes nothing:
 
    ```bash
-   cd diablo_server/backend
+   cd star_server/backend
    ESB=$PWD/node_modules/.bin/esbuild
    order() { "$ESB" src/server.ts --bundle --platform=node --format=esm --packages=external \
      --log-level=error | grep -E '^// (src|\.\./)' \
      | awk '{last[$2]=NR; o[NR]=$2} END{for(i=1;i<=NR;i++) if(last[o[i]]==i) print o[i]}'; }
    order > /tmp/order-after.txt
-   # the same in a scratch checkout of the parent (ln -s "$PWD/node_modules" <scratch>/daq-server/diablo_server/backend/node_modules) → /tmp/order-before.txt
+   # the same in a scratch checkout of the parent (ln -s "$PWD/node_modules" <scratch>/daq-server/star_server/backend/node_modules) → /tmp/order-before.txt
    diff <(grep -v '^src/server/' /tmp/order-before.txt) <(grep -v '^src/server/' /tmp/order-after.txt)   # prints nothing
    ```
 
@@ -444,7 +444,7 @@ order). Extract every top-level startup statement of `server.ts` and diff it aga
 column, top to bottom (a hand-written list, not a stored file):
 
 ```bash
-cd diablo_server/backend/src
+cd star_server/backend/src
 grep -E "^(setInterval\(|elodin\.on\('|wss\.on\('|(init|load|reload|start)[A-Za-z]*\(|attachWebSocketServer\(|video\.start\(|httpServer\.(on|listen)\(|process\.on\()" server.ts \
   | sed -E 's/ *\{.*$//'
 ```
@@ -467,7 +467,7 @@ under the stack lock, within AGENT-RULES rule 7's hold limit (split across holds
 G11 and G12 are WP6's own scripts, not C0 packages (D48(3)).
 
 **Review** with `git diff --color-moved=dimmed-zebra --color-moved-ws=allow-indentation-change
-backend-remastered -- diablo_server/backend/src`: in step 1 every non-dimmed line must be an import
+backend-remastered -- star_server/backend/src`: in step 1 every non-dimmed line must be an import
 (including an R1a bare import), an `export` keyword, a function wrapper for a former inline arrow, a
 setter from §6.2, the `startTimeMs: 0` initialiser and `initStats()` (commit 1.2), a top-level
 initialiser split into an `export let` declaration and its assignment inside an
@@ -702,7 +702,7 @@ WP7's modules beside them. They are imported by nothing and excluded from the pr
 
 ```bash
 cd daq-server/docs/remaster/design-stubs/ts
-npx --prefix ../../../../diablo_server/backend tsc --noEmit -p .    # exit 0
+npx --prefix ../../../../star_server/backend tsc --noEmit -p .    # exit 0
 ```
 
 **The stubs are frozen as of D49 and are not maintained once step 1 starts.** They were cut back

@@ -29,7 +29,7 @@ service log), `CHAR_CAPTURE_ONLY=<file>` (save the raw capture, skip the compari
 ## What runs
 
 `sim/board_simulator.py --low-noise --skip-startup` → `daq_bridge` → `elodin-db` →
-`calibration_service` → `diablo_server/backend/src/server.ts` (the thin backend; production's
+`calibration_service` → `star_server/backend/src/server.ts` (the thin backend; production's
 `sensor-backend.service` runs the same file via `npm run dev` with `SESSION_SERVICE_MODE=systemd`)
 → WebSocket + HTTP on one port. `sequencer_service` sits behind the backend's command path (TCP).
 Start order is production's (the one `lifecycle/` freezes) — DB, sequencer, bridge, calibration,
@@ -61,12 +61,12 @@ at all, which would freeze a dead pipeline.
   `config/*.csv` paths, with the CSVs copied beside it. It is also the backend's `CONFIG_PATH`, so
   `profiles/`, `.active_profile`, `countdown_state.json`, `session_state.json` and `video.json`
   all land beside it.
-- `srv/` — **the backend runs from a copy of its own source** (`srv/diablo_server/backend/src`,
+- `srv/` — **the backend runs from a copy of its own source** (`srv/star_server/backend/src`,
   `package.json`, `shared/`; `node_modules` and the build dir symlinked), laid out like
   `daq-server/`. Everything the backend resolves relative to its own file then lands in the
   fixture, not the checkout: the state-CSV loaders (`srv/../config` — the fixture's), the
   state-script checker (`srv/build`). The source is copied unchanged at every run, so an edit to
-  `diablo_server/backend/src` is what runs. `/api/cubic_calibration` reads the fixture's store
+  `star_server/backend/src` is what runs. `/api/cubic_calibration` reads the fixture's store
   through `DAQ_CALIBRATIONS_DIR`. The backend's legacy PT store (`calibration.ts`,
   `daq-server/calibration/*.json`) was deleted (C3-2); pt and nocal now start the backend the
   same way, and nocal is kept as the session with no PT calibration anywhere.

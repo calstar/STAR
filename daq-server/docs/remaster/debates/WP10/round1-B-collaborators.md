@@ -1,7 +1,7 @@
 # WP10 round 1 — B: collaborator objects
 
 Advocate B. Lines are `backend-remastered` @ b2599617 (product = `main` @ 15b5a0c5), paths under
-`daq-server/diablo_server/`.
+`daq-server/star_server/`.
 
 ## Position
 

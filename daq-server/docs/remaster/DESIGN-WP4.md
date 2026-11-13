@@ -22,7 +22,7 @@ WP1 and WP2 land first (Phase 3 order WP1 → WP2 → WP4): `build-ci/` and
 and `legacy/utl/db.hpp`).
 
 **Method (every file below).** `git grep -n -I -F -e <stem> backend-remastered -- . ':!daq-server/node_modules'
-':!daq-server/.cache' ':!daq-server/diablo_server/backend/dist' ':!daq-server/docs/remaster'`,
+':!daq-server/.cache' ':!daq-server/star_server/backend/dist' ':!daq-server/docs/remaster'`,
 over the **whole repo** (root `scripts/`, `setup.sh`, `format.sh`, `.github/workflows/*`,
 `SETUP.md`, `docker-compose.yml`, `deploy/systemd/*.service`, `dev.sh`, every README). Hits in the
 file itself and in other files this note deletes are omitted from the tables. Read-only: nothing
@@ -42,7 +42,7 @@ superseded probes (§1.3), the orphan `test_stacklight.sh` (§3, D68) and the Py
 
 Every launcher below starts the Elodin relay (`npm run relay`), the Python calibration sidecar
 (`tools/calibration/calibration_server.py`, which cannot import — BLOAT-MAP defect 1) or
-`src/server-legacy.ts` (not in the tree: `git ls-files diablo_server/backend/src/server-legacy.ts`
+`src/server-legacy.ts` (not in the tree: `git ls-files star_server/backend/src/server-legacy.ts`
 is empty), and passes `--relay-host/--relay-port` that `calibration_main.cpp:603-613` does not parse.
 
 | file | lines | what it launches | references outside the deleted set |
@@ -92,7 +92,7 @@ same things, and the characterization areas freeze the bytes (`packets/`, `pipel
 | `test/capture_raw_packets.py` | 80 | none |
 | `test/send_sensor_config_manual.py` | 71 | none (its own usage line says `scripts/test/…`) |
 | `test/test_udp_receive.py` | 44 | none |
-| `test/ws_rate_probe.ts` | 96 | none (`:11-15` documents running it by hand from `diablo_server/backend`) |
+| `test/ws_rate_probe.ts` | 96 | none (`:11-15` documents running it by hand from `star_server/backend`) |
 
 ### 1.4 `archive/legacy/python-services/data_logger_service.py`
 
@@ -147,7 +147,7 @@ any touched range.
 
 ### 2.2 `deploy/startup/stop_tmux.sh` — one line
 
-Delete 35 (`pkill -f "${REPO_ROOT}/diablo_server/backend.*server-legacy\.ts"`). **Keep 36**
+Delete 35 (`pkill -f "${REPO_ROOT}/star_server/backend.*server-legacy\.ts"`). **Keep 36**
 (`elodin-relay\.ts`): `elodin-relay.ts` and `npm run relay` are Parked (LEDGER), and
 `tools/postprocessing/replay_past_db.sh:99` (live dev, parked tree) still runs `npm run relay`, so
 the stop script must still stop it. Keep 40 (`calibration_server.py`: the sidecar is under parked
@@ -300,7 +300,7 @@ edits the same file, and the check's `sed` addresses are the parent's line numbe
 | `test/test_duplicate_subscription.ts` — **untouched, including its stale `scripts/test/` usage comment** (12-16) | the only C6-2 reproducer (D42(e)); run by `test/characterization/lifecycle/lifecycle.py:1182-1195` from `stack.BACKEND_DIR`, output frozen in `lifecycle/golden/dupsub.txt` |
 | `test/ws_data_flow_test.ts` (the `IS_THIN` branches, `--backend` default `'legacy'` at 41, the `server-legacy.ts` label at 3728) | the oracle; BLOAT-MAP §4 "do not refactor"; Parked |
 | `archive/legacy/python-services/{heartbeat_service,config_broadcast_service,config_packet_builder}.py` | fallbacks: `sensor-heartbeat.service:12`, `sensor-config-broadcast.service:12`, `start_tmux_dev.sh:274,280,371`, `test_integration.sh:821-824`; `config_packet_builder` imported at `config_broadcast_service.py:41` |
-| `diablo_server/backend/src/elodin-relay.ts`, `package.json` `relay`, `stop_tmux.sh:36` | Parked; `tools/postprocessing/replay_past_db.sh:99` runs it |
+| `star_server/backend/src/elodin-relay.ts`, `package.json` `relay`, `stop_tmux.sh:36` | Parked; `tools/postprocessing/replay_past_db.sh:99` runs it |
 | `backend/package.json` `main`/`start` | Parked |
 | `test/test_udp_simple.py`, `scripts/test_udp.py`, `deploy/setup/*`, `tools/**` | Parked (operator fix scripts / operator GUIs) |
 | `test_integration.sh` H1 park/restore (85, 185-189, 913), H2 startup board + `[Config] ERROR` guard, the alias block (239-262, §7 Q1), every log line a harness reads (S15) | merged harness fixes; the gate fails on a dirty tracked file |

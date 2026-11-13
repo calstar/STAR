@@ -1,7 +1,7 @@
 /**
  * Characterization dump of the TypeScript config loaders (area "config"). Run by check.sh as
  *
- *   cd diablo_server/backend && npx tsx <this file>
+ *   cd star_server/backend && npx tsx <this file>
  *
  * with CONFIG_PATH / DAQ_CALIBRATIONS_DIR / VIDEO_CONFIG_PATH pointing into a scratch copy of
  * config/, because several of these loaders write (getConfigPath self-heals config.toml, the
@@ -32,7 +32,7 @@ import {
   t7Channels,
   t7RoleClashes,
   validateConfigForRun,
-} from '../../../diablo_server/shared/config-validation.js';
+} from '../../../star_server/shared/config-validation.js';
 import {
   checkScriptNames,
   isValidScriptFilename,
@@ -41,16 +41,16 @@ import {
   scanScriptNames,
   slugify,
   type ScriptNameTables,
-} from '../../../diablo_server/shared/state-script-names.js';
-import { caretContext, tokenize } from '../../../diablo_server/shared/state-script-tokens.js';
-import { completionsAt } from '../../../diablo_server/shared/state-script-complete.js';
+} from '../../../star_server/shared/state-script-names.js';
+import { caretContext, tokenize } from '../../../star_server/shared/state-script-tokens.js';
+import { completionsAt } from '../../../star_server/shared/state-script-complete.js';
 import {
   applyCalibrationModelDefaults,
   getConfigPath,
   readConfig,
   setRunningConfigPath,
   writeConfig,
-} from '../../../diablo_server/backend/src/routes/config.js';
+} from '../../../star_server/backend/src/routes/config.js';
 import {
   getActiveProfileName,
   isStateCsvName,
@@ -62,12 +62,12 @@ import {
   readStateScript,
   setActiveProfileName,
   undeployedChanges,
-} from '../../../diablo_server/backend/src/routes/config-profiles.js';
+} from '../../../star_server/backend/src/routes/config-profiles.js';
 import {
   assertValidProfileName,
   listCalibrationProfiles,
-} from '../../../diablo_server/backend/src/routes/calibration-profiles.js';
-import { validateActiveProfile } from '../../../diablo_server/backend/src/config-validation.js';
+} from '../../../star_server/backend/src/routes/calibration-profiles.js';
+import { validateActiveProfile } from '../../../star_server/backend/src/config-validation.js';
 import {
   hpBoardNumbers,
   isCurrentLoopBoard,
@@ -77,9 +77,9 @@ import {
   loadSensorRoleMap,
   loadTcBoardConfig,
   t7CalFields,
-} from '../../../diablo_server/backend/src/sensor-config.js';
-import { applyControllerDefaults } from '../../../diablo_server/backend/src/controller-config.js';
-import { loadVideoConfig, validateVideoConfig } from '../../../diablo_server/backend/src/video/config.js';
+} from '../../../star_server/backend/src/sensor-config.js';
+import { applyControllerDefaults } from '../../../star_server/backend/src/controller-config.js';
+import { loadVideoConfig, validateVideoConfig } from '../../../star_server/backend/src/video/config.js';
 
 const HERE = process.env.CHAR_CFG_HERE!;
 const WORK = process.env.CHAR_CFG_WORK!;

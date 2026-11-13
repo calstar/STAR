@@ -1,4 +1,4 @@
-// Characterization: the server-side message types in diablo_server/transport/include/comms/**
+// Characterization: the server-side message types in star_server/transport/include/comms/**
 // (every `using X = CommsMessage<...>`), the Elodin TABLE frame ElodinClient::serialize_msg wraps
 // them in, the host-side sample structs in protocol/EncryptedFrame.hpp, the Elodin header and id
 // hashes in ElodinProtocol.hpp, and fsw/BoardTypeWire.hpp. Golden: comms_messages.txt.

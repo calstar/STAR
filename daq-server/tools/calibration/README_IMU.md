@@ -58,7 +58,7 @@ Each calibration produces:
 
 ## Integration with FSW
 
-The C++ `IMUCalibration` class (`diablo_server/lib/include/calibration/IMUCalibration.hpp`) was
+The C++ `IMUCalibration` class (`star_server/lib/include/calibration/IMUCalibration.hpp`) was
 deleted in WP2: it was commented out of the build and did not compile. There is no
 C++ loader for these JSON files today.
 

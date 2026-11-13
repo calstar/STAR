@@ -6,7 +6,7 @@ the path from a measurement to a valve command, and to an abort; what that says 
 and the WP8/WP10 designs.
 
 Anchors are on `backend-remastered` @ `85a02f9a` (product code = `main` @ `15b5a0c5`); paths are
-relative to `daq-server/diablo_server/` unless they start with `firmware/` or `docs/`.
+relative to `daq-server/star_server/` unless they start with `firmware/` or `docs/`.
 
 **Verdict up front.** None of the five ideas below is a behaviour-preserving remaster change: every
 one of them, applied to code, moves a frozen golden (D5) or fixes a frozen defect (C4-1, C4-3, C1-9,

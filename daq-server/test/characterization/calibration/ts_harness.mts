@@ -1,7 +1,7 @@
 /**
  * Golden-master harness for the backend's calibration TypeScript (test-only).
  *
- *   cd diablo_server/backend && npx tsx ../../test/characterization/calibration/ts_harness.mts <fixtures>
+ *   cd star_server/backend && npx tsx ../../test/characterization/calibration/ts_harness.mts <fixtures>
  *
  * Freezes calibration-handler.ts, lc-tare.ts, ball-valve-cal.ts and routes/calibration-profiles.ts.
  * Every file they read or write is under a private temp dir (DAQ_CALIBRATIONS_DIR,
@@ -88,10 +88,10 @@ const dumpFile = (label: string, file: string) => {
   out.push(`--- end ${label} ---`);
 };
 
-const handler = await import('../../../diablo_server/backend/src/calibration-handler.ts');
-const tare = await import('../../../diablo_server/backend/src/lc-tare.ts');
-const bv = await import('../../../diablo_server/backend/src/ball-valve-cal.ts');
-const prof = await import('../../../diablo_server/backend/src/routes/calibration-profiles.ts');
+const handler = await import('../../../star_server/backend/src/calibration-handler.ts');
+const tare = await import('../../../star_server/backend/src/lc-tare.ts');
+const bv = await import('../../../star_server/backend/src/ball-valve-cal.ts');
+const prof = await import('../../../star_server/backend/src/routes/calibration-profiles.ts');
 
 // ── calibration-handler.ts ──────────────────────────────────────────────────────────────────────
 section('calibration-handler.ts');

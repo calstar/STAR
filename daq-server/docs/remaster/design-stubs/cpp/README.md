@@ -3,7 +3,7 @@
 Declaration-only headers for every **new** C++ header the decided designs of WP3, WP8, WP9 and
 WP10 introduce. They are review material, not code: nothing here is compiled, no CMake target lists this
 directory, and no product file includes it. Each stub's path mirrors its target under
-`daq-server/diablo_server/` (e.g. `lib/include/net/TcpCommandServer.hpp` → `diablo_server/lib/include/net/TcpCommandServer.hpp`).
+`daq-server/star_server/` (e.g. `lib/include/net/TcpCommandServer.hpp` → `star_server/lib/include/net/TcpCommandServer.hpp`).
 
 Every stub opens with the STYLE-S36 doc comment: what it owns, which threads call in and under
 which lock, what it must not know, and the contract surfaces it touches with the golden that

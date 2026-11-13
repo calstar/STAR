@@ -7,10 +7,10 @@ replaced). How it got here — the deepened note with its alternatives A/B/C, th
 the dropped `table_id_for` (§2.5 there) and the closed questions — is preserved verbatim in
 [`debates/WP3/history.md`](debates/WP3/history.md). Where the two disagree, this note wins.
 
-**Baseline.** WP3 runs **after WP2**, so product code (`diablo_server/`, `archive/`) is read from
+**Baseline.** WP3 runs **after WP2**, so product code (`star_server/`, `archive/`) is read from
 the WP2 tree, `wp/WP2-dead-cpp` @ **`4cc0b2e4`**; everything else (`test/`, `githooks/`, root
 `format.sh`, the CI yml, these docs) from `backend-remastered` @ **`3b618ab6`** (whose
-`diablo_server/` is `b2599617`'s = `main` @ `15b5a0c5`). Every line this note cites is the same
+`star_server/` is `b2599617`'s = `main` @ `15b5a0c5`). Every line this note cites is the same
 on the two branches except in `lib/CMakeLists.txt` (WP2 drops the `IMUCalibration` comment at 42,
 so lines after 41 are one lower), `flash/dependencies.txt` (WP2 deletes the seven dead-binary
 lines above the `PressureStateMachine` comment, so that line is 23 on WP2 and 30 on BR) and
@@ -20,7 +20,7 @@ WP2 branched) and `linux/linux_gate.sh` (BR gained a line at 46);
 branches only below the lines cited (WP2 removes the uWebSockets block at 85-100; BR's harness file
 has `TIMEOUT 120` at 47). Where a number differs it is given as **WP2 / BR**. Re-anchor with the
 `grep -n` anchors given; names, not numbers, are the contract. Paths are relative to
-`daq-server/diablo_server/` unless they start with `test/`, `archive/`, `githooks/`, `docs/`,
+`daq-server/star_server/` unless they start with `test/`, `archive/`, `githooks/`, `docs/`,
 `tools/`, `flash/`, `build-clang-ci/` or
 `.github/`.
 
@@ -93,8 +93,8 @@ the deletion commit (a deletion stays a pure deletion):
 
 ### 2.2 db.hpp
 
-`mkdir -p diablo_server/lib/third_party/elodin && git mv archive/legacy/utl/db.hpp
-diablo_server/lib/third_party/elodin/db.hpp` (from `daq-server/`; `git mv` refuses a destination
+`mkdir -p star_server/lib/third_party/elodin && git mv archive/legacy/utl/db.hpp
+star_server/lib/third_party/elodin/db.hpp` (from `daq-server/`; `git mv` refuses a destination
 directory that does not exist) — content unchanged (`git diff -M100% --stat` shows a pure rename).
 Constraints that fix the destination:
 
@@ -167,18 +167,18 @@ References outside WP3's files, by owner (all must be updated or confirmed, none
 | reference | owner | action |
 |---|---|---|
 | `lib/CMakeLists.txt` 54-60 / 55-61; `services/CMakeLists.txt:7`; `test/characterization/config/CMakeLists.txt:10` | WP3 | as above |
-| `githooks/pre-push:22,26` (`git diff --quiet HEAD -- … daq-server/archive/legacy/utl …`, and the message that names the path) | WP3 (under `daq-server/`) | drop the path: `daq-server/diablo_server` already covers `lib/third_party/` |
-| `test/characterization/gate.sh:118` / `:119` (`git ls-files … 'daq-server/archive/legacy/utl' …` for `format_check`; one line) | C0 | an empty pathspec match is not an error; db.hpp is still format-checked because `daq-server/diablo_server` now contains it and `format_check` prunes only `nlohmann`/`toml++`. Orchestrator drops the path |
-| root `format.sh:28` `TARGETS` | orchestrator | drop the line (covered by `daq-server/diablo_server`). `find_cpp_files` (141-155) prunes `external`, `build`, `.pio`, `Archive`, `libraries`, the CubeMX files, `node_modules`, `nlohmann`, `toml++` — **not** `third_party`, so db.hpp stays in `./format.sh`'s set |
+| `githooks/pre-push:22,26` (`git diff --quiet HEAD -- … daq-server/archive/legacy/utl …`, and the message that names the path) | WP3 (under `daq-server/`) | drop the path: `daq-server/star_server` already covers `lib/third_party/` |
+| `test/characterization/gate.sh:118` / `:119` (`git ls-files … 'daq-server/archive/legacy/utl' …` for `format_check`; one line) | C0 | an empty pathspec match is not an error; db.hpp is still format-checked because `daq-server/star_server` now contains it and `format_check` prunes only `nlohmann`/`toml++`. Orchestrator drops the path |
+| root `format.sh:28` `TARGETS` | orchestrator | drop the line (covered by `daq-server/star_server`). `find_cpp_files` (141-155) prunes `external`, `build`, `.pio`, `Archive`, `libraries`, the CubeMX files, `node_modules`, `nlohmann`, `toml++` — **not** `third_party`, so db.hpp stays in `./format.sh`'s set |
 | `.github/workflows/daq-server-ci.yml:227` ccache key | orchestrator | drop the two `archive/legacy/utl` globs; the key goes cold once (harmless) |
-| `.github/workflows/daq-server-ci.yml:303,383,397` (TODO / secrets / unsafe-function greps, each `… \|\| true`) | orchestrator | drop `archive/legacy/utl/` (a missing path makes `grep -r` print an error to stderr); db.hpp is still scanned under `diablo_server/` |
-| `.github/workflows/daq-server-ci.yml:325` (`if grep -r "#include <iostream>" … diablo_server/ archive/legacy/utl/ \| grep -v "#include <iostream>" \| head -5; then`) | orchestrator | drop the path; **the `if` outcome is unchanged**, verified (D62): the workflow sets no `shell:` (only `defaults.run.working-directory`), so the step runs under GitHub's default `bash -e {0}` — **no `pipefail`** — and the condition's status is the last command's, `head -5`, which exits 0 on empty input (`-e` is inert inside an `if` condition). The second `grep -v` removes every line the first `grep` matched, so the stream is empty and the `if` is true today and stays true; the only difference is `grep`'s stderr line about the missing directory not appearing. That the step is vacuous is a `main` CI defect candidate (§8 Q4) |
+| `.github/workflows/daq-server-ci.yml:303,383,397` (TODO / secrets / unsafe-function greps, each `… \|\| true`) | orchestrator | drop `archive/legacy/utl/` (a missing path makes `grep -r` print an error to stderr); db.hpp is still scanned under `star_server/` |
+| `.github/workflows/daq-server-ci.yml:325` (`if grep -r "#include <iostream>" … star_server/ archive/legacy/utl/ \| grep -v "#include <iostream>" \| head -5; then`) | orchestrator | drop the path; **the `if` outcome is unchanged**, verified (D62): the workflow sets no `shell:` (only `defaults.run.working-directory`), so the step runs under GitHub's default `bash -e {0}` — **no `pipefail`** — and the condition's status is the last command's, `head -5`, which exits 0 on empty input (`-e` is inert inside an `if` condition). The second `grep -v` removes every line the first `grep` matched, so the stream is empty and the `if` is true today and stays true; the only difference is `grep`'s stderr line about the missing directory not appearing. That the step is vacuous is a `main` CI defect candidate (§8 Q4) |
 | `docs/IMPROVEMENTS.md:273` ("the archived Elodin headers are now `SYSTEM` includes (`db.hpp` was the only remaining source of that warning)") | WP12 | docs: the location goes stale with the move and the "only remaining source" claim is already false (the two live warnings above); corrected with the other PSM/db.hpp mentions in §2.1's table, not by WP3 |
 
 db.hpp is **clang-format-19 clean at the new path** (checked with the pinned 19.1.7 on a copy at
-`diablo_server/lib/third_party/elodin/db.hpp`; `daq-server/.clang-format` governs both the old and
+`star_server/lib/third_party/elodin/db.hpp`; `daq-server/.clang-format` governs both the old and
 the new path) and stays checked by `./format.sh` and `gate.sh format_check` through
-`daq-server/diablo_server`, as above.
+`daq-server/star_server`, as above.
 
 ### 2.3 One `send_msg`
 
@@ -323,7 +323,7 @@ One new header, as a declaration-only stub with ownership/threading/error/must-n
 
 | stub | becomes | users |
 |---|---|---|
-| `lib/src/elodin/SendMsg.hpp` | `diablo_server/lib/src/elodin/SendMsg.hpp` | `DatabaseConfig.cpp`, `ControllerService.cpp` (→ `ControllerService_elodin.cpp` in WP10) |
+| `lib/src/elodin/SendMsg.hpp` | `star_server/lib/src/elodin/SendMsg.hpp` | `DatabaseConfig.cpp`, `ControllerService.cpp` (→ `ControllerService_elodin.cpp` in WP10) |
 
 `db.hpp` is moved, not new (no stub); `Printer.cpp` needs no header (`StateScript.hpp:289`
 already declares `print_canonical`).
@@ -350,7 +350,7 @@ canonical printer remains a pure function of a `ScriptProgram`.
 One commit each, in this order, each built and guarded:
 
 1. Delete PSM (`.cpp`, `.hpp`, `lib/CMakeLists.txt:29`).
-2. `mkdir -p diablo_server/lib/third_party/elodin`, then `git mv` db.hpp; `lib/CMakeLists.txt`
+2. `mkdir -p star_server/lib/third_party/elodin`, then `git mv` db.hpp; `lib/CMakeLists.txt`
    SYSTEM PRIVATE block; `services/CMakeLists.txt:7`;
    `test/characterization/config/CMakeLists.txt:10` (D18, §2.2); `githooks/pre-push:22,26`. Hand
    the orchestrator its lines (§2.2 table: `gate.sh`, `format.sh:28`, yml 227/303/325/383/397) and

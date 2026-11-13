@@ -26,7 +26,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.abspath(os.path.join(HERE, "..", ".."))
-REPO_PATH = "daq-server/diablo_server/backend/src/api-server.ts"
+REPO_PATH = "daq-server/star_server/backend/src/api-server.ts"
 
 HEADER_RE = re.compile(r"^      (\} else )?if \((.*)\) \{$")
 ALLOWED_RE = re.compile(

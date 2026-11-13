@@ -1,6 +1,6 @@
 # STYLE S8–S14 — verdict
 
-Paths under `daq-server/diablo_server/` unless prefixed; `backend-remastered` @ `85a02f9a`.
+Paths under `daq-server/star_server/` unless prefixed; `backend-remastered` @ `85a02f9a`.
 
 ## 1. Fact rulings (re-read in the tree)
 

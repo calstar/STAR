@@ -1,22 +1,22 @@
-# DESIGN-WP7 — split `diablo_server/backend/src/api-server.ts`
+# DESIGN-WP7 — split `star_server/backend/src/api-server.ts`
 
 **Design final (rounds 1-2: D63, D72).** The WP7 design as decided (LEDGER D39, D40, D42-D44, the
 simplicity rulings of D63, the D64 red-team, the security findings' ruling, and the round-2 rulings
 of D72: two recorded vitest-for-golden substitutions and the widened cleanup 1.13). It says what an
 implementer must do and why. Design only: nothing here has been executed. Paths are relative to
-`daq-server/diablo_server/backend/src/` unless stated. How the design got here — the amendments
+`daq-server/star_server/backend/src/` unless stated. How the design got here — the amendments
 B1-B4, the import-closure grep, the import-pruning item, the open questions, the alternatives, the
 walkthroughs, the interfaces write-up — is in `debates/WP7/history.md`.
 
 **Baseline.** Line numbers are `api-server.ts` on `backend-remastered` @ `b2599617` (1269 lines; the
 same blob at `f13468e2`), re-verified against
-`git show backend-remastered:daq-server/diablo_server/backend/src/api-server.ts`. WP7 runs after WP5
+`git show backend-remastered:daq-server/star_server/backend/src/api-server.ts`. WP7 runs after WP5
 (which adds `boardSlot()` to `sensor-config.ts` and renames `legacy/` → `state-csv/`) and may run in
 parallel with WP6; WP5 does not edit this file, so these line numbers stay valid. The seam between
 WP6 and WP7 is `createAPIHandler(opts)` (DESIGN-WP6 §2 import edges, §3.1).
 
 **Prerequisites.** C1 and WP5 merged on `backend-remastered`; `npx tsc --noEmit` in
-`diablo_server/backend/` is a merge-gate step (D40) and a required check for every WP7 commit; the
+`star_server/backend/` is a merge-gate step (D40) and a required check for every WP7 commit; the
 gaps of §7 that guard a step exist before it — in particular the operator-gate package (H8, widened
 by the security ruling), the H9 dispatch vitest (which since D72 carries H8's `flash-all` viewer
 case) and the H1 ordering vitest (D72) before step 1.
@@ -348,13 +348,13 @@ Rules:
   (D49(4)); the queue item's merge check runs the same diff on the item's tip against its base.
 
   ```bash
-  cd diablo_server/backend
+  cd star_server/backend
   ESB=$PWD/node_modules/.bin/esbuild
   order() { "$ESB" src/server.ts --bundle --platform=node --format=esm --packages=external \
     --log-level=error | grep -E '^// (src|\.\./)' \
     | awk '{last[$2]=NR; o[NR]=$2} END{for(i=1;i<=NR;i++) if(last[o[i]]==i) print o[i]}'; }
   order > /tmp/order-after.txt
-  # the same in a scratch checkout of the parent (ln -s "$PWD/node_modules" <scratch>/daq-server/diablo_server/backend/node_modules) → /tmp/order-before.txt
+  # the same in a scratch checkout of the parent (ln -s "$PWD/node_modules" <scratch>/daq-server/star_server/backend/node_modules) → /tmp/order-before.txt
   diff <(grep -v '^src/api/' /tmp/order-before.txt) <(grep -v '^src/api/' /tmp/order-after.txt)   # prints nothing
   ```
 - **S2c.** Never enable `verbatimModuleSyntax` (or `isolatedModules`-driven `import type`
@@ -365,7 +365,7 @@ Rules:
   `api/calibration.ts` define `const SRC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');`
   and replace the two `path.join(__dirname, …)` candidates (942-943) with `path.join(SRC_DIR, …)`,
   same strings. Do **not** move them unchanged: one level deeper, candidate 1 points at
-  `diablo_server/scripts/…` (absent) and candidate 2 happens to hit the same file — identical output
+  `star_server/scripts/…` (absent) and candidate 2 happens to hit the same file — identical output
   today by accident, invisible to the golden (H6). The `__dirname` const at line 14 is then dead;
   commit 1.13 removes it.
 - **S4 (options).** Each group destructures the `opts` members its bodies name, at its top, so
@@ -398,7 +398,7 @@ import lines would have put it over 100.
 
 **Checks for every commit** (no ports):
 
-1. `npx tsc --noEmit` in `diablo_server/backend/` — exit 0 (required; merge-gate step).
+1. `npx tsc --noEmit` in `star_server/backend/` — exit 0 (required; merge-gate step).
 2. Backend `npm test`, no failure outside `test/characterization/baseline_vitest_failures.txt`
    (`t7.test.ts`, `config-profile-create-calibration.test.ts` exercise the exports).
 3. The module-order diff (S2b) and the cycle grep (§8).
@@ -412,7 +412,7 @@ startup-log diff in WP7: nothing WP7 moves logs at import, and the order diff is
 **Route-table check** (the WP's DoD "path+method list diff empty"):
 
 ```bash
-cd daq-server/diablo_server/backend/src
+cd daq-server/star_server/backend/src
 routes() { grep -ohE "url\.pathname( === '[^']+'|\.startsWith\('[^']+'\))( && req\.method === '[A-Z]+')?" "$@" | sort; }
 git show backend-remastered:./api-server.ts > /tmp/api-old.ts
 diff <(routes /tmp/api-old.ts) <(routes api-server.ts api/*.ts)    # must print nothing
@@ -454,7 +454,7 @@ missing labels are cleanup, not move-only). A ~40-line Python script; WP7 commit
 package's checks (outside `src/`).
 
 **Review** with `git diff --color-moved=dimmed-zebra --color-moved-ws=allow-indentation-change
-backend-remastered -- diablo_server/backend/src`: in step 1 every non-dimmed line must be an import
+backend-remastered -- star_server/backend/src`: in step 1 every non-dimmed line must be an import
 (including an S2a bare import), an `export` keyword or re-export line, a handler signature, an
 `opts` destructuring, a `return true;` / `return false;`, the `SRC_DIR` line and the two candidate
 lines, a dispatch line in `api-server.ts`, or a comment line of a new module's S36 header (the
@@ -774,7 +774,7 @@ and callbacks), beside WP5's and WP6's. They are imported by nothing and exclude
 
 ```bash
 cd daq-server/docs/remaster/design-stubs/ts
-npx --prefix ../../../../diablo_server/backend tsc --noEmit -p .    # exit 0
+npx --prefix ../../../../star_server/backend tsc --noEmit -p .    # exit 0
 ```
 
 **The stubs are frozen as of D72 (design final) and are not maintained once step 1 starts.** Where

@@ -1,5 +1,5 @@
 // DESIGN STUB (DESIGN-WP8 §2.2, pass 2; re-cut by the WP8 debate verdict) — not compiled. Becomes
-// diablo_server/lib/include/net/TcpCommandServer.hpp
+// star_server/lib/include/net/TcpCommandServer.hpp
 // (+ lib/src/net/TcpCommandServer.cpp in fsw_daq_lib).
 //
 // The accept loop two command ports share with identical syscalls and branches

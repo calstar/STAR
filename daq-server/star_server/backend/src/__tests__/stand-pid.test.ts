@@ -49,7 +49,7 @@ describe('readStandPid', () => {
         const root = dir();
         mkdirSync(join(root, 'config'));
         writeFileSync(join(root, 'config', 'config_base.toml'), '');
-        const deep = join(root, 'diablo_server', 'backend', 'dist', 'backend', 'src', 'routes');
+        const deep = join(root, 'star_server', 'backend', 'dist', 'backend', 'src', 'routes');
         mkdirSync(deep, { recursive: true });
         expect(checkoutConfigDir(deep)).toBe(join(root, 'config'));
     });

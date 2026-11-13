@@ -36,7 +36,7 @@ Design only: nothing here changes a golden. Line numbers are `backend-remastered
 tree it starts from is WP2's: `archive/legacy/utl/` holds only `db.hpp`; `Messages.hpp`,
 `transport/test/**` and the other `utl/*.hpp` are gone; `lib/CMakeLists.txt` lines after 41 move up
 by one (WP2 drops the `IMUCalibration` comment). Re-anchor with the `grep -n` anchors given below;
-names, not numbers, are the contract. Paths are relative to `daq-server/diablo_server/` unless they
+names, not numbers, are the contract. Paths are relative to `daq-server/star_server/` unless they
 start with `test/`, `archive/`, `githooks/` or `docs/`.
 
 **Prerequisites:** WP2 merged; C1 (`packets/`, `elodin/`) merged (its `comms_messages.cpp` and the
@@ -130,7 +130,7 @@ re-registration (WP10 gap 1). Move-only hygiene must not be the package that rew
 | delete `ControlMessages.hpp` "with PressureStateMachine" | keep | C1's `comms_messages.cpp` freezes it (above) |
 | split `DatabaseConfig.cpp` by family | not split | §1.3 |
 | `lib/include/elodin/SendMsg.hpp` | `lib/src/elodin/SendMsg.hpp` | it includes db.hpp, which becomes lib-private; a public header that drags a private include path would fail to compile for any non-lib includer |
-| (unspecified) db.hpp's include path | `SYSTEM PRIVATE` on `fsw_daq_lib`; removed from `COMMON_INCLUDES` | only three lib `.cpp` files include db.hpp (two after PSM): `DatabaseConfig.cpp:7`, `ControllerService.cpp:31`, `PressureStateMachine.cpp:14`. No header, service source or harness includes it (grep of `diablo_server`, `test/`, `queue/C1`), so nothing outside the lib needs the path |
+| (unspecified) db.hpp's include path | `SYSTEM PRIVATE` on `fsw_daq_lib`; removed from `COMMON_INCLUDES` | only three lib `.cpp` files include db.hpp (two after PSM): `DatabaseConfig.cpp:7`, `ControllerService.cpp:31`, `PressureStateMachine.cpp:14`. No header, service source or harness includes it (grep of `star_server`, `test/`, `queue/C1`), so nothing outside the lib needs the path |
 
 ## 2. The design
 
@@ -156,7 +156,7 @@ in a header the packets golden compiles is harmless but is still a separate one-
 
 ### 2.2 db.hpp
 
-`git mv archive/legacy/utl/db.hpp diablo_server/lib/third_party/elodin/db.hpp` — content unchanged
+`git mv archive/legacy/utl/db.hpp star_server/lib/third_party/elodin/db.hpp` — content unchanged
 (`git diff -M100% --stat` shows a pure rename). Constraints that fix the destination:
 
 - **SYSTEM directory, or the baseline breaks.** `lib/CMakeLists.txt:55-61` reaches db.hpp only
@@ -197,12 +197,12 @@ References outside WP3's files, by owner (all must be updated or confirmed, none
 | reference | owner | action |
 |---|---|---|
 | `lib/CMakeLists.txt:55-61`, `services/CMakeLists.txt:7` | WP3 | as above |
-| `githooks/pre-push:22,26` (`git diff --quiet HEAD -- … daq-server/archive/legacy/utl …`) | WP3 (under `daq-server/`) | replace the path with nothing: `daq-server/diablo_server` already covers `lib/third_party/` |
+| `githooks/pre-push:22,26` (`git diff --quiet HEAD -- … daq-server/archive/legacy/utl …`) | WP3 (under `daq-server/`) | replace the path with nothing: `daq-server/star_server` already covers `lib/third_party/` |
 | `test/characterization/config/CMakeLists.txt:10` (`_CFG_INCLUDES`) | C0 (harness) | **redundant today**: its targets link `fsw_daq_lib` (whose SYSTEM PUBLIC path propagates now) and none of the three mains it includes, nor `char_config_dump`'s sources, includes db.hpp. After the move the line names a directory that no longer exists; `-I`/`-isystem` of a missing directory is not an error and `-Wmissing-include-dirs` is not in `-Wall -Wextra -Wpedantic`. WP3 does **not** edit it (no D18 need); the orchestrator removes it in a C0 commit. The WP3 build is the check that it is harmless |
-| `test/characterization/gate.sh:118-119` (`git ls-files … 'daq-server/archive/legacy/utl'` for format_check) | C0 | an empty pathspec match is not an error; db.hpp is still format-checked because `daq-server/diablo_server` now contains it (it is clang-format-19 clean today). Orchestrator drops the path |
-| root `format.sh:28` `TARGETS` | orchestrator | replace with nothing (covered by `daq-server/diablo_server`) — check that `format.sh` does not exclude `third_party` |
+| `test/characterization/gate.sh:118-119` (`git ls-files … 'daq-server/archive/legacy/utl'` for format_check) | C0 | an empty pathspec match is not an error; db.hpp is still format-checked because `daq-server/star_server` now contains it (it is clang-format-19 clean today). Orchestrator drops the path |
+| root `format.sh:28` `TARGETS` | orchestrator | replace with nothing (covered by `daq-server/star_server`) — check that `format.sh` does not exclude `third_party` |
 | `.github/workflows/daq-server-ci.yml:227` ccache key | orchestrator | drop the two `archive/legacy/utl` globs; the key goes cold once (harmless) |
-| `.github/workflows/daq-server-ci.yml:303,325,383,397` (TODO / `#include <iostream>` / secrets / unsafe-function greps) | orchestrator | drop `archive/legacy/utl/` (a missing path makes `grep -r` print an error and, at 325, can change the `if` status); db.hpp is still scanned under `diablo_server/` |
+| `.github/workflows/daq-server-ci.yml:303,325,383,397` (TODO / `#include <iostream>` / secrets / unsafe-function greps) | orchestrator | drop `archive/legacy/utl/` (a missing path makes `grep -r` print an error and, at 325, can change the `if` status); db.hpp is still scanned under `star_server/` |
 
 ### 2.3 One `send_msg`
 
@@ -353,8 +353,8 @@ New headers, as declaration-only stubs with ownership/threading/error/must-not-k
 
 | stub | becomes | users |
 |---|---|---|
-| `lib/src/elodin/SendMsg.hpp` | `diablo_server/lib/src/elodin/SendMsg.hpp` | `DatabaseConfig.cpp`, `ControllerService.cpp` (→ `ControllerService_elodin.cpp` in WP10) |
-| `lib/include/elodin/TableId.hpp` | `diablo_server/lib/include/elodin/TableId.hpp` | `DatabaseConfig.cpp`, `T7Stream.cpp`, `SensorTables.cpp`; later WP9/WP10 cleanups |
+| `lib/src/elodin/SendMsg.hpp` | `star_server/lib/src/elodin/SendMsg.hpp` | `DatabaseConfig.cpp`, `ControllerService.cpp` (→ `ControllerService_elodin.cpp` in WP10) |
+| `lib/include/elodin/TableId.hpp` | `star_server/lib/include/elodin/TableId.hpp` | `DatabaseConfig.cpp`, `T7Stream.cpp`, `SensorTables.cpp`; later WP9/WP10 cleanups |
 
 `db.hpp` is moved, not new (no stub); `Printer.cpp` needs no header (`StateScript.hpp:289`
 already declares `print_canonical`).

@@ -1,6 +1,6 @@
 # sequencer/ — sequencer_service and controller_service on the wire
 
-Freezes what `sequencer_service` (`diablo_server/services/sequencer/**`) and `controller_service`
+Freezes what `sequencer_service` (`star_server/services/sequencer/**`) and `controller_service`
 (`services/controller/controller_main.cpp`, `lib/src/control/**`) do in answer to TCP commands:
 the reply text of every command and every datagram they put on the actuator port, decoded and as
 raw hex, in order, with the delays between them.

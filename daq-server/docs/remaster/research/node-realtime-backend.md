@@ -1,9 +1,9 @@
 # Research: long-lived Node/TypeScript WS + HTTP telemetry server (WP5/WP6/WP7)
 
-Scope: how to structure `diablo_server/backend/src/server.ts` (1885 lines) and `api-server.ts`
+Scope: how to structure `star_server/backend/src/server.ts` (1885 lines) and `api-server.ts`
 (1269 lines) as they are split by WP6/WP7, measured against outside practice. Line numbers are
 `backend-remastered` @ `85a02f9a` (same as the designs' `b2599617` baseline for these two files).
-Paths are relative to `daq-server/diablo_server/backend/src/` unless stated. Every idea is labelled
+Paths are relative to `daq-server/star_server/backend/src/` unless stated. Every idea is labelled
 **ADOPTABLE** (inside the remaster, behaviour-preserving) or **PROPOSAL** (changes something
 observable; goes to Parked / the team, never into a remaster commit).
 
@@ -60,7 +60,7 @@ drops the `ElodinClient` specifier. So "today's evaluation order" is the order o
    order with a `// <path>` banner per module, and there are no `__esm`/`__commonJS` lazy wrappers
    in this graph today (count 0), so the order is exact:
    ```bash
-   cd diablo_server/backend
+   cd star_server/backend
    npx esbuild src/server.ts --bundle --platform=node --format=esm --packages=external \
      --log-level=error | grep -E '^// (src|\.\./)' \
      | awk '{last[$2]=NR; o[NR]=$2} END{for(i=1;i<=NR;i++) if(last[o[i]]==i) print o[i]}'

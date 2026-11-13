@@ -25,7 +25,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))  # daq-server/
-BACKEND_DIR = os.path.join(ROOT, "diablo_server", "backend")
+BACKEND_DIR = os.path.join(ROOT, "star_server", "backend")
 
 
 def bin_dir() -> str:

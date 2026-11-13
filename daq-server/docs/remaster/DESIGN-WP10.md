@@ -8,22 +8,22 @@ walkthroughs C(a)-(c), the collaborator tiers and the closed questions — is pr
 rule for later fix packages are LEDGER **D47** (WP10 introduces no collaborator object).
 
 **Baseline.** Every line number below is from `git show backend-remastered:daq-server/<path>` at
-`backend-remastered` @ **`fbc4ad70`**, whose `diablo_server/` is byte-identical to `main` @
+`backend-remastered` @ **`fbc4ad70`**, whose `star_server/` is byte-identical to `main` @
 `15b5a0c5`. If WP3/WP8/WP9 land first (the DAG says they do), re-anchor with
 `grep -n '^[A-Za-z].*<Class>::\|^static\|^// ─\|^// ═' <file>`: the function names, not the
 numbers, are the contract.
 
 | file | lines | unit |
 |---|---|---|
-| `diablo_server/services/sequencer/SequencerService.cpp` | 1295 | `sequencer::SequencerService` (`lib/include/control/SequencerService.hpp`, 342) |
-| `diablo_server/services/sequencer/ActuatorCommander.cpp` | 829 | `sequencer::ActuatorCommander` (`lib/include/control/ActuatorCommander.hpp`, 237) |
-| `diablo_server/lib/src/control/ControllerService.cpp` | 1160 | `fsw::control::ControllerService` (`lib/include/control/ControllerService.hpp`, 244) |
-| `diablo_server/daq_bridge/daq_bridge_main.cpp` | 1074 | daq_bridge's `main` and its file-scope helpers |
+| `star_server/services/sequencer/SequencerService.cpp` | 1295 | `sequencer::SequencerService` (`lib/include/control/SequencerService.hpp`, 342) |
+| `star_server/services/sequencer/ActuatorCommander.cpp` | 829 | `sequencer::ActuatorCommander` (`lib/include/control/ActuatorCommander.hpp`, 237) |
+| `star_server/lib/src/control/ControllerService.cpp` | 1160 | `fsw::control::ControllerService` (`lib/include/control/ControllerService.hpp`, 244) |
+| `star_server/daq_bridge/daq_bridge_main.cpp` | 1074 | daq_bridge's `main` and its file-scope helpers |
 
 **Prerequisites:** WP8 and WP9 merged (DAG); DESIGN-WP8 gap 2 (sequencer/controller/t7
 SIGTERM/SIGINT exit code and latency) merged. C1 (`packets/`, `elodin/`) is already on the tip.
 
-**Ownership:** WP10 owns `diablo_server/CMakeLists.txt` (D39). D18 is extended for WP10 to
+**Ownership:** WP10 owns `star_server/CMakeLists.txt` (D39). D18 is extended for WP10 to
 `test/characterization/config/CMakeLists.txt`, for exactly two edits (§7.2, §7.3), landing in
 commit 1 with the code they follow.
 
@@ -295,14 +295,14 @@ branch is deleted and the item re-cut from the then-current tip with a full re-g
 - [ ] `services/sequencer/ActuatorCommander_load.cpp`: lines 46-50, 57-257, with the include block
       1-26 and the closing `}  // namespace sequencer`. Core keeps 1-45, 52-55, 259-829.
 - [ ] Harness, `test/characterization/config/char_config_services.cpp:24`:
-      `#include "../../../diablo_server/daq_bridge/daq_bridge_main.cpp"` →
-      `#include "../../../diablo_server/daq_bridge/BoardMap.hpp"` (the `#elif
+      `#include "../../../star_server/daq_bridge/daq_bridge_main.cpp"` →
+      `#include "../../../star_server/daq_bridge/BoardMap.hpp"` (the `#elif
       CHAR_SERVICE_DAQ_BRIDGE` branch, 23-24; the other two branches untouched).
 - [ ] Harness, `test/characterization/config/CMakeLists.txt`: after line 19 add
       `${_DS}/services/sequencer/ActuatorCommander_load.cpp`; after the `endforeach()` (41) add
       `target_sources(char_cfg_daq_bridge PRIVATE ${_DS}/daq_bridge/BoardMap.cpp)`. (That scope
       does not see `ACTUATOR_COMMANDER_SOURCES`, so the list stays explicit.)
-- [ ] `diablo_server/CMakeLists.txt`, before `add_subdirectory(lib)` (line 2):
+- [ ] `star_server/CMakeLists.txt`, before `add_subdirectory(lib)` (line 2):
   ```cmake
   set(SEQ_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/services/sequencer)
   set(ACTUATOR_COMMANDER_SOURCES
@@ -343,7 +343,7 @@ branch is deleted and the item re-cut from the then-current tip with a full re-g
       `SequencerService_controller_notify.cpp` (35-39, 995-1114), `SequencerService_elodin.cpp`
       (27-33, 41-53, 1116-1168, 1245-1293); each with include block 1-25 and line 1295. Core keeps
       1-25, 55-137, 569-993, 1170-1243, 1295.
-- [ ] `diablo_server/CMakeLists.txt`: append `${SEQ_SRC_DIR}/SequencerService_config.cpp`,
+- [ ] `star_server/CMakeLists.txt`: append `${SEQ_SRC_DIR}/SequencerService_config.cpp`,
       `…_controller_notify.cpp`, `…_elodin.cpp` to `SEQUENCER_SOURCES` right after
       `SequencerService.cpp`.
 

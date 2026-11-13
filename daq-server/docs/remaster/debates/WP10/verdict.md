@@ -1,7 +1,7 @@
 # WP10 verdict
 
 Lines are `backend-remastered` (product = `main` @ 15b5a0c5), paths under
-`daq-server/diablo_server/` unless said; every ruling was checked with `git show`.
+`daq-server/star_server/` unless said; every ruling was checked with `git show`.
 
 ## 1. Fact rulings
 

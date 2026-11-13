@@ -14,7 +14,7 @@
 # DESIGN-WP10 — split the sequencer, actuator, controller and bridge god files
 
 Target-design note required by D17(a) before WP10's move-only pass. Scope: four files under
-`daq-server/diablo_server/`:
+`daq-server/star_server/`:
 
 | file | lines | class / unit |
 |---|---|---|
@@ -31,7 +31,7 @@ anchors given in each step; the function names, not the numbers, are the contrac
 (DAG); DESIGN-WP8 gap 2 (sequencer/controller/t7 SIGTERM/SIGINT exit code and latency) merged.
 
 **Orchestrator decisions recorded here (design review):**
-- WP10 **owns `diablo_server/CMakeLists.txt`** (for `SEQUENCER_SOURCES` /
+- WP10 **owns `star_server/CMakeLists.txt`** (for `SEQUENCER_SOURCES` /
   `ACTUATOR_COMMANDER_SOURCES`).
 - `char_config_services.cpp`'s daq_bridge branch is re-pointed to `BoardMap.hpp` (accepted).
 - **D18 is extended for WP10:** besides the two harness `.cpp` files, WP10 may edit
@@ -583,7 +583,7 @@ CMake.
    ActuatorCommander TUs, step 2's ActuatorCommander split is part of this same commit (otherwise
    `char_config_dump` does not build in between). No other commit touches harness files.
 5. **CMake.**
-   - `diablo_server/CMakeLists.txt` (not in BLOAT-MAP's WP10 file list; the package claims it),
+   - `star_server/CMakeLists.txt` (not in BLOAT-MAP's WP10 file list; the package claims it),
      before `add_subdirectory(lib)`:
      ```cmake
      set(SEQ_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/services/sequencer)
@@ -740,8 +740,8 @@ Reaches, all from `daq_bridge_main.cpp` 113-305: `BoardType`, `BoardConfig`, `Bo
 (so the `[Config] WARN` line is part of the golden).
 
 Re-pointing (move-only package, D18): in the `#elif CHAR_SERVICE_DAQ_BRIDGE` branch replace
-`#include "../../../diablo_server/daq_bridge/daq_bridge_main.cpp"` with
-`#include "../../../diablo_server/daq_bridge/BoardMap.hpp"`, and add after the `foreach`
+`#include "../../../star_server/daq_bridge/daq_bridge_main.cpp"` with
+`#include "../../../star_server/daq_bridge/BoardMap.hpp"`, and add after the `foreach`
 `target_sources(char_cfg_daq_bridge PRIVATE ${_DS}/daq_bridge/BoardMap.cpp)`. The harness then no
 longer compiles a main at all for daq_bridge (closer to D20). The stacklight and config_broadcast
 branches need no edit (DESIGN-WP8 §7.3). Proof: `golden/cpp/daq_bridge/*` and `golden/bin/daq_bridge/*` byte-identical;
@@ -815,7 +815,7 @@ go red; revert. Orchestrator reviews the harness diff. If the cleanup moves
 
 ## Open questions
 
-1. (Decided: WP10 owns `diablo_server/CMakeLists.txt`.)
+1. (Decided: WP10 owns `star_server/CMakeLists.txt`.)
 2. Answered by `DESIGN-WP8.md`: it gives only `openUdpSocket`/`ipv4Destination` (statement-identical
    socket creation and address fill) and no TCP-client or Elodin-loop helper. So the sequencer's
    controller-notify client and the B3 sites in these four files stay hand-written after WP10;

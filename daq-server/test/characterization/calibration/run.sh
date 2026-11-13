@@ -31,12 +31,12 @@ run() {
 }
 
 ts_half() {
-  [ -d "$ROOT/diablo_server/backend/node_modules" ] ||
-    { echo "calibration/run.sh: diablo_server/backend has no node_modules (npm ci)" >&2; return 1; }
+  [ -d "$ROOT/star_server/backend/node_modules" ] ||
+    { echo "calibration/run.sh: star_server/backend has no node_modules (npm ci)" >&2; return 1; }
   # The modules' console chatter goes to a log, shown only when the half fails.
   local log rc
   log="$(mktemp "${TMPDIR:-/tmp}/char_cal_ts.XXXXXX")"
-  (cd "$ROOT/diablo_server/backend" &&
+  (cd "$ROOT/star_server/backend" &&
     bash "$HERE/check_golden.sh" "$HERE/golden/ts.txt" \
       npx --no-install tsx "$HERE/ts_harness.mts" "$HERE/fixtures") 2> "$log"
   rc=$?

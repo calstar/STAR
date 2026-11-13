@@ -11,7 +11,7 @@ Layout (the C++ services run with cwd = <fixture_dir>; every path they hard-code
   config/config.toml                   services config (also the backend's CONFIG_PATH)
   config/*.csv                         state-machine CSVs (config.toml's relative paths)
   char/backend/                        the backend's cwd: its CSV loaders look in cwd/../../config,
-                                       as from diablo_server/backend
+                                       as from star_server/backend
   firmware/Hotfire_Code/               a fixed project tree the OTA project search finds first
   config/profiles/default/             the active profile (identical to config.toml)
   config/.active_profile

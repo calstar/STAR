@@ -1,6 +1,6 @@
 #!/bin/bash
 # Area "config", the halves ctest does not run: the TypeScript loaders (npx tsx from
-# diablo_server/backend), the Python config readers, and the services that parse config in their
+# star_server/backend), the Python config readers, and the services that parse config in their
 # own main, observed black-box (their logs and the datagrams they send). The C++ library half is
 # the ctest characterization_config_cpp. The black-box half starts service binaries and binds
 # 127.0.0.1 UDP listeners, so it runs under the stack lock (re-entrant when the caller holds it).

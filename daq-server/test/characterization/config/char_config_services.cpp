@@ -19,11 +19,11 @@
 
 #define main char_service_main_unused
 #if CHAR_SERVICE_STACKLIGHT
-#include "../../../diablo_server/services/stacklight/stacklight_service_main.cpp"
+#include "../../../star_server/services/stacklight/stacklight_service_main.cpp"
 #elif CHAR_SERVICE_DAQ_BRIDGE
-#include "../../../diablo_server/daq_bridge/BoardMap.hpp"
+#include "../../../star_server/daq_bridge/BoardMap.hpp"
 #elif CHAR_SERVICE_CONFIG_BROADCAST
-#include "../../../diablo_server/services/config_broadcast/config_broadcast_service_main.cpp"
+#include "../../../star_server/services/config_broadcast/config_broadcast_service_main.cpp"
 #else
 #error "set one CHAR_SERVICE_*"
 #endif

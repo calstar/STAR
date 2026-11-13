@@ -15,7 +15,7 @@ rule are in `LEDGER.md` (Dn numbers).
    Never force-push. Never touch `backend-remastered`; the orchestrator merges.
 3. **Commits.** Plain one-line messages as the repo's configured git user (`git commit -m "..."`).
    No `Co-Authored-By`, no AI attribution, no links to conversations or sessions, no trailers.
-4. **The contract is frozen** (D5): board wire protocol (`lib/daq-protocol`, `diablo_server/transport`)
+4. **The contract is frozen** (D5): board wire protocol (`lib/daq-protocol`, `star_server/transport`)
    byte for byte; TCP `:9998` and `:9999`; HTTP and WebSocket shapes; loading of `config/` TOMLs; the
    Elodin schema; state-machine transitions and actuator command streams. Frontend tests unmodified.
 5. **Never edit a golden** under `test/characterization/*/golden/` to make a change pass. A golden
@@ -48,7 +48,7 @@ rule are in `LEDGER.md` (Dn numbers).
 
 ## Environment
 
-- Setup: `npm ci --no-audit --no-fund` in `daq-server/diablo_server/backend` and `.../frontend`; then
+- Setup: `npm ci --no-audit --no-fund` in `daq-server/star_server/backend` and `.../frontend`; then
   `bash daq-server/scripts/build.sh`. No submodules. `elodin-db` 0.16.1 at `~/.cargo/bin/elodin-db`.
 - Known red on this Mac, not caused by you: ctest `actuator_delays`, `script_positions`,
   `script_runtime`, `sequencer_concurrency`, `t7_integration` (macOS timer overshoot / harness, D34);

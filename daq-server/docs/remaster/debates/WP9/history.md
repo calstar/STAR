@@ -6,7 +6,7 @@
 > risks, the open questions, and the design/cpp2 amendments: §A alternatives A/B/C with "Decision:
 > A, as reviewed" and its two AMENDMENTs (`CalibrationContext.hpp`; `on_elodin_reconnected` in
 > cleanup C2), §B stub table, §C walkthrough (d). Line numbers in it are `backend-remastered` @
-> `b2599617`, whose `diablo_server/` is the same blob as at `e5e257cc` (= `main` @ `15b5a0c5`).
+> `b2599617`, whose `star_server/` is the same blob as at `e5e257cc` (= `main` @ `15b5a0c5`).
 >
 > Overridden by the verdict (`verdict.md` §1-§2, §4), applied in `DESIGN-WP9.md`:
 > - **Decision A′** (TUs per concern, two reference carriers, `CalibrationContext.hpp`) with B's
@@ -41,7 +41,7 @@
 
 Target-design note required by D17(a) before WP9 starts. Design only: nothing here has been
 built or run. Every line number below is
-`diablo_server/services/calibration/calibration_main.cpp` (2139 lines) on `backend-remastered`
+`star_server/services/calibration/calibration_main.cpp` (2139 lines) on `backend-remastered`
 @ `b2599617`, whose product code equals `main` @ `15b5a0c5`, unless another file is named. The
 BLOAT-MAP §4 ranges were a draft; these are re-anchored and differ in places (e.g. the Elodin
 connect block is 1477-1562, the read loop 1564-2128).
@@ -187,7 +187,7 @@ All `[&]` over `main`'s frame. Captured locals: `cal_cfg`, `pt_calibration`, `ro
 
 ## 2. Target boundaries
 
-All new files go under `diablo_server/services/calibration/` and are compiled **into the
+All new files go under `star_server/services/calibration/` and are compiled **into the
 `calibration_service` executable only** — not into `fsw_daq_lib`. BLOAT-MAP WP9 proposed
 `lib/src/calibration/{Conversions,SensorModelRegistry,CalibrationController}.cpp`; rejected
 because (a) every piece has exactly one consumer, calibration_service (D17(d)); (b) service
@@ -351,7 +351,7 @@ bash daq-server/test/characterization/with_stack_lock.sh \
   python3 daq-server/test/characterization/calibration/service_run.py \
     --cal daq-server/build-gate/bin/calibration_service \
     --fixtures daq-server/test/characterization/calibration/fixtures > /tmp/wp9-pre.txt
-grep -o '"\([^"\\]\|\\.\)*"' daq-server/diablo_server/services/calibration/calibration_main.cpp \
+grep -o '"\([^"\\]\|\\.\)*"' daq-server/star_server/services/calibration/calibration_main.cpp \
   | sort > /tmp/wp9-literals-pre.txt
 ```
 
@@ -405,7 +405,7 @@ Steps (each compiles; commit per step or once at the end):
    path prints → **`lc_tare_store.load()`** → **`reload_live_store(ctx, true)`** → stale audit →
    `cubic_store.save()` → `print_model_summary()` → verbose line → Elodin client, lambdas,
    `connect_and_register` / `return 1` → recv timeout → `StreamState` → loop → shutdown.
-8. **CMake** (`diablo_server/services/CMakeLists.txt:45`):
+8. **CMake** (`star_server/services/CMakeLists.txt:45`):
    ```cmake
    add_executable(calibration_service
        calibration/calibration_main.cpp
@@ -425,7 +425,7 @@ Steps (each compiles; commit per step or once at the end):
 
 Checks for the move-only package, all required:
 
-- `git diff --stat backend-remastered...HEAD -- diablo_server/lib` is **empty**.
+- `git diff --stat backend-remastered...HEAD -- star_server/lib` is **empty**.
 - String literals: concatenate the new files and `calibration_main.cpp`, extract literals as
   above, sort, `diff` with `/tmp/wp9-literals-pre.txt`: identical (proves every log line,
   path and key moved unchanged).
@@ -436,7 +436,7 @@ Checks for the move-only package, all required:
   masked in both).
 - Warnings: `calibration_main.cpp: unused variable 'logged_ch5'` still present, nothing new.
 - **Moved-code diff rule.** `git diff -M --color-moved=dimmed-zebra
-  --color-moved-ws=allow-indentation-change backend-remastered...HEAD -- diablo_server/services/calibration`:
+  --color-moved-ws=allow-indentation-change backend-remastered...HEAD -- star_server/services/calibration`:
   every line that is **not** dimmed (i.e. not recognised as moved) must be one of: an
   `#include`; a namespace line (`namespace …{`, `}  // namespace`, `using namespace`);
   `static` → `inline`; a `ctx.` / `st.` (or `stream.`) prefix on a formerly captured local; a
