@@ -14,6 +14,7 @@
 import * as fs from 'fs';
 import { IncomingMessage, ServerResponse } from 'http';
 import { readConfig, readDeployedConfig, getConfigPath, getRunningConfigPath, validateControllerActuators } from '../routes/config.js';
+import { readStandPid, standPidDir } from '../routes/stand-pid.js';
 import {
   getActiveProfileName, readActiveProfile, writeActiveProfile, deployActiveProfile,
   getActiveProfilePath,
@@ -38,6 +39,13 @@ export async function handleConfigRequest(req: IncomingMessage, res: ServerRespo
     // active profile), which differs from it during a session and in every simulated run.
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ config: readDeployedConfig(), path: getRunningConfigPath() }));
+    return true;
+  }
+  if (url.pathname === '/api/stand-pid' && req.method === 'GET') {
+    // The Schematic page's drawing (routes/stand-pid.ts), beside config.toml.
+    const answer = readStandPid(standPidDir(getConfigPath()));
+    res.writeHead(answer.status, { 'Content-Type': 'application/json' });
+    res.end(answer.body);
     return true;
   }
   if (url.pathname === '/api/config' && req.method === 'POST') {
