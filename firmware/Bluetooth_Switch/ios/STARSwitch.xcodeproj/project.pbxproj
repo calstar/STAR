@@ -1,0 +1,349 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		00FC1C037CC8072ED942746B /* STARSwitchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E0A4F0124DE257526F2E39 /* STARSwitchApp.swift */; };
+		12C807F62BF23B085C0703FD /* SwitchManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A64D443482C8422DCD6CAE /* SwitchManager.swift */; };
+		8AAB325C2F4E263703A35CE6 /* SwitchProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = F523B8A0D9E76F582ED3D597 /* SwitchProtocol */; };
+		967D56F806269180EC607140 /* SwitchCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8994EA8CAC6FC0453B568B7C /* SwitchCard.swift */; };
+		BC5F592E57E2ACDE5ED14C28 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11C3E040DC76E1204750B705 /* ContentView.swift */; };
+		D714191E9A3D4B34FAD7C41A /* SwitchDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979137DEB13C062B2FCE356A /* SwitchDevice.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		11C3E040DC76E1204750B705 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		16A64D443482C8422DCD6CAE /* SwitchManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchManager.swift; sourceTree = "<group>"; };
+		5914DCB41D19B532DD173D9C /* STARSwitch.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = STARSwitch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		71A9D9BA11154C945E0C5A83 /* SwitchProtocol */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SwitchProtocol; path = SwitchProtocol; sourceTree = SOURCE_ROOT; };
+		8994EA8CAC6FC0453B568B7C /* SwitchCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchCard.swift; sourceTree = "<group>"; };
+		979137DEB13C062B2FCE356A /* SwitchDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchDevice.swift; sourceTree = "<group>"; };
+		BD00B969B6A46DF7E0D23782 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		D4E0A4F0124DE257526F2E39 /* STARSwitchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = STARSwitchApp.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		DEA0675CF4BE7E79484258A9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8AAB325C2F4E263703A35CE6 /* SwitchProtocol in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1B47DB7F0FFBD137A81EDBBC /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5914DCB41D19B532DD173D9C /* STARSwitch.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		3D39BAB5F01F3159581CD83A /* STARSwitch */ = {
+			isa = PBXGroup;
+			children = (
+				11C3E040DC76E1204750B705 /* ContentView.swift */,
+				BD00B969B6A46DF7E0D23782 /* Info.plist */,
+				D4E0A4F0124DE257526F2E39 /* STARSwitchApp.swift */,
+				8994EA8CAC6FC0453B568B7C /* SwitchCard.swift */,
+				979137DEB13C062B2FCE356A /* SwitchDevice.swift */,
+				16A64D443482C8422DCD6CAE /* SwitchManager.swift */,
+			);
+			path = STARSwitch;
+			sourceTree = "<group>";
+		};
+		A7FD2F6B10C996F303620690 = {
+			isa = PBXGroup;
+			children = (
+				CAD16A0FDF6161E3DCC62D40 /* Packages */,
+				3D39BAB5F01F3159581CD83A /* STARSwitch */,
+				1B47DB7F0FFBD137A81EDBBC /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		CAD16A0FDF6161E3DCC62D40 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				71A9D9BA11154C945E0C5A83 /* SwitchProtocol */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5AEBFF96C47D35243614BF37 /* STARSwitch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 331162BC5A26DC8DBAB8BB22 /* Build configuration list for PBXNativeTarget "STARSwitch" */;
+			buildPhases = (
+				E67F7EAF2FBBE03698196F28 /* Sources */,
+				DEA0675CF4BE7E79484258A9 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = STARSwitch;
+			packageProductDependencies = (
+				F523B8A0D9E76F582ED3D597 /* SwitchProtocol */,
+			);
+			productName = STARSwitch;
+			productReference = 5914DCB41D19B532DD173D9C /* STARSwitch.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A4279BF97564AC6C514B50A2 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					5AEBFF96C47D35243614BF37 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 57B367783DF3AF85E7F3155F /* Build configuration list for PBXProject "STARSwitch" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = A7FD2F6B10C996F303620690;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				698635B71DC8BFF5EB9877C2 /* XCLocalSwiftPackageReference "SwitchProtocol" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 1B47DB7F0FFBD137A81EDBBC /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5AEBFF96C47D35243614BF37 /* STARSwitch */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		E67F7EAF2FBBE03698196F28 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BC5F592E57E2ACDE5ED14C28 /* ContentView.swift in Sources */,
+				00FC1C037CC8072ED942746B /* STARSwitchApp.swift in Sources */,
+				967D56F806269180EC607140 /* SwitchCard.swift in Sources */,
+				D714191E9A3D4B34FAD7C41A /* SwitchDevice.swift in Sources */,
+				12C807F62BF23B085C0703FD /* SwitchManager.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		1802DE442D64D2FC6D998A35 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		5A88DAB88374CA41BED9E1F2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		D0176E0A5D0746E077C9E3A3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = HY3X72VR9F;
+				INFOPLIST_FILE = STARSwitch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = edu.berkeley.star.switch;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		E5377EB3B0FC7BF3963C6C46 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = HY3X72VR9F;
+				INFOPLIST_FILE = STARSwitch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = edu.berkeley.star.switch;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		331162BC5A26DC8DBAB8BB22 /* Build configuration list for PBXNativeTarget "STARSwitch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0176E0A5D0746E077C9E3A3 /* Debug */,
+				E5377EB3B0FC7BF3963C6C46 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		57B367783DF3AF85E7F3155F /* Build configuration list for PBXProject "STARSwitch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1802DE442D64D2FC6D998A35 /* Debug */,
+				5A88DAB88374CA41BED9E1F2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		698635B71DC8BFF5EB9877C2 /* XCLocalSwiftPackageReference "SwitchProtocol" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = SwitchProtocol;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		F523B8A0D9E76F582ED3D597 /* SwitchProtocol */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SwitchProtocol;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A4279BF97564AC6C514B50A2 /* Project object */;
+}
