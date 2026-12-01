@@ -20,13 +20,22 @@ def _layerx(harness):
     )
 
 
-async def test_tool_list_is_read_only(harness):
+#: The only tools that save anything in an app. A new one is a decision: add it here.
+WRITES = {"openrocket_save_rocket"}
+
+
+async def test_tool_list_is_read_only_but_for_the_named_writes(harness):
     r = await harness.rpc("tools/list")
     tools = r.json()["result"]["tools"]
     names = {t["name"] for t in tools}
     assert {"list_designs", "get_design", "layerx_run_table", "table_plot", "daq_series", "job_status"} <= names
+    assert WRITES <= names
     for t in tools:
-        assert t.get("annotations", {}).get("readOnlyHint") is True, t["name"]
+        ann = t.get("annotations", {})
+        if t["name"] in WRITES:
+            assert ann.get("readOnlyHint") is False and ann.get("destructiveHint") is False, t["name"]
+        else:
+            assert ann.get("readOnlyHint") is True, t["name"]
 
 
 async def test_layerx_run_becomes_a_table_with_units_and_peaks(harness):

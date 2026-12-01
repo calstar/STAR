@@ -21,6 +21,7 @@ import type { OrkConfig as UiConfig } from '../../types/config'
 import { defaultOrkConfig as defaultUiConfig } from '../../types/config'
 import { reviveOrkConfig as reviveUiConfig, toStoredOrkConfig as toStoredConfig } from '../../lib/persist'
 import { Button, Modal } from '../ui'
+import { linkedIn, readLinkedDesign } from '../../lib/designLink'
 import * as api from '../../api/documents'
 import { designApi, keyOf, refOf } from '../../api/documents'
 import type { DocMeta, DocRef, MicroVersion, ReleaseVersion } from '../../api/documents'
@@ -244,13 +245,15 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
           return
         }
         setDocuments(docs)
+        // A link names a design (`?design=`): open it if it is in your list.
+        const linked = linkedIn(docs, readLinkedDesign(window.location.search))
         const remembered = readActive()
         // Prefer your own designs in the fallback. `docs` now includes designs
         // shared with you, so docs[0] could drop someone else's straight into
         // the editor on a machine with no remembered choice.
-        const match = remembered
+        const match = linked ?? (remembered
           ? docs.find(d => keyOf(refOf(d)) === keyOf(remembered))
-          : undefined
+          : undefined)
         const pick = refOf(match ?? docs.find(d => d.mine) ?? docs[0])
         setActiveRef(pick)
         writeActive(pick)
@@ -263,6 +266,14 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
   }, [openDoc])
 
   // Debounced autosave of the working copy, only once the active doc has loaded.
+  //
+  // Keyed on `checkout.held`, not the checkout object: the object is new every
+  // second while you hold it (its countdown), and with it as a dependency each
+  // tick cleared the pending save before its AUTOSAVE_MS were up, so nothing was
+  // saved while you edited, only when you stopped (the release's flush). `lost`
+  // is read through a ref for the same reason.
+  const checkoutRef = useRef(checkout)
+  checkoutRef.current = checkout
   useEffect(() => {
     // No checkout, no autosave. The inputs are read-only in that state anyway;
     // this is the belt to that pair of braces.
@@ -288,12 +299,12 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
           // The checkout lapsed and somebody else took it. Drop to read-only
           // rather than retry into a void -- we still have access, we are just
           // not the editor any more.
-          checkout.lost()
+          checkoutRef.current.lost()
         }
       })
     }, AUTOSAVE_MS)
     return () => clearTimeout(t)
-  }, [config, activeRef, active, reloadAndFallBack, checkout])
+  }, [config, activeRef, active, reloadAndFallBack, checkout.held])
 
   // Best-effort flush on tab close, between the throttled microversions.
   useEffect(() => {

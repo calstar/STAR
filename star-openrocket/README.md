@@ -170,6 +170,16 @@ CAD into OpenRocket tab** sends the CAD's own `.ork` export (the Export .ork fil
 through `/api/ork/ork/import` into the workbench, so a comparison can start from the
 CAD and show what was changed. The row logic is `frontend/src/lib/orkCompare.ts`.
 
+**The tab's rocket is part of the design** (`OrkConfig.openrocket`, openrocket-web's
+document): opening a design loads its rocket into the tab, and editing the tab (with
+the design checked out) saves it with the design, versioned with the CAD and recovery
+slices. A design nobody has built a rocket in has none; the tab then keeps what it
+showed and saves nothing into that design until it is edited there
+(`frontend/src/lib/orkTrack.ts` is the rule). An agent builds and saves one through
+design-mcp (`openrocket_save_rocket`). A link opens a given design on a given tab:
+`?design=<id>&owner=<owner>&tab=openrocket` (owner for one shared with you; only a
+design in your list opens, `frontend/src/lib/designLink.ts`).
+
 **Licence.** The OpenRocket tab is GPLv3 code: `orweb` and the workbench are a
 derivative of OpenRocket (see [`openrocket-web/LICENSE`](../openrocket-web/LICENSE)).
 Hosting the app for the team, as we do, is not distribution and is fine; anyone who

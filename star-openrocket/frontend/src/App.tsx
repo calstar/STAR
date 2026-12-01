@@ -18,6 +18,8 @@ import {
 import { centreOfMass } from './lib/cm'
 import { useUnits } from './lib/units/unitsContext'
 import { loadOrkConfig, saveOrkConfig } from './lib/persist'
+import { linkedTab } from './lib/designLink'
+import { loaded, openedWithout, shown, startTrack } from './lib/orkTrack'
 import type { FlightParams, OrkConfig } from './types/config'
 import { defaultOrkConfig } from './types/config'
 import { RecoveryTab } from './recovery/RecoveryTab'
@@ -53,7 +55,7 @@ import type {
 import { applyOverrides, orkRequest } from './lib/designRequests'
 // The OpenRocket tab: openrocket-web's workbench, compiled from source (vite.config.ts
 // alias). GPLv3 -- see openrocket-web/LICENSE and the README's note.
-import { OpenRocketWorkbench, type WorkbenchLoad, type WorkbenchState } from '@openrocket-web'
+import { OpenRocketWorkbench, type RocketDocument, type WorkbenchLoad, type WorkbenchState } from '@openrocket-web'
 import { OrkVsCadTab } from './components/orkcompare/OrkVsCadTab'
 
 type Tab = 'cad' | 'openrocket' | 'orkvscad' | 'environment' | 'flight' | 'recovery' | 'fullflight' | 'units'
@@ -156,18 +158,36 @@ export default function App() {
 
   // Top-level tab: CAD viewer, the OpenRocket workbench and its comparison with the
   // CAD, the 6-DOF ascent flight dynamics, or recovery.
-  const [activeTab, setActiveTab] = useState<Tab>('cad')
+  // A link may name the tab (`?tab=openrocket`, with `?design=` the design: an
+  // agent's "open the rocket I built" link).
+  const [activeTab, setActiveTab] = useState<Tab>(() => linkedTab(window.location.search) ?? 'cad')
 
   // The OpenRocket tab. Mounted the first time either it or ORK vs CAD is opened,
   // then kept mounted (hidden on other tabs) so its document, undo history and
-  // selection survive a tab switch. Its document is NOT part of the design: it
-  // autosaves per browser (openrocket-web:document) like the standalone app.
+  // selection survive a tab switch. Its rocket is part of the design
+  // (`OrkConfig.openrocket`): opening a design loads it, editing it saves it.
   const [orkMounted, setOrkMounted] = useState(false)
   useEffect(() => {
     if (activeTab === 'openrocket' || activeTab === 'orkvscad') setOrkMounted(true)
   }, [activeTab])
   const [orkState, setOrkState] = useState<WorkbenchState | null>(null)
-  const [orkLoad, setOrkLoad] = useState<WorkbenchLoad | null>(null)
+  const [rocketDoc, setRocketDoc] = useState<RocketDocument | null>(initialOrk.openrocket)
+  const [orkLoad, setOrkLoad] = useState<WorkbenchLoad | null>(() =>
+    initialOrk.openrocket ? { key: 'design', document: initialOrk.openrocket } : null,
+  )
+  // Which of the workbench's documents are the design's (lib/orkTrack.ts): never
+  // its own starting rocket, or the one left on screen by the last design.
+  const orkTrack = useRef(startTrack(initialOrk.openrocket))
+  const loadIntoOrk = useCallback((document: RocketDocument) => {
+    orkTrack.current = loaded(orkTrack.current, document)
+    setOrkLoad({ key: Date.now(), document })
+  }, [])
+  const handleOrkState = useCallback((s: WorkbenchState) => {
+    setOrkState(s)
+    const r = shown(orkTrack.current, s.document)
+    orkTrack.current = r.track
+    if (r.take) setRocketDoc(s.document)
+  }, [])
   const [orkLoadBusy, setOrkLoadBusy] = useState(false)
   const [orkLoadError, setOrkLoadError] = useState<string | null>(null)
 
@@ -372,9 +392,10 @@ export default function App() {
         hiddenKeys: [...hiddenKeys],
       },
       recovery,
+      openrocket: rocketDoc,
     }),
     [modelId, overrides, outerFaces, finFaces, finCount, motorSel, railLength, flight, recovery,
-     hiddenKeys],
+     hiddenKeys, rocketDoc],
   )
 
   // Debounced: `config` changes on every keystroke and this serialises it all.
@@ -402,8 +423,13 @@ export default function App() {
     setFlightState(cad.flight)
     setHiddenKeys(new Set(cad.hiddenKeys))
     setRecovery(recovery)
-    saveOrkConfig({ version: 1, cad, recovery })
-  }, [])
+    const rocket = c?.openrocket ?? null
+    setRocketDoc(rocket)
+    if (rocket) loadIntoOrk(rocket)
+    // Else the tab keeps showing the last rocket, which is not this design's.
+    else orkTrack.current = openedWithout(orkTrack.current)
+    saveOrkConfig({ version: 1, cad, recovery, openrocket: rocket })
+  }, [loadIntoOrk])
 
   // Effective mass per occurrence, sent to the backend so its CG matches exactly
   // what is on screen (material and typed-in overrides included). The backend is
@@ -550,13 +576,13 @@ export default function App() {
         modelId,
         orkRequest({ outerFaces, finFaces, finCount, motor: motorSel, railLength, flight }, recovery, massOverrides),
       )
-      setOrkLoad({ key: Date.now(), document })
+      loadIntoOrk(document)
     } catch (exc) {
       setOrkLoadError(exc instanceof Error ? exc.message : String(exc))
     } finally {
       setOrkLoadBusy(false)
     }
-  }, [modelId, outerFaces, finFaces, finCount, massOverrides, motorSel, railLength, flight, recovery])
+  }, [modelId, outerFaces, finFaces, finCount, massOverrides, motorSel, railLength, flight, recovery, loadIntoOrk])
 
   const [motorFileError, setMotorFileError] = useState<string | null>(null)
   const handleDownloadMotorFile = useCallback(async () => {
@@ -932,9 +958,11 @@ export default function App() {
         </ReadOnlyProvider>
       )}
 
-      {/* The OpenRocket tab. Outside the design's ReadOnlyProvider: its document is
-          its own (not part of the design), so the checkout does not gate it. Its
-          OpenRocket light look is scoped to its own root (.orw). */}
+      {/* The OpenRocket tab. Its rocket is saved with the design, so without the
+          checkout an edit here stays on this screen (the design bar's autosave is
+          what is gated). Outside ReadOnlyProvider because the workbench has no
+          read-only mode of its own. Its OpenRocket light look is scoped to its own
+          root (.orw). */}
       {orkMounted && (
         <div
           className="relative min-h-0 flex-1"
@@ -946,7 +974,7 @@ export default function App() {
               apiBase={ORK_API}
               allowMock={false}
               active={activeTab === 'openrocket'}
-              onState={setOrkState}
+              onState={handleOrkState}
               load={orkLoad}
             />
           </div>

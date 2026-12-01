@@ -73,6 +73,7 @@ def env(tmp_path) -> dict[str, str]:
         "OPENROCKET_URL": "http://openrocket",
         "FEED_TWIN_URL": "http://feed-twin",
         "DAQ_VIEWER_URL": "http://daq-viewer",
+        "OPENROCKET_PUBLIC_URL": "https://openrocket.example",
     }
 
 
