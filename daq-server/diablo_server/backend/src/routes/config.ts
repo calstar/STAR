@@ -3,7 +3,7 @@
  * Handles reading and writing config.toml
  */
 
-import { readFileSync, writeFileSync, copyFileSync, existsSync, readdirSync } from 'fs';
+import { readFileSync, writeFileSync, copyFileSync, existsSync, readdirSync, statSync } from 'fs';
 import { t7Channels } from '../../../shared/config-validation.js';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -208,12 +208,11 @@ export function writeConfig(config: any, configPath: string = getConfigPath()): 
   try {
     console.log(`💾 Writing config to: ${configPath}`);
 
-    // Check if file is writable
-    try {
-      const stats = require('fs').statSync(configPath);
+    const stats = statSync(configPath, { throwIfNoEntry: false });
+    if (stats) {
       console.log(`   File exists, size: ${stats.size} bytes`);
-    } catch (statError) {
-      console.warn(`   File may not exist yet, will create`);
+    } else {
+      console.log('   Creating a new config file');
     }
 
     // smol-toml (TOML 1.0) stringifies actuator_roles' mixed-type arrays natively and emits
