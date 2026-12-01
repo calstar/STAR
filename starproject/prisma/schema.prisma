@@ -45,6 +45,8 @@ model User {
   payeeProfile            PayeeProfile?
   createdReimbursements   Reimbursement[]      @relation("ReimbursementCreatedBy")
   approvedReimbursements  Reimbursement[]      @relation("ReimbursementApprovedBy")
+  filedReimbursements     Reimbursement[]      @relation("ReimbursementFiler")
+  callinkConnection       CallinkConnection?
   reimbursementEvents     ReimbursementEvent[] @relation("ReimbursementEventActor")
   apiTokens               ApiToken[]
   oauthCodes              OAuthCode[]
@@ -477,6 +479,12 @@ model Reimbursement {
   approvedById String?
   approvedBy   User?   @relation("ReimbursementApprovedBy", fields: [approvedById], references: [id])
 
+  // Whose CalLink account files it: whoever put it in the queue (the member who
+  // filed it, or who pressed Send or Retry). The worker files it only with that
+  // member's connected CalLink session, so it waits while they aren't connected.
+  filerId String?
+  filer   User?   @relation("ReimbursementFiler", fields: [filerId], references: [id], onDelete: SetNull)
+
   // What the money went to, for the Finance tab's spending breakdown. The member
   // picks them on the form; an admin tags imported requests in the detail card.
   projectId  String?
@@ -639,18 +647,29 @@ model PayeeProfile {
 // The worker's last report: whether its CalLink session is alive and when it
 // last scraped. One row, id "callink".
 model WorkerStatus {
-  id               String    @id
-  session          String // ok | expired
-  sessionExpiresAt DateTime? // CalLink logins last a fixed 24 h from sign-in
-  lastSeenAt       DateTime
-  lastScrapeAt     DateTime?
-  note             String?
-  // An admin's "Sign in to CalLink" button: requested → running → waiting_duo → ok | failed.
-  loginState       String?
-  loginRequestedAt DateTime?
-  loginRequestedBy String?
-  loginUpdatedAt   DateTime?
-  loginNote        String?
+  id           String    @id
+  lastSeenAt   DateTime
+  lastScrapeAt DateTime?
+  note         String?
+}
+
+// A member's CalLink, connected from /reimbursements. They give their CalNet ID
+// and passphrase once; STARProject holds the passphrase in memory only until
+// callink-worker takes it (never in the database), the worker signs in and Duo
+// pushes to their phone, and the worker keeps only the cookies. CalLink logins
+// last a fixed 24 h, after which they connect again.
+model CallinkConnection {
+  userId      String    @id
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  calnetId    String // the CalNet ID it signs in as (not secret)
+  // requested -> running -> waiting_duo -> ok | failed; ok becomes expired when CalLink drops it.
+  state       String
+  note        String?
+  duoCode     String? // the number verified Duo Push asks them to type on their phone
+  requestedAt DateTime
+  updatedAt   DateTime
+  expiresAt   DateTime? // when CalLink's 24 h login runs out
+  checkedAt   DateTime? // the worker last confirmed the session against CalLink
 }
 
 // ---- the Finance tab (admins only) -----------------------------------------------

@@ -1,29 +1,34 @@
-// Files approved STARProject reimbursements on CalLink and keeps STARProject's copy of
-// CalLink current. Runs until stopped.
+// Files STARProject reimbursements on CalLink, each under the CalLink account of the
+// member who sent it, and keeps STARProject's copy of CalLink current. Runs until stopped.
 //
 //   node worker.mjs            # dry: builds and checks each form, files nothing, hands jobs back
 //   node worker.mjs --live     # files them
 //   node worker.mjs --once     # one pass (claim at most one job), then exit
 //
+// Members connect their own CalLink on /reimbursements: STARProject hands this worker
+// their CalNet ID and passphrase for that one sign-in, Duo pushes to their phone, and
+// only the resulting cookies are kept (lib/sessions.mjs), until CalLink's 24 h runs out.
+//
 // Never files anything twice. Before posting it looks for the request's [STAR R-n] tag
 // on CalLink; a journal entry written before the final POST means a crash at any point
 // is reported honestly on restart ("maybe filed" goes to an admin, not back in the queue).
-import { spawn } from 'node:child_process';
+import { chromium } from 'playwright';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { starproject } from './lib/api.mjs';
 import { accountProbes } from './lib/accounts.mjs';
-import { BASE, ORG, RUNS, SessionExpired, brief, get, getJson, listAll, log, openSession, sessionAlive, sessionExpiresAt } from './lib/callink.mjs';
+import { BASE, ORG, RUNS, SessionExpired, brief, get, getJson, listAll, log } from './lib/callink.mjs';
 import { MaybeFiled, NotFiled, fileRequest } from './lib/file.mjs';
+import { signIn } from './lib/login.mjs';
 import { findByTag } from './lib/match.mjs';
 import { scrapeAll } from './lib/scrape.mjs';
+import { Sessions } from './lib/sessions.mjs';
 import { validateRequest } from './request.mjs';
 
 const live = process.argv.includes('--live');
 const once = process.argv.includes('--once');
 const POLL_MS = 60_000;
-const EXPIRED_POLL_MS = 5 * 60_000;
 const SCRAPE_EVERY_MS = 24 * 3600_000;
 const ACCOUNTS_EVERY_MS = 3600_000;
 const LOGIN_POLL_MS = 10_000;
@@ -91,20 +96,64 @@ async function replayJournal() {
 // ---- jobs -------------------------------------------------------------------------------
 
 /** An earlier filing's lease ran out. Look for it on CalLink; never file it again. */
-async function reconcile(ctx, job) {
-  const hits = findByTag(await listAll(ctx, { limit: 100, quiet: true }), job.tag);
+
+// ---- jobs -------------------------------------------------------------------------------
+
+class CantCheck extends Error {}
+
+/** CalLink's newest requests, read with the filer's own session if it may list them,
+ * else an officer's. Looking for a request's tag is what keeps a filing from happening
+ * twice, so with neither this throws rather than guess. */
+async function recentRequests(filerId) {
+  const tried = new Set();
+  for (const ctx of [sessions.ctx(filerId), sessions.reader(readers)]) {
+    if (!ctx || tried.has(ctx)) continue;
+    tried.add(ctx);
+    try {
+      return await listAll(ctx, { limit: 100, quiet: true });
+    } catch (e) {
+      log(`listing CalLink requests failed (${brief(e)}); trying another session`);
+    }
+  }
+  throw new CantCheck('could not read CalLink\'s request list to check for an earlier filing; an officer (admin or PVP) needs to connect CalLink');
+}
+
+/** An earlier filing's lease ran out. Look for it on CalLink; never file it again. */
+async function reconcile(job) {
+  let rows;
+  try {
+    rows = await recentRequests(job.filerId);
+  } catch (e) {
+    // Can't look yet: leave the lease to run out again and retry then.
+    log(`R-${job.number}: reconcile postponed: ${brief(e)}`);
+    return;
+  }
+  const hits = findByTag(rows, job.tag);
   log(`R-${job.number}: reconcile, ${hits.length} on CalLink with ${job.tag}`);
   if (hits.length === 1) await report(job.id, { ok: true, callinkId: hits[0].id, callinkRequestNumber: String(hits[0].requestNumber) });
   else if (hits.length === 0) await report(job.id, { ok: false, filed: false, error: `not on CalLink (searched for ${job.tag}) after the worker stopped mid-filing` });
   else await report(job.id, { ok: false, filed: 'unknown', error: `${hits.length} CalLink requests carry ${job.tag}` });
 }
 
-async function file(ctx, claimed) {
+async function file(claimed) {
   const { job, request, receipts } = claimed;
+  const ctx = sessions.ctx(job.filerId);
+  if (!ctx) {
+    // Its session lapsed between the heartbeat and the claim: hand it back for later.
+    log(`R-${job.number}: the filer's CalLink session is gone; handing it back`);
+    await api.release(job.id);
+    return 'released';
+  }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `callink-R${job.number}-`));
   try {
     // Already there? (A filing STARProject never heard about.) Then it is filed.
-    const existing = findByTag(await listAll(ctx, { limit: 100, quiet: true }), job.tag);
+    let rows;
+    try {
+      rows = await recentRequests(job.filerId);
+    } catch (e) {
+      return report(job.id, { ok: false, filed: false, error: brief(e) });
+    }
+    const existing = findByTag(rows, job.tag);
     if (existing.length) {
       log(`R-${job.number}: already on CalLink as ${existing.map(r => r.requestNumber).join(', ')}; not filing again`);
       if (existing.length === 1) return report(job.id, { ok: true, callinkId: existing[0].id, callinkRequestNumber: String(existing[0].requestNumber) });
@@ -150,49 +199,58 @@ async function file(ctx, claimed) {
   }
 }
 
-// ---- the admin "Sign in to CalLink" button --------------------------------------------
+// ---- "Connect CalLink" ----------------------------------------------------------------------
 
-/** Run `session.mjs login --fresh` (the same sign-in as by hand over SSH) and tell
- * STARProject how it goes. The browser profile is one process's at a time, so the
- * caller closes its session first and reopens it after. */
-function signIn() {
-  return new Promise(resolve => {
-    const child = spawn(process.execPath, [path.join(import.meta.dirname, 'session.mjs'), 'login', '--fresh'], { stdio: ['ignore', 'pipe', 'pipe'] });
-    let last = '';
-    const onLine = line => {
-      if (!line.trim()) return;
-      console.log(line);
-      last = line.replace(/^\S+Z /, '');
-      if (/approve the Duo push/.test(line)) api.reportLogin('waiting_duo').catch(e => log('login report failed:', brief(e)));
-    };
-    for (const stream of [child.stdout, child.stderr]) {
-      let buf = '';
-      stream.on('data', d => {
-        buf += d;
-        const lines = buf.split('\n');
-        buf = lines.pop();
-        lines.forEach(onLine);
-      });
+const signingIn = new Set();
+/** Counts finished sign-ins, so the idle wait can go round at once after one. */
+let signInsDone = 0;
+
+/** Sign a member in, in the background (Duo waits up to 2 minutes; filing carries on
+ * meanwhile), and tell STARProject how it goes. The passphrase lives only in this
+ * call's arguments. */
+function connect({ userId, calnetId, password }) {
+  if (signingIn.has(userId)) return;
+  signingIn.add(userId);
+  const label = `connect ${calnetId}:`;
+  const tell = (state, extra) => api.reportLogin(userId, state, extra).catch(e => log(label, 'report failed:', brief(e)));
+  (async () => {
+    let ctx;
+    try {
+      ctx = await sessions.scratch(userId);
+      // A fresh CalLink login (a new 24 h), whatever this browser had before.
+      await ctx.clearCookies({ domain: /callink\.berkeley\.edu$/ });
+      const res = await signIn(ctx, { username: calnetId, password, label, onDuo: ({ code }) => tell('waiting_duo', { duoCode: code }) });
+      if (!res.ok) {
+        log(label, 'failed:', res.note);
+        await tell('failed', { note: res.note });
+        await ctx.close();
+        return;
+      }
+      await sessions.adopt(userId, ctx);
+      const expiresAt = sessions.map.get(userId)?.expiresAt;
+      log(label, `connected${expiresAt ? ` until ${expiresAt.toISOString()}` : ''}`);
+      await tell('ok', { expiresAt: expiresAt?.toISOString() ?? null });
+    } catch (e) {
+      log(label, 'error:', brief(e));
+      await tell('failed', { note: `the worker hit an error: ${brief(e)}` });
+      await ctx?.close().catch(() => {});
+    } finally {
+      signingIn.delete(userId);
+      signInsDone++;
+      wake();
     }
-    child.on('close', code => resolve(code === 0 ? { ok: true } : { ok: false, note: /stuck at|did not reach/.test(last) ? 'Duo was not approved in time' : last }));
-  });
+  })();
 }
 
-/** Ask STARProject what's waiting: sign in now if an admin asked (signedIn), and
- * whether a job is ready to claim (work). */
+/** Ask STARProject what's waiting: start any sign-ins members asked for, and say
+ * whether a job is ready to claim. */
 async function pollServer() {
-  const p = await api.poll().catch(e => { log('login poll failed:', brief(e)); return { login: false, work: false }; });
-  if (!p.login) return { signedIn: false, work: p.work };
-  log('an admin asked for a CalLink sign-in');
-  await ctx.close();
-  const res = await signIn();
-  ctx = await openSession();
-  log(`sign-in ${res.ok ? 'succeeded' : `failed: ${res.note}`}`);
-  await api.reportLogin(res.ok ? 'ok' : 'failed', res.note).catch(e => log('login report failed:', brief(e)));
-  return { signedIn: true, work: p.work };
+  const p = await api.poll().catch(e => { log('poll failed:', brief(e)); return { logins: [], work: false }; });
+  for (const l of p.logins) connect(l);
+  return p;
 }
 
-// ---- the loop -----------------------------------------------------------------------------
+// ---- STAR-wide reads, with an officer's session ---------------------------------------------
 
 async function scrapeAndPush(ctx) {
   log('nightly scrape');
@@ -232,7 +290,7 @@ async function fetchReceipts(ctx) {
   let got = 0;
   for (const r of receipts) {
     if (stopping) break;
-    // Only ever CalLink: the worker's signed-in browser goes nowhere else.
+    // Only ever CalLink: a signed-in browser goes nowhere else.
     if (new URL(r.href).origin !== new URL(BASE).origin) {
       await api.receiptFailed(r.id, 'not a CalLink address');
       continue;
@@ -250,72 +308,82 @@ async function fetchReceipts(ctx) {
   return receipts.length;
 }
 
-function receiptsFailed(e) {
-  // Signed out mid-download: stop trying until the main loop sees a live session again.
-  if (e instanceof SessionExpired) sessionOk = false;
-  log('receipt downloads failed:', brief(e));
+const receiptsFailed = e => log('receipt downloads failed:', brief(e));
+
+/** Report every session to STARProject and drop the ones it no longer wants. */
+async function heartbeat() {
+  const states = await sessions.check();
+  const out = await api.heartbeat({ sessions: states, lastScrapeAt: state().lastScrapeAt ?? null }).catch(e => {
+    log('heartbeat failed:', brief(e));
+    return null;
+  });
+  if (!out) return;
+  readers = Array.isArray(out.readers) ? out.readers : [];
+  const keep = new Set(Array.isArray(out.keep) ? out.keep : []);
+  for (const userId of [...sessions.map.keys()]) {
+    if (keep.has(userId) || signingIn.has(userId)) continue;
+    log(`session ${userId}: disconnected in STARProject; forgetting it`);
+    await sessions.drop(userId);
+  }
 }
+
+// ---- the loop -----------------------------------------------------------------------------
 
 log(`worker starting (${live ? 'LIVE: files on CalLink' : 'dry run'}${once ? ', one pass' : ''})`);
 await replayJournal();
-let ctx = await openSession();
+const browser = await chromium.launch({ headless: true });
+const sessions = new Sessions(browser);
+log(`${await sessions.loadAll()} saved CalLink session(s)`);
+/** Officers' user ids, from the last heartbeat: their sessions read all of STAR's requests. */
+let readers = [];
 let stopping = false;
-let sessionOk = false;
 let wake = () => {};
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopping = true; wake(); log(`${sig}: finishing the current step`); });
 const nap = ms => new Promise(res => { const t = setTimeout(res, ms); wake = () => { clearTimeout(t); res(); }; });
-// Wait between polls, but stop waiting the moment we're asked to stop, answer a
-// sign-in request within seconds (then go round the loop at once to report it),
-// with `wakeForWork` go round at once when a job is waiting (a PVP just sent one),
-// and bring in receipts someone is waiting on over MCP.
+// Wait between passes, but stop waiting the moment we're asked to stop, start a
+// member's sign-in within seconds (and go round at once when one finishes, to report
+// it and file what was waiting on it), with `wakeForWork` go round at once when a
+// job is waiting, and bring in receipts someone is waiting on over MCP.
 async function idle(ms, { wakeForWork = false } = {}) {
   for (const end = Date.now() + ms; !stopping && Date.now() < end; ) {
+    const done = signInsDone;
     await nap(Math.min(LOGIN_POLL_MS, end - Date.now()));
     if (stopping || once) continue;
+    if (signInsDone !== done) return;
     const polled = await pollServer();
-    if (polled.signedIn) return;
-    if (wakeForWork && polled.work && sessionOk) return;
-    if (sessionOk) await fetchReceipts(ctx).catch(receiptsFailed);
+    if (wakeForWork && polled.work) return;
+    const reader = sessions.reader(readers);
+    if (reader) await fetchReceipts(reader).catch(receiptsFailed);
   }
 }
 
 try {
   while (!stopping) {
     if (!once) await pollServer();
-    const alive = await sessionAlive(ctx).catch(() => false);
-    sessionOk = alive;
-    const expires = alive ? await sessionExpiresAt(ctx) : null;
-    await api.heartbeat({
-      session: alive ? 'ok' : 'expired',
-      sessionExpiresAt: expires?.toISOString() ?? null,
-      lastScrapeAt: state().lastScrapeAt ?? null,
-    }).catch(e => log('heartbeat failed:', brief(e)));
-    if (!alive) {
-      log('CalLink session expired: press "Sign in to CalLink" on /reimbursements (or run `node session.mjs login`) and approve the Duo push');
-      if (once) break;
-      await idle(EXPIRED_POLL_MS);
-      continue;
+    await heartbeat();
+
+    const reader = sessions.reader(readers);
+    if (reader && !once) {
+      const last = state().lastScrapeAt;
+      // A state from before account balances has no probes yet: scrape now to find them.
+      if (!last || !state().accountProbes || Date.now() - new Date(last).getTime() > SCRAPE_EVERY_MS) {
+        await scrapeAndPush(reader).catch(e => {
+          log('scrape failed:', brief(e));
+          // Not again every poll: the next try is the nightly one.
+          if (last) saveState({ ...state(), accountProbes: state().accountProbes ?? {} });
+        });
+      }
+      const lastAccounts = state().lastAccountsAt;
+      if (!lastAccounts || Date.now() - new Date(lastAccounts).getTime() > ACCOUNTS_EVERY_MS) {
+        await refreshAccounts(reader).catch(e => log('account balances failed:', brief(e)));
+      }
+      await fetchReceipts(reader).catch(receiptsFailed);
     }
 
-    const last = state().lastScrapeAt;
-    // A state from before account balances has no probes yet: scrape now to find them.
-    if (!once && (!last || !state().accountProbes || Date.now() - new Date(last).getTime() > SCRAPE_EVERY_MS)) {
-      await scrapeAndPush(ctx).catch(e => {
-        log('scrape failed:', brief(e));
-        // Not again every poll: the next try is the nightly one.
-        if (last) saveState({ ...state(), accountProbes: state().accountProbes ?? {} });
-      });
-    }
-    const lastAccounts = state().lastAccountsAt;
-    if (!once && (!lastAccounts || Date.now() - new Date(lastAccounts).getTime() > ACCOUNTS_EVERY_MS)) {
-      await refreshAccounts(ctx).catch(e => log('account balances failed:', brief(e)));
-    }
-
-    if (!once) await fetchReceipts(ctx).catch(receiptsFailed);
-
-    const claimed = await api.claim().catch(e => { log('claim failed:', brief(e)); return null; });
-    if (claimed?.kind === 'reconcile') await reconcile(ctx, claimed.job);
-    const released = claimed?.kind === 'file' && (await file(ctx, claimed)) === 'released';
+    const filers = sessions.alive();
+    const claimed = filers.length ? await api.claim(filers).catch(e => { log('claim failed:', brief(e)); return null; }) : null;
+    if (claimed?.kind === 'reconcile') await reconcile(claimed.job);
+    const released = claimed?.kind === 'file' && (await file(claimed)) === 'released';
     if (once) break;
     // A dry run hands the job back, so the next claim is the same job: wait a poll
     // rather than claim and release it every second.
@@ -327,5 +395,6 @@ try {
   log('worker error:', brief(e));
   process.exitCode = 1;
 } finally {
-  await ctx.close();
+  await sessions.closeAll();
+  await browser.close();
 }

@@ -1,22 +1,27 @@
 import { NextResponse } from "next/server";
 
-import { heartbeat } from "@/lib/finance/worker";
+import { heartbeat, type SessionReport } from "@/lib/finance/worker";
 import { jsonBody, requireWorker } from "@/lib/finance/worker-route";
 
 export const dynamic = "force-dynamic";
 
-/** The worker says whether its CalLink session is alive; admins see it on /reimbursements. */
+const validSession = (s: unknown): s is SessionReport => {
+  const v = s as SessionReport;
+  return (
+    !!v &&
+    typeof v.userId === "string" &&
+    typeof v.alive === "boolean" &&
+    (v.expiresAt == null || (typeof v.expiresAt === "string" && !Number.isNaN(new Date(v.expiresAt).getTime())))
+  );
+};
+
+/** The worker reports each member's CalLink session; members see theirs on /reimbursements. */
 export async function POST(req: Request) {
   const denied = requireWorker(req);
   if (denied) return denied;
-  const body = await jsonBody<{ session?: string; sessionExpiresAt?: string | null; lastScrapeAt?: string | null; note?: string | null }>(req);
-  if (body?.session !== "ok" && body?.session !== "expired") {
-    return NextResponse.json({ error: 'session must be "ok" or "expired"' }, { status: 400 });
+  const body = await jsonBody<{ sessions?: unknown; lastScrapeAt?: string | null; note?: string | null }>(req);
+  if (!Array.isArray(body?.sessions) || !body.sessions.every(validSession)) {
+    return NextResponse.json({ error: "sessions must be a list of { userId, alive, expiresAt }" }, { status: 400 });
   }
-  if (body.sessionExpiresAt != null && Number.isNaN(new Date(body.sessionExpiresAt).getTime())) {
-    return NextResponse.json({ error: "sessionExpiresAt must be a date" }, { status: 400 });
-  }
-  return NextResponse.json(
-    await heartbeat({ session: body.session, sessionExpiresAt: body.sessionExpiresAt, lastScrapeAt: body.lastScrapeAt, note: body.note }),
-  );
+  return NextResponse.json(await heartbeat({ sessions: body.sessions, lastScrapeAt: body.lastScrapeAt, note: body.note }));
 }

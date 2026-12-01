@@ -4,7 +4,8 @@ import { isAdmin } from "@/lib/admins";
 import { isPvp } from "@/lib/pvp";
 import { canSeePii, isMine, redact, type DetailDto, type ItemDto, type PiiDto, type Viewer } from "@/lib/finance/access";
 import { bulkApplies } from "@/lib/finance/bulk";
-import { displayStatus, needsAdmin, needsPvp, type Tone } from "@/lib/finance/status";
+import { isConnected } from "@/lib/finance/connect";
+import { displayStatus, needsAdmin, type Tone } from "@/lib/finance/status";
 import { prisma } from "@/lib/db";
 import { displayNameOf } from "@/lib/names";
 import { pathOf } from "@/lib/project-tree";
@@ -35,7 +36,8 @@ export type FinanceRow = {
   callinkRequestNumber: string | null;
   vendors: string;
   mine: boolean;
-  /** Waiting on this viewer: an admin's review, or (for a PVP) a send to CalLink. */
+  /** Waiting on this viewer: a failed or unconfirmed filing (officers), or their own
+   * request still to send or retry. */
   needsAdmin: boolean;
   /** Filed through STARProject, or imported from CalLink. */
   source: "callink" | "starproject";
@@ -71,9 +73,11 @@ export async function listFinanceRows(viewer: Viewer): Promise<FinanceRow[]> {
       projectId: true,
       subteamId: true,
       subteam: { select: { name: true } },
+      filer: { select: FILER_SELECT },
     },
   });
   const tree = await getProjectTree();
+  const now = Date.now();
   return rows
     .map((r) => ({
       id: r.id,
@@ -83,12 +87,12 @@ export async function listFinanceRows(viewer: Viewer): Promise<FinanceRow[]> {
       submitterName: r.submitterName,
       amountCents: r.amountCents,
       date: (r.submittedOn ?? r.createdAt).toISOString(),
-      status: displayStatus(r),
+      status: queuedStatus(r, now) ?? displayStatus(r),
       rawStatus: r.status,
       callinkRequestNumber: r.callinkRequestNumber,
       vendors: [...new Set(r.items.map((i) => i.vendor).filter(Boolean))].join(", "),
       mine: isMine(viewer, r),
-      needsAdmin: (viewer.isAdmin && needsAdmin(r)) || (viewer.isPvp && needsPvp(r)),
+      needsAdmin: ((viewer.isAdmin || viewer.isPvp) && needsAdmin(r)) || (r.createdById === viewer.id && OWNER_TODO.includes(r.status)),
       source: r.source,
       projectId: r.projectId,
       projectLabel: r.projectId ? pathOf(tree, r.projectId) || null : null,
@@ -96,6 +100,31 @@ export async function listFinanceRows(viewer: Viewer): Promise<FinanceRow[]> {
       subteamName: r.subteam?.name ?? null,
     }))
     .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+const FILER_SELECT = {
+  name: true,
+  email: true,
+  displayName: true,
+  callinkConnection: { select: { state: true, expiresAt: true, calnetId: true } },
+} as const;
+
+// The member's own to-do: send one from before filing went straight to CalLink, or retry a failure.
+const OWNER_TODO: ReimbursementStatus[] = ["pending_approval", "awaiting_send", "failed"];
+
+type FilerRow = {
+  name: string | null;
+  email: string;
+  displayName: string | null;
+  callinkConnection: { state: string; expiresAt: Date | null; calnetId: string } | null;
+};
+
+/** A queued request the worker can't file yet, because its filer's CalLink isn't connected. */
+function queuedStatus(r: { status: ReimbursementStatus; needsCheck: boolean; filer: FilerRow | null }, now: number) {
+  if (r.status !== "approved" || r.needsCheck) return null;
+  if (!r.filer) return { key: "approved", label: "Queued: needs sending again", tone: "amber" as Tone };
+  if (isConnected(r.filer.callinkConnection, now)) return null;
+  return { key: "approved", label: `Queued: waiting for ${displayNameOf(r.filer)} to connect CalLink`, tone: "amber" as Tone };
 }
 
 export type FinanceEvent = {
@@ -141,7 +170,9 @@ export type FinanceDetail = DetailDto<{
   subteamName: string | null;
   events: FinanceEvent[];
   /** What this viewer may do; the actions check again on the server. */
-  can: { seePii: boolean; approve: boolean; reject: boolean; send: boolean; retry: boolean; cancel: boolean; resolve: boolean; tag: boolean };
+  /** Whose CalLink files it (queued or filing), and whether that's connected. */
+  filer: { name: string; calnetId: string | null; connected: boolean } | null;
+  can: { seePii: boolean; reject: boolean; send: boolean; retry: boolean; cancel: boolean; resolve: boolean; tag: boolean };
 }>;
 
 export async function getFinanceDetail(number: number, viewer: Viewer): Promise<FinanceDetail | null> {
@@ -149,6 +180,7 @@ export async function getFinanceDetail(number: number, viewer: Viewer): Promise<
     where: { number },
     include: {
       createdBy: { select: { name: true, email: true, displayName: true } },
+      filer: { select: FILER_SELECT },
       subteam: { select: { name: true } },
       items: {
         orderBy: { position: "asc" },
@@ -173,6 +205,7 @@ export async function getFinanceDetail(number: number, viewer: Viewer): Promise<
     : null;
 
   const owner = !!r.createdById && r.createdById === viewer.id;
+  const who = { isAdmin: viewer.isAdmin, isPvp: viewer.isPvp, isOwner: owner };
   const items: ItemDto[] = r.items.map((i) => ({
     position: i.position,
     date: i.date,
@@ -198,7 +231,7 @@ export async function getFinanceDetail(number: number, viewer: Viewer): Promise<
     number: r.number,
     source: r.source,
     status: r.status,
-    display: displayStatus(r),
+    display: queuedStatus(r, Date.now()) ?? displayStatus(r),
     subject: r.subject,
     description: r.description,
     eventDetails: r.eventDetails,
@@ -232,13 +265,20 @@ export async function getFinanceDetail(number: number, viewer: Viewer): Promise<
       by: e.actor ? displayNameOf(e.actor) : (e.actorLabel ?? ""),
       at: e.createdAt.toISOString(),
     })),
+    filer:
+      r.filer && ["approved", "submitting", "submitted", "failed"].includes(r.status)
+        ? {
+            name: displayNameOf(r.filer),
+            calnetId: r.filer.callinkConnection?.calnetId ?? null,
+            connected: isConnected(r.filer.callinkConnection, Date.now()),
+          }
+        : null,
     can: {
       seePii: allowed,
-      approve: bulkApplies("approve", r.status, viewer),
       reject: bulkApplies("reject", r.status, viewer),
-      send: bulkApplies("send", r.status, viewer),
-      retry: bulkApplies("retry", r.status, viewer),
-      cancel: bulkApplies("cancel", r.status, viewer) || (owner && r.status === "pending_approval"),
+      send: bulkApplies("send", r.status, who),
+      retry: bulkApplies("retry", r.status, who),
+      cancel: bulkApplies("cancel", r.status, who),
       resolve: viewer.isAdmin && r.status === "submitting" && r.needsCheck,
       tag: canTag(viewer, r),
     },
