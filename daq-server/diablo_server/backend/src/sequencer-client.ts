@@ -14,7 +14,7 @@
  * (`test/characterization/pipeline/golden/<mode>/ws_events.txt`: the refusals, and the `holds` mode's
  * accepted hold, timeout and ECONNREFUSED replies).
  *
- * Import-time effects: none — `SEQUENCER_PORT` is computed from `process.env`.
+ * Import validates ACTUATOR_SERVICE_PORT before the backend starts listening.
  *
  * Moved verbatim from `server.ts` (`sendToActuatorService`), renamed. The env var and the log
  * texts keep their historical `actuator_service` name.
@@ -26,7 +26,11 @@ import * as net from 'net';
  * The sequencer's command port: `ACTUATOR_SERVICE_PORT`, default 9998. `server.ts` imports this
  * for its `Actuator service: localhost:<port>` startup log line.
  */
-export const SEQUENCER_PORT = parseInt(process.env.ACTUATOR_SERVICE_PORT ?? '9998', 10);
+const configuredPort = process.env.ACTUATOR_SERVICE_PORT ?? '9998';
+export const SEQUENCER_PORT = Number(configuredPort);
+if (!/^\d+$/.test(configuredPort) || SEQUENCER_PORT < 1 || SEQUENCER_PORT > 65535) {
+  throw new Error('ACTUATOR_SERVICE_PORT must be a decimal TCP port from 1 to 65535');
+}
 
 /**
  * Send one command line to the sequencer and resolve with its reply.
@@ -46,12 +50,6 @@ export const SEQUENCER_PORT = parseInt(process.env.ACTUATOR_SERVICE_PORT ?? '999
  * - `error` → warns `[ThinServer] actuator_service connect error: <msg>`, then
  *   `{ ok: false, reply: err.message }` (e.g. `connect ECONNREFUSED 127.0.0.1:9998`);
  * - 2000 ms of socket inactivity → socket destroyed, `{ ok: false, reply: 'timeout' }`.
- *
- * It rejects when the port is invalid: a non-numeric `ACTUATOR_SERVICE_PORT` makes
- * `SEQUENCER_PORT` NaN and `net.connect` throws ERR_SOCKET_BAD_PORT synchronously inside the
- * executor, so the promise rejects before any socket exists (defect D-SEQPORT, LEDGER D93, kept
- * as is). Callers' `.catch(() => {})` (debug_mode, the SCRIPTS poll) are kept: promise shapes are
- * not changed in a refactor.
  */
 export function sendToSequencer(line: string): Promise<{ ok: boolean; reply: string }> {
   return new Promise((resolve) => {
