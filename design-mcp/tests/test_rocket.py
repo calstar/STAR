@@ -170,3 +170,90 @@ async def test_get_rocket_says_when_a_design_has_none(harness):
     )
     result = await harness.call("openrocket_get_rocket", {"design_id": "cad-only"})
     assert result["isError"] and "no OpenRocket-tab rocket" in result["content"][0]["text"]
+
+
+def flight_body(descent: dict | None) -> dict:
+    out = {
+        "motor": {"name": "Estes C6", "format": ""},
+        "samples": [{"t": i * 0.1, "altitude": float(i), "speed": 1.0, "mach": 0.01} for i in range(50)],
+        "fft": {"frequency": [1.0], "amplitude": [2.0]},
+        "apogee": 320.0,
+        "maxSpeed": 95.0,
+        "approximations": ["drag: the tab's"],
+        "rocket": {"configId": "c1", "drag": [[0.1, 0.6]] * 29, "surfaces": [{"kind": "nose", "name": "Nose"}]},
+    }
+    if descent is not None:
+        out["descent"] = descent
+    return out
+
+
+DESCENT = {
+    "config": {"vehicle": {"m": 0.06, "h_a": 320.0, "d_body": 0.025, "l_body": 0.43}, "devices": [{"name": "Chute"}]},
+    "notes": ["deployment: defaults"],
+    "nominal": {"flightTime": 84.0, "impactVelocity": 4.3},
+}
+
+
+async def test_fly_sends_the_rocket_and_keeps_the_time_series_as_a_table(harness):
+    sent: list[dict] = []
+
+    def fly(req: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json=flight_body(DESCENT))
+
+    harness.fake.on("openrocket", "POST", "/api/ork-flight", fly)
+    result = await harness.call(
+        "openrocket_fly_rocket", {"document": ROCKET, "config_id": "c2", "inclination": 90, "rail_length": 2}
+    )
+    assert not result["isError"], result["content"]
+    out = json.loads(result["content"][-1]["text"])
+    (body,) = sent
+    assert body["document"] == ROCKET and body["configId"] == "c2"
+    assert body["inclination"] == 90 and body["railLength"] == 2 and body["descent"] is True
+    assert out["ascent"]["apogee"] == 320.0
+    assert "samples" not in out["ascent"] and "fft" not in out["ascent"], "the series goes in the table"
+    assert "drag" not in out["ascent"]["rocket"]
+    assert out["table"]["table_id"].startswith("tbl_")
+    assert out["descent"]["nominal"]["impactVelocity"] == 4.3
+
+
+async def test_fly_all_recovery_cases_runs_the_descents_own_simulation(harness):
+    both: list[dict] = []
+    harness.fake.on("openrocket", "POST", "/api/ork-flight", lambda req: httpx.Response(200, json=flight_body(DESCENT)))
+
+    def simulate(req: httpx.Request) -> httpx.Response:
+        both.append(json.loads(req.content))
+        return httpx.Response(200, json={"axial": {"cases": {}}, "broadside": {"cases": {}}})
+
+    harness.fake.on("openrocket", "POST", "/api/simulate/both", simulate)
+    result = await harness.call("openrocket_fly_rocket", {"document": ROCKET, "recovery": "all"})
+    assert not result["isError"], result["content"]
+    out = json.loads(result["content"][-1]["text"])
+    assert both == [DESCENT["config"]], "the descent is run on exactly the config the flight derived"
+    assert set(out["descent"]["all_cases"]) == {"axial", "broadside"}
+
+
+async def test_fly_without_recovery_asks_for_no_descent(harness):
+    sent: list[dict] = []
+
+    def fly(req: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json=flight_body(None))
+
+    harness.fake.on("openrocket", "POST", "/api/ork-flight", fly)
+    result = await harness.call("openrocket_fly_rocket", {"document": ROCKET, "recovery": "none"})
+    assert not result["isError"], result["content"]
+    assert sent[0]["descent"] is False
+    assert "descent" not in json.loads(result["content"][-1]["text"])
+
+
+async def test_fly_passes_a_refusal_through(harness):
+    harness.fake.on(
+        "openrocket",
+        "POST",
+        "/api/ork-flight",
+        lambda req: httpx.Response(422, json={"detail": "Tube fin set: tube fins are not flown"}),
+    )
+    result = await harness.call("openrocket_fly_rocket", {"document": ROCKET})
+    assert result["isError"]
+    assert "tube fins" in json.dumps(result["content"])

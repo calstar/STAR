@@ -79,6 +79,7 @@ const VIEW_ONLY: Record<string, string> = {
   'FlightDynamicsTab.tsx:setExpanded': 'expands a chart',
   'FlightDynamicsTab.tsx:run': 'runs the flight simulation; reads the design',
   'FlightDynamicsTab.tsx:toggleCompare': 'which series the chart draws; localStorage, not the design',
+  'FlightDynamicsTab.tsx:setSource': 'which rocket the next run flies (CAD or the OpenRocket tab); local state, not the design',
   'FullFlightTab.tsx:toggle(d.key)': 'which series the chart draws; localStorage, not the design',
   'EnvironmentTab.tsx:setSub(t.id)': 'subtab switch',
   'MotorCurvesModal.tsx:onClose': 'closes the popup',

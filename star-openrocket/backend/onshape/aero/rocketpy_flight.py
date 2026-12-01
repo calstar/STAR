@@ -176,6 +176,10 @@ def run_flight(
     longitude: float = FAR_LON,
     drag_curve: list | None = None,
     our_margin_fn: Callable[[float, float], float | None] | None = None,
+    power_on_drag_curve: list | None = None,
+    inertia: tuple[float, float, float] | None = None,
+    surfaces: Callable[[object], None] | None = None,
+    approximations: list[str] | None = None,
 ) -> FlightDynamicsResult:
     """Assemble RocketPy Environment + Rocket + Motor from ``geom`` and run to apogee.
 
@@ -186,6 +190,13 @@ def run_flight(
 
     ``our_margin_fn(t, mach)`` supplies our-CP static margin per sample for the overlay;
     when None the ``stability_margin_ours`` series is all None.
+
+    The last four are for a rocket that is not the CAD one (the OpenRocket tab's,
+    ``backend/ork_flight.py``) and each defaults to exactly what the CAD path has
+    always done: ``power_on_drag_curve`` (default: ``drag_curve``), ``inertia`` as
+    RocketPy's (I11, I22, I33) about the dry CG (default: the rod estimate),
+    ``surfaces(rocket)`` adds the aerodynamic surfaces itself (default: ``geom``'s
+    nose and fins) and ``approximations`` replaces the CAD path's list.
     """
     from rocketpy import Environment, Flight, Rocket
 
@@ -219,18 +230,23 @@ def run_flight(
     rocket = Rocket(
         radius=geom.radius,
         mass=geom.mass_without_motor,
-        inertia=_approx_inertia(geom.mass_without_motor, geom.body_length, geom.radius),
+        inertia=inertia
+        if inertia is not None
+        else _approx_inertia(geom.mass_without_motor, geom.body_length, geom.radius),
         power_off_drag=drag,
-        power_on_drag=drag,
+        power_on_drag=power_on_drag_curve if power_on_drag_curve is not None else drag,
         center_of_mass_without_motor=geom.cg_from_nose,
         coordinate_system_orientation="nose_to_tail",
     )
-    rocket.add_nose(length=geom.nose_length, kind=geom.nose_kind, position=0.0)
-    if geom.fins is not None:
-        n, root, tip, span, sweep, pos = geom.fins
-        rocket.add_trapezoidal_fins(
-            n=n, root_chord=root, tip_chord=tip, span=span, position=pos, sweep_length=sweep
-        )
+    if surfaces is not None:
+        surfaces(rocket)
+    else:
+        rocket.add_nose(length=geom.nose_length, kind=geom.nose_kind, position=0.0)
+        if geom.fins is not None:
+            n, root, tip, span, sweep, pos = geom.fins
+            rocket.add_trapezoidal_fins(
+                n=n, root_chord=root, tip_chord=tip, span=span, position=pos, sweep_length=sweep
+            )
     rocket.add_motor(_generic_motor(motor), position=motor_position_from_nose)
 
     launch_stable = True
@@ -263,7 +279,7 @@ def run_flight(
     )
 
     return _sample(flight, env, elevation, our_margin_fn, launch_stable, geom,
-                   float(motor.burn_time))
+                   float(motor.burn_time), approximations)
 
 
 def _safe(fn, t: float, default: float | None = 0.0) -> float | None:
@@ -274,7 +290,7 @@ def _safe(fn, t: float, default: float | None = 0.0) -> float | None:
 
 
 def _sample(flight, env, elevation, our_margin_fn, launch_stable, geom,
-            burnout_time) -> FlightDynamicsResult:
+            burnout_time, approximations=None) -> FlightDynamicsResult:
     t_end = float(flight.apogee_time)
     # A flight that hit `max_time` without an apogee reports one at (or very
     # near) zero. Sampling that gives `linspace(0, 0, N)` -- a full result
@@ -395,7 +411,7 @@ def _sample(flight, env, elevation, our_margin_fn, launch_stable, geom,
         burnout_mass=_safe(flight.rocket.total_mass, burnout_time, None),
         burnout_drag=_safe(flight.aerodynamic_drag, burnout_time, None),
         launch_stable=launch_stable,
-        approximations=[
+        approximations=list(approximations) if approximations is not None else [
             "inertia: rod/cylinder estimate (no CAD inertia tensor)",
             "airframe drag: stub Cd(Mach) curve",
             "nose: approximated as an ogive from the CAD profile",

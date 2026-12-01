@@ -180,6 +180,18 @@ design-mcp (`openrocket_save_rocket`). A link opens a given design on a given ta
 `?design=<id>&owner=<owner>&tab=openrocket` (owner for one shared with you; only a
 design in your list opens, `frontend/src/lib/designLink.ts`).
 
+**The tab's rocket flies.** `POST /api/ork-flight` takes the tab's document and a
+motor configuration and runs the same 6-DOF ascent the CAD flight does
+(`onshape/aero/rocketpy_flight.run_flight`), fed from the tab instead of the mesh:
+its structure mass, CG and inertia, the configuration's motors (a cluster as one),
+each nose cone, transition and fin set as drawn, and Cd(Mach) from its Barrowman
+drag. Then it brings the rocket down under its parachutes with the recovery
+descent, at the events the configuration sets (`backend/ork_flight.py`). Against
+OpenRocket's own simulations stored in the example `.ork`s it lands within 2 % on
+apogee and 0.3 m/s on max speed (`tests/test_ork_flight_rocketpy.py`). What RocketPy
+cannot represent is refused by name, never flown as something else: tube fins, pods,
+a stage that separates during the climb, a motor lit after launch.
+
 **Licence.** The OpenRocket tab is GPLv3 code: `orweb` and the workbench are a
 derivative of OpenRocket (see [`openrocket-web/LICENSE`](../openrocket-web/LICENSE)).
 Hosting the app for the team, as we do, is not distribution and is fine; anyone who

@@ -45,6 +45,8 @@ from pydantic import BaseModel, Field
 # The shared environment models: the flight-dynamics ascent now flies through the
 # same site atmosphere and wind the recovery descent integrates (physics/ library).
 from physics.atmosphere import Atmosphere  # noqa: E402
+from physics.cases import evaluate as evaluate_case  # noqa: E402
+from physics.schema import Config as RecoveryConfig  # noqa: E402
 from physics.schema import Device, Site, WindInput  # noqa: E402
 from physics.site import FAR_ELEV_M  # noqa: E402
 
@@ -69,6 +71,7 @@ from .onshape.build import build as run_build
 from .onshape.client import MissingCredentials, OnshapeClient, OnshapeError
 from .onshape.geometry_store import GeometryStore
 from .motors.db import MotorDB
+from . import ork_flight as _ork_flight
 
 CACHE_ROOT = Path(__file__).resolve().parent.parent / "cache"
 
@@ -748,6 +751,14 @@ def flight_dynamics(model_id: str, request: FlightDynamicsRequest):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    return {
+        "motor": {"name": motor_block["name"], "format": motor_block["format"]},
+        **_flight_payload(result),
+    }
+
+
+def _flight_payload(result) -> dict:
+    """A FlightDynamicsResult on the wire: the samples, the FFT and the headline numbers."""
     samples = [
         {
             "t": result.times[i],
@@ -769,7 +780,6 @@ def flight_dynamics(model_id: str, request: FlightDynamicsRequest):
         for i in range(len(result.times))
     ]
     return {
-        "motor": {"name": motor_block["name"], "format": motor_block["format"]},
         "samples": samples,
         "fft": {"frequency": result.fft_frequency, "amplitude": result.fft_amplitude},
         "apogee": result.apogee,
@@ -795,6 +805,126 @@ def flight_dynamics(model_id: str, request: FlightDynamicsRequest):
         "burnoutDrag": result.burnout_drag,
         "launchStable": result.launch_stable,
         "approximations": result.approximations,
+    }
+
+
+class OrkFlightRequest(BaseModel):
+    """The OpenRocket tab's rocket (its whole document) and where to fly it from."""
+
+    document: dict[str, Any]
+    #: The motor configuration to fly; null is the document's selected one.
+    configId: str | None = None
+    railLength: float = Field(default=1.0, gt=0.0, le=100.0)
+    inclination: float = Field(default=85.0, ge=0.0, le=90.0)
+    heading: float = 0.0
+    wind: WindInput | None = Field(default=None, discriminator="kind")
+    site: Site | None = None
+    #: Also bring it down: the descent under the tab's recovery devices.
+    descent: bool = True
+
+
+@app.post("/api/ork-flight")
+# Sync `def` for the same reason as flight_dynamics above: RocketPy is CPU-bound.
+def ork_flight(request: OrkFlightRequest):
+    """Fly the OpenRocket tab's rocket: RocketPy's 6-DOF ascent of the component
+    tree, then the recovery descent under its parachutes (backend/ork_flight.py).
+
+    A rocket that cannot be flown as drawn (tube fins, pods, staging, an air-start,
+    no motor) is a 422 that says which part and why.
+    """
+    try:
+        model = _ork_flight.rocket_model(request.document, request.configId)
+    except KeyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc).strip("'\"")) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    site = request.site
+    try:
+        atmosphere = Atmosphere(
+            FAR_ELEV_M,
+            T_pad=site.T_pad if site else None,
+            p_pad=site.p_pad if site else None,
+            lapse=site.lapse if site else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        result = _ork_flight.fly(
+            model,
+            rail_length=request.railLength,
+            inclination=request.inclination,
+            heading=request.heading,
+            wind_profile=request.wind.to_profile(FAR_ELEV_M) if request.wind is not None else None,
+            atmosphere=atmosphere,
+        )
+    except ModuleNotFoundError as exc:
+        raise HTTPException(
+            status_code=501,
+            detail="rocketpy is not installed; install requirements-flight.txt to run flight dynamics",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    out = {
+        "motor": {"name": model.motor_label, "format": model.motor.file_format},
+        **_flight_payload(result),
+        "rocket": {
+            "configId": model.config_id,
+            "structureMass": model.structure_mass,
+            "structureCg": model.structure_cg,
+            "launchMass": model.structure_mass + model.motor.launch_mass,
+            "burnoutMass": model.burnout_mass,
+            "referenceDiameter": 2 * model.radius,
+            "length": model.length,
+            "surfaces": [{"kind": s.kind, "name": s.name} for s in model.surfaces],
+            "drag": model.drag,
+            "notes": model.notes,
+        },
+    }
+    if request.descent:
+        out["descent"] = _ork_descent(model, result, request)
+    return out
+
+
+def _ork_descent(model, result, request: OrkFlightRequest) -> dict:
+    """The descent from the flight's apogee: the recovery Config it was built from (what
+    /api/simulate takes, for every failure case and both airframe bounds) and the
+    nominal case's headline numbers."""
+    config, notes = _ork_flight.descent_config(
+        model,
+        apogee=result.apogee,
+        apogee_time=result.apogee_time,
+        burnout_time=result.burnout_time,
+        lateral_velocity=result.lateral_velocity_at_apogee,
+        lateral_bearing=result.lateral_bearing_at_apogee,
+        site=request.site.model_dump(mode="json") if request.site else None,
+        wind=request.wind.model_dump(mode="json") if request.wind else None,
+    )
+    if config is None:
+        return {"config": None, "notes": notes, "nominal": None}
+    try:
+        parsed = RecoveryConfig.model_validate(config)
+        atm = Atmosphere(parsed.site.z_site, parsed.site.T_pad, parsed.site.p_pad, parsed.site.lapse)
+        nominal = evaluate_case(parsed, "axial", "nominal", atm=atm)
+    except ValueError as exc:
+        return {"config": config, "notes": notes + [f"the descent could not be run: {exc}"], "nominal": None}
+    run = nominal.run
+    return {
+        "config": config,
+        "notes": notes,
+        "nominal": {
+            "airframeBound": "axial",
+            "descentTime": run.t_ground,
+            "flightTime": result.apogee_time + run.t_ground,
+            "impactVelocity": run.v_impact,
+            "peakLoad": nominal.design.governing_value or 0.0,
+            "governingDevice": nominal.design.governing_device,
+            "devices": [
+                {"name": d.name, "trigger": d.trigger.kind.value, "value": d.trigger.value}
+                for d in parsed.devices
+            ],
+        },
     }
 
 

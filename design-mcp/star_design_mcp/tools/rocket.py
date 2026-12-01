@@ -11,8 +11,10 @@ stability, drag, per motor configuration, and the side view), and one write:
 ``openrocket_save_rocket``, which puts the rocket in a star-openrocket design
 (``config.openrocket``) so it opens on the OpenRocket tab in your browser.
 
-What the tab cannot do yet, these cannot either: fly the rocket (apogee, max speed).
-That is the CAD side's 6-DOF (openrocket_run_design), which needs an Onshape model.
+And a flight: ``openrocket_fly_rocket`` flies the rocket as drawn (RocketPy's 6-DOF
+ascent on the tab's own mass, inertia, surfaces and drag; star-openrocket's
+``/api/ork-flight``) and brings it down under its parachutes with the recovery
+descent the CAD side uses.
 """
 
 from __future__ import annotations
@@ -31,7 +33,9 @@ from mcp.server.mcpserver.utilities.types import Image  # noqa: E402
 
 from ..data import compact  # noqa: E402
 from ..files import safe_filename  # noqa: E402
+from ..tables import from_records  # noqa: E402
 from . import COMPUTE, READ, WRITE, Ctx  # noqa: E402
+from .openrocket import FLIGHT_UNITS, _recovery  # noqa: E402
 
 ORK = "/api/ork"
 DOCS = "/api/documents"
@@ -277,6 +281,71 @@ def register(server, ctx: Ctx) -> None:
             return result
         png = side_view(main, str(document["rocket"].get("name") or "Rocket"))
         return [Image(data=png, format="png"), result]
+
+    @server.tool(annotations=COMPUTE, structured_output=False)
+    async def openrocket_fly_rocket(
+        document: dict[str, Any] | None = None,
+        design_id: str | None = None,
+        owner: str | None = None,
+        config_id: str | None = None,
+        rail_length: float = 1.0,
+        inclination: float = 85.0,
+        heading: float = 0.0,
+        wind: dict[str, Any] | None = None,
+        recovery: Literal["nominal", "all", "none"] = "nominal",
+    ) -> Any:
+        """Fly a rocket as drawn, launch to landing: RocketPy's 6-DOF ascent on the tab's own mass, inertia,
+        surfaces (nose, transitions, each fin set's real planform) and Barrowman drag, then the descent under
+        its parachutes and streamers. Returns apogee, max speed/Mach/acceleration/q, rail exit speed, the
+        stability margin through the flight (RocketPy's, and the tab's CP against the moving CG), drift, and
+        a table_id for the time series; with `recovery`, the landing: "nominal" (flight time, landing speed,
+        peak opening load) or "all" (every failure case at both airframe drag bounds).
+
+        Pass a `document` or a saved `design_id` (+ `owner` for one shared with you); `config_id` picks a
+        motor configuration (default: the selected one). Launched from FAR (the team's site), `inclination`
+        degrees above horizontal (90 = vertical), `heading` from north; `wind` is the descent's wind input,
+        e.g. {"kind": "constant", "speed": 5, "direction": 270} (blowing from the west). The result's `approximations` and
+        `descent.notes` say what was assumed. Refused, with the reason: tube fins, pods, staging or an
+        air-start, a configuration with no motor. Runs as a job (a few seconds)."""
+        if document is None:
+            if not design_id:
+                raise ToolError("Pass a rocket `document`, or the `design_id` of a design that has one.")
+            _, document = await _design_rocket(ctx, design_id, owner)
+        _need_rocket(document)
+        body = {
+            "document": document,
+            "configId": config_id,
+            "railLength": rail_length,
+            "inclination": inclination,
+            "heading": heading,
+            "wind": wind,
+            "descent": recovery != "none",
+        }
+        name = str(document["rocket"].get("name") or "rocket")
+
+        async def work() -> dict[str, Any]:
+            out = await ctx.apps.post_json("openrocket", "/api/ork-flight", body)
+            samples = out.pop("samples", None) or []
+            out.pop("fft", None)
+            rocket = out.get("rocket") or {}
+            rocket.pop("drag", None)
+            descent = out.pop("descent", None)
+            result: dict[str, Any] = {"rocket": name, "units": "SI; see table signals", "ascent": compact(out)}
+            if samples:
+                key = design_id or name
+                result["table"] = ctx.tables.save(
+                    ctx.tables.table_id("openrocket-ork-flight", key, body),
+                    from_records(samples, FLIGHT_UNITS),
+                    source={"app": "openrocket", "kind": "ork-flight", "label": f"6-DOF ascent, {name}"},
+                    filename=f"flight-{safe_filename(name)}.parquet",
+                )
+            if descent is not None:
+                result["descent"] = descent
+                if recovery == "all" and descent.get("config"):
+                    result["descent"]["all_cases"] = await _recovery(ctx, descent["config"], "both")
+            return result
+
+        return await ctx.jobs.run(f"openrocket fly {name}", work)
 
     @server.tool(annotations=COMPUTE, structured_output=False)
     async def openrocket_export_rocket(

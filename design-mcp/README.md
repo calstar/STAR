@@ -106,6 +106,7 @@ agent ──HTTPS──▶ Cloudflare ──▶ caddy (mcp.*: no cookie gate, X-
 | `openrocket_rocket_examples`, `openrocket_rocket_example(name)` | OpenRocket's example rockets, as a **rocket document** (the OpenRocket tab's component tree + motor configurations; `openrocket-web/docs/SCHEMA.md`) to build from |
 | `openrocket_component_defaults(type)`, `openrocket_rocket_materials`, `openrocket_rocket_motors` | a fresh component with OpenRocket's defaults; the materials; the motors the tab can fly |
 | `openrocket_analyze_rocket(document \| design_id)` | **test a rocket as the OpenRocket tab does**: length, diameter, launch/empty CG and mass, CP, CNα, stability (cal and %), Cd, per component, warnings, and every motor configuration's stability, CG, CP and mass; plus the side view as a picture with CG and CP marked |
+| `openrocket_fly_rocket(document \| design_id, config_id, inclination, recovery)` | **fly it, launch to landing**: RocketPy's 6-DOF ascent on the tab's own mass, inertia, surfaces and drag (apogee, max speed/Mach/accel/q, rail exit, margins, drift + a table), then the descent under its parachutes (`nominal`: flight time, landing speed, peak opening load; `all`: every failure case at both airframe bounds). Refuses tube fins, pods, staging and air-starts, by name |
 | `openrocket_export_rocket` | the rocket as an `.ork` link (desktop OpenRocket) |
 | `openrocket_get_rocket(design_id)` | the OpenRocket-tab rocket saved in a design |
 | `openrocket_save_rocket(document, name \| design_id)` | **the one write**: analyses the rocket (refused if that fails), then saves it as a new design of yours, or as the rocket of one you can edit (its CAD and recovery kept, a new history entry). Refused while the design is checked out, by anyone, your own browser included. Returns `open`, a link to the design on the OpenRocket tab |
@@ -148,8 +149,9 @@ backend, the tab fetches the same thing, and these tools read it:
   Export clicks. It works for an agent that has a browser signed in to STAR, e.g. Claude
   in Chrome on the person's own browser. Without one, `get_design` gives the drawing as JSON.
 
-A rocket built here can be tested for stability, CG, CP, mass and drag, not flown: the OpenRocket
-tab has no flight simulation yet, and the 6-DOF (`openrocket_run_design`) runs from a CAD model.
+A rocket built here flies through star-openrocket's `/api/ork-flight` (`backend/ork_flight.py`),
+held to OpenRocket's own simulations of its example rockets: apogee within 2 %, max speed within
+0.3 m/s (`star-openrocket/tests/test_ork_flight_rocketpy.py`).
 
 Still not here: **parts-hub** (Node, its own auth), and any write but `openrocket_save_rocket`. In claude.ai, links
 are only as useful as the sandbox's network access: plots, summaries and tables work there,
