@@ -5,7 +5,9 @@ import { revalidatePath } from "next/cache";
 
 import { isAdmin } from "@/lib/admins";
 import { prisma } from "@/lib/db";
-import { canRequestLogin } from "@/lib/finance/login";
+import { BULK_ACTIONS, type BulkAction } from "@/lib/finance/bulk";
+import { canConnect, cleanCalnetId, MAX_PASSPHRASE } from "@/lib/finance/connect";
+import { dropPassphrase, holdPassphrase } from "@/lib/finance/handoff";
 import { isPvp } from "@/lib/pvp";
 import { canTag, getFinanceDetail, getViewer, type FinanceDetail } from "@/lib/finance/queries";
 import { canTransition, type Actor } from "@/lib/finance/status";
@@ -55,15 +57,13 @@ async function move(
   return { ok: true };
 }
 
-/** An admin (or PVP) approves it. It stays on our server until a PVP sends it. */
-export async function approveReimbursement(id: string): Promise<Result> {
-  const user = await getCurrentDbUser();
-  return move(id, "awaiting_send", { kind: "approved" }, { approvedById: user.id, approvedAt: new Date(), reviewNote: null });
-}
-
-/** PVPs only: release an approved reimbursement to the CalLink worker's queue. */
+/**
+ * Queue an unsent reimbursement for CalLink: the owner, an admin or a PVP. The
+ * worker files it under the sender's own CalLink account, once they're connected.
+ */
 export async function sendReimbursement(id: string): Promise<Result> {
-  return move(id, "approved", { kind: "sent" });
+  const user = await getCurrentDbUser();
+  return move(id, "approved", { kind: "sent" }, { filerId: user.id, approvedAt: new Date() });
 }
 
 export async function rejectReimbursement(id: string, note: string): Promise<Result> {
@@ -73,9 +73,10 @@ export async function rejectReimbursement(id: string, note: string): Promise<Res
   return move(id, "rejected", { kind: "rejected", note: reason }, { reviewNote: reason });
 }
 
-/** PVPs only: a failed filing goes back in the queue. */
+/** A failed filing goes back in the queue, to be filed under the retrier's CalLink account. */
 export async function retryReimbursement(id: string): Promise<Result> {
-  return move(id, "approved", { kind: "retried" }, { lastError: null });
+  const user = await getCurrentDbUser();
+  return move(id, "approved", { kind: "retried" }, { lastError: null, filerId: user.id, approvedAt: new Date() });
 }
 
 export async function cancelReimbursement(id: string): Promise<Result> {
@@ -85,17 +86,18 @@ export async function cancelReimbursement(id: string): Promise<Result> {
 /**
  * The worker may have filed this but couldn't confirm it. An admin looks on
  * CalLink (search for its [STAR R-n] tag) and records what they found: filed (the
- * next scrape links it) or not filed (back to awaiting_send for a PVP). Never guessed.
+ * next scrape links it) or not filed (Filing failed, for its owner or an officer to
+ * retry). Never guessed.
  */
 export async function resolveNeedsCheck(id: string, filed: boolean): Promise<Result> {
   const user = await getCurrentDbUser();
   const admin = await isAdmin(user.email);
   return move(
     id,
-    // Not filed goes back to waiting for a PVP, not straight into the queue: only a PVP sends.
-    filed ? "submitted" : "awaiting_send",
-    { kind: filed ? "submitted" : "retried", note: filed ? "Found on CalLink by an admin" : "Not on CalLink; waiting for a PVP to send it again" },
-    { needsCheck: false, leaseUntil: null, lastError: null },
+    // Not filed is a failure, not straight back in the queue: someone presses Retry.
+    filed ? "submitted" : "failed",
+    { kind: filed ? "submitted" : "failed", note: filed ? "Found on CalLink by an admin" : "Not on CalLink (checked by an admin)" },
+    { needsCheck: false, leaseUntil: null, lastError: filed ? null : "Not on CalLink (checked by an admin); retry to file it" },
     (r) => (!admin ? "Admins only." : r.status !== "submitting" || !r.needsCheck ? "This doesn't need checking." : null),
   );
 }
@@ -124,18 +126,71 @@ export async function tagReimbursement(id: string, tags: { projectId?: string | 
   return { ok: true };
 }
 
-/** Admins: ask callink-worker to sign in to CalLink, which sends the Duo push. */
-export async function requestCallinkLogin(): Promise<Result> {
+export type BulkResult = { done: number; failed: { number: number; error: string }[] } | { error: string };
+
+const MAX_BULK = 200;
+
+/**
+ * Apply one status change to several reimbursements: each goes through the
+ * single-row action above, so the same permission checks and events apply, and
+ * one that can't move is reported rather than stopping the rest.
+ */
+export async function bulkSetReimbursementStatus(ids: string[], action: BulkAction, note?: string): Promise<BulkResult> {
+  if (!BULK_ACTIONS.includes(action)) return { error: "Unknown status change." };
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return { error: "Select at least one reimbursement." };
+  if (unique.length > MAX_BULK) return { error: `Select at most ${MAX_BULK} at a time.` };
+  if (action === "reject" && !note?.trim()) return { error: "Say why they're rejected; each member sees this." };
+  const numbers = new Map(
+    (await prisma.reimbursement.findMany({ where: { id: { in: unique } }, select: { id: true, number: true } })).map((r) => [r.id, r.number]),
+  );
+  const one: Record<BulkAction, (id: string) => Promise<Result>> = {
+    send: sendReimbursement,
+    retry: retryReimbursement,
+    reject: (id) => rejectReimbursement(id, note ?? ""),
+    cancel: cancelReimbursement,
+  };
+  let done = 0;
+  const failed: { number: number; error: string }[] = [];
+  for (const id of unique) {
+    const res = await one[action](id);
+    if ("error" in res) failed.push({ number: numbers.get(id) ?? 0, error: res.error });
+    else done++;
+  }
+  return { done, failed };
+}
+
+/**
+ * Connect the viewer's own CalLink. The passphrase is held in memory for the
+ * worker to take within a couple of minutes, never stored; the worker signs in and
+ * Duo pushes to the viewer's phone. What they send is then filed under this account.
+ */
+export async function connectCallink(calnetIdRaw: string, password: string): Promise<Result> {
   const user = await getCurrentDbUser();
-  if (!(await isAdmin(user.email))) return { error: "Admins only." };
+  const calnetId = cleanCalnetId(String(calnetIdRaw ?? ""));
+  if (!calnetId) return { error: "Enter your CalNet ID (the part before @berkeley.edu)." };
+  if (typeof password !== "string" || !password) return { error: "Enter your CalNet passphrase." };
+  if (password.length > MAX_PASSPHRASE) return { error: "That passphrase is too long." };
   const now = new Date();
-  const status = await prisma.workerStatus.findUnique({ where: { id: "callink" } });
-  if (!status) return { error: "The CalLink worker hasn't reported in yet, so nothing would pick this up." };
-  if (!canRequestLogin(status, now.getTime())) return { error: "A sign-in is already under way." };
-  await prisma.workerStatus.update({
-    where: { id: "callink" },
-    data: { loginState: "requested", loginRequestedAt: now, loginRequestedBy: user.email, loginUpdatedAt: now, loginNote: null },
-  });
+  const existing = await prisma.callinkConnection.findUnique({ where: { userId: user.id } });
+  if (!canConnect(existing, now.getTime())) return { error: "A sign-in is already under way." };
+  const worker = await prisma.workerStatus.findUnique({ where: { id: "callink" }, select: { lastSeenAt: true } });
+  if (!worker || now.getTime() - worker.lastSeenAt.getTime() > 30 * 60_000) {
+    return { error: "The CalLink worker isn't running right now, so nothing would sign you in. Tell an admin." };
+  }
+  holdPassphrase(user.id, password, now.getTime());
+  const data = { calnetId, state: "requested", note: null, duoCode: null, requestedAt: now, updatedAt: now };
+  await prisma.callinkConnection.upsert({ where: { userId: user.id }, create: { userId: user.id, ...data }, update: data });
+  revalidatePath("/reimbursements");
+  return { ok: true };
+}
+
+/** Disconnect the viewer's CalLink: the worker forgets the session at its next check.
+ * Anything they queued waits until they connect again. */
+export async function disconnectCallink(): Promise<Result> {
+  const user = await getCurrentDbUser();
+  dropPassphrase(user.id);
+  await prisma.callinkConnection.deleteMany({ where: { userId: user.id } });
   revalidatePath("/reimbursements");
   return { ok: true };
 }

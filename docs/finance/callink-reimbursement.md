@@ -73,12 +73,32 @@ persistent and expire a fixed 24 h after sign-in, so the profile survives restar
 one Duo approval a day keeps the worker signed in. `session.mjs check` records whether
 the stored session still reaches the form.
 
-The /reimbursements banner's **Sign in to CalLink** button (admins) runs the same sign-in from
-the worker: STARProject marks a request (`WorkerStatus.loginState = requested`), the
-worker polls `GET /api/worker/login` every 10 s, takes it once, and runs
-`session.mjs login --fresh`, reporting `waiting_duo` then `ok`/`failed`. `--fresh` sets
-CalLink's own cookies aside so a still-live session is renewed too, and puts them back if
-the new sign-in fails. Requests not taken within 2 minutes lapse.
+The worker doesn't use that profile (it is for the hand-run tools). Since 2026-12-01 each
+member connects their own CalLink, and what they file goes to CalLink under their account:
+
+- **Connect CalLink** on /reimbursements asks for their CalNet ID and passphrase. STARProject
+  holds the passphrase in memory only (`src/lib/finance/handoff.ts`, at most 2 minutes,
+  never in Postgres or a log) and marks the member's `CallinkConnection` `requested`.
+- The worker polls `GET /api/worker/login` every 10 s; the answer's `logins` hands it each
+  waiting member with their passphrase, once. It signs a fresh browser context in
+  (`lib/login.mjs`, the same CalNet + Duo steps as `session.mjs`), in the background so
+  filing carries on, and reports `waiting_duo` (with the number verified Duo Push shows,
+  if any) then `ok`/`failed` per member. A request not taken within 2 minutes lapses, and
+  one whose passphrase this STARProject process no longer holds (a restart) fails.
+- The worker keeps only the member's cookies (`lib/sessions.mjs`: Playwright storage state,
+  `/data/callink-sessions/<userId>.json`, mode 600). Each heartbeat checks every session
+  against the form, reports alive/expiry per member, and forgets the sessions of members
+  who disconnected (`keep` in the answer). CalLink's 24 h is fixed, so a member connects
+  again a day later; until then what they queued waits.
+- STAR-wide reads (the nightly scrape, account balances, receipt downloads) use an
+  officer's session: the heartbeat answers `readers`, the connected admins and PVPs. A
+  member's own CalLink may only see their own requests, and a scrape from it would mark
+  everyone else's as deleted.
+
+The same poll answers `work: true` when a claim would find a job (a queued request whose
+filer is connected, or a lease that ran out), so a live worker claims a request within
+about 10 s of it being filed instead of at its next minute. A dry run doesn't wake for
+it: the job it just handed back would wake it again at once.
 
 ## Reading requests (no HTML scraping of the app)
 
@@ -180,7 +200,7 @@ specialInstructions?, items[{date, vendor, total, comment?, file}]`.
 ## The system (built 2026-10-02)
 
 ```
-member ──form──▶ STARProject /reimbursements ──approve──▶ awaiting send ──PVP sends──▶ queue
+member ──form──▶ STARProject /reimbursements ──▶ queue (filed under the member's own CalLink)
                      ▲   (Postgres: requests, PII, receipts)    │
                      │                                          ▼
    nightly scrape ───┴──── callink-worker ◀──claim/report── /api/worker/* (bearer token)
@@ -192,15 +212,17 @@ member ──form──▶ STARProject /reimbursements ──approve──▶ aw
 - **STARProject** (`starproject/src/lib/finance/`, `src/app/reimbursements`, `src/app/api/finance`,
   `src/app/api/worker`): the Reimbursements tab lists every request (CalLink's history plus ours),
   the detail card hides address/phone/UID/receipts from everyone but the payee, the filer
-  and admins, the form files to `pending_approval`, and any admin approves or rejects. An
-  approved request sits on STARProject as `awaiting_send` until a **PVP** (`src/lib/pvp.ts`)
-  presses "Send to CalLink", which queues it (`approved`) for the worker. Only a PVP sends or
-  retries a failed filing: every way into the worker's queue is a PVP's.
+  and admins, and the form files straight into the worker's queue (`approved`), with the
+  member as its `filer`. There is no approval step on STARProject: approving is CalLink's
+  stage 2. The worker files a request only with its filer's connected CalLink; Send (for
+  rows from before, `pending_approval`/`awaiting_send`) and Retry (`failed`) re-queue it
+  under whoever presses them: the member who filed it, an admin or a PVP.
   The admin-only Finance tab (`src/app/finance`) shows CalLink's account balances (the
   worker reads them hourly off the `financeAccount` on the newest request on each
   account), accounts admins keep by hand, the school year's spending by project and
   subteam (from these reimbursements' tags), and planned income.
-- **callink-worker** (`worker.mjs`, `lib/`): claims approved requests, files them, reports
+- **callink-worker** (`worker.mjs`, `lib/`): claims queued requests whose filer it holds a live
+  session for, files them under that member's CalLink, reports
   the CalLink id; scrapes and pushes CalLink nightly (`push.mjs` for the first import).
   Runs as the `callink-worker` service in `deploy/ec2/docker-compose.yml`, dry until
   `CALLINK_WORKER_FLAGS=--live`.
@@ -208,11 +230,12 @@ member ──form──▶ STARProject /reimbursements ──approve──▶ aw
 How a request is never filed twice:
 
 1. The subject carries `[STAR R-n]`. Before posting, the worker looks for that tag on
-   CalLink and reports "filed" if it is already there.
+   CalLink (with the filer's session, else an officer's; with neither it doesn't file) and
+   reports "filed" if it is already there.
 2. A journal entry is written before the final POST. A crash leaves it at `posting`;
    the next start reports "maybe filed", which parks the request as **Needs check** for
-   an admin (who looks on CalLink and picks "It's on CalLink" or "Not on CalLink", which puts
-   it back to awaiting send for a PVP).
+   an admin (who looks on CalLink and picks "It's on CalLink" or "Not on CalLink", which marks
+   it failed, to retry).
 3. A claim's lease that runs out comes back as a *reconcile* job (look for the tag), never
    as a fresh filing.
 4. The scrape links any CalLink request carrying our tag to its STARProject row and marks

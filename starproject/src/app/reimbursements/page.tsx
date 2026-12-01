@@ -1,10 +1,11 @@
+import { CallinkConnect, type ConnectCardView } from "@/components/finance/CallinkConnect";
 import { PAGE_CONTAINER } from "@/components/EntityRow";
-import { CallinkLoginButton } from "@/components/finance/CallinkLoginButton";
 import { FinanceWorkspace, NewReimbursementButton } from "@/components/finance/FinanceWorkspace";
 import { prisma } from "@/lib/db";
+import { connectionView, isConnected } from "@/lib/finance/connect";
 import { formatWhen } from "@/lib/finance/dates";
-import { loginView, type LoginStatus } from "@/lib/finance/login";
 import { listFinanceRows, getViewer } from "@/lib/finance/queries";
+import { displayNameOf } from "@/lib/names";
 import { getProjectOptions } from "@/lib/projects";
 import { getSubteams } from "@/lib/subteams";
 
@@ -13,10 +14,20 @@ export const dynamic = "force-dynamic";
 export default async function ReimbursementsPage() {
   const viewer = await getViewer();
   const [rows, projects, subteams] = await Promise.all([listFinanceRows(viewer), getProjectOptions(), getSubteams()]);
-  const worker = viewer.isAdmin ? await prisma.workerStatus.findUnique({ where: { id: "callink" } }) : null;
   const now = Date.now();
+  const [mine, waiting, worker, connections] = await Promise.all([
+    prisma.callinkConnection.findUnique({ where: { userId: viewer.id } }),
+    prisma.reimbursement.count({ where: { status: "approved", filerId: viewer.id } }),
+    viewer.isAdmin ? prisma.workerStatus.findUnique({ where: { id: "callink" } }) : null,
+    viewer.isAdmin
+      ? prisma.callinkConnection.findMany({ include: { user: { select: { name: true, email: true, displayName: true } } } })
+      : [],
+  ]);
   const queued = rows.filter((r) => r.status.key === "approved").length;
-  const toSend = viewer.isPvp ? rows.filter((r) => r.status.key === "awaiting_send").length : 0;
+  const connected = connections
+    .filter((c) => isConnected(c, now))
+    .map((c) => ({ name: displayNameOf(c.user), calnetId: c.calnetId, until: c.expiresAt }));
+  const suggestedId = mine?.calnetId ?? (viewer.email.toLowerCase().endsWith("@berkeley.edu") ? viewer.email.split("@")[0] : "");
 
   return (
     <main className={PAGE_CONTAINER}>
@@ -29,15 +40,11 @@ export default async function ReimbursementsPage() {
         </div>
         <NewReimbursementButton />
       </div>
-      {viewer.isAdmin && <WorkerBanner worker={worker} queued={queued} now={now} />}
-      {toSend > 0 && (
-        <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          {toSend} approved {toSend === 1 ? "reimbursement is" : "reimbursements are"} waiting for a PVP to send to CalLink.
-        </p>
-      )}
+      <CallinkConnect view={cardView(mine, now)} suggestedId={suggestedId} waiting={waiting} />
+      {viewer.isAdmin && <WorkerBanner worker={worker} queued={queued} connected={connected} now={now} />}
       <FinanceWorkspace
         rows={rows}
-        admin={viewer.isAdmin || viewer.isPvp}
+        viewer={{ isAdmin: viewer.isAdmin, isPvp: viewer.isPvp }}
         tagOptions={{ projects, subteams: subteams.map((s) => ({ id: s.id, name: s.name })) }}
       />
     </main>
@@ -45,57 +52,48 @@ export default async function ReimbursementsPage() {
 }
 
 const STALE_MS = 30 * 60_000;
-const SOON_MS = 2 * 3600_000;
 
-type Worker = LoginStatus & { session: string; sessionExpiresAt: Date | null; lastSeenAt: Date; lastScrapeAt: Date | null };
+/** The connection card's data, with dates as text so it crosses to the client as is. */
+function cardView(c: Parameters<typeof connectionView>[0], now: number): ConnectCardView {
+  const v = connectionView(c, now);
+  if (v.kind === "connected") return { kind: "connected", calnetId: v.calnetId, until: v.expiresAt ? formatWhen(v.expiresAt) : null };
+  if (v.kind === "busy") return { kind: "busy", text: v.text };
+  return v;
+}
 
 const TONE = {
-  ok: "border-green-200 bg-green-50 text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-200",
+  ok: "border-neutral-200 bg-white text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300",
   warn: "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200",
-  bad: "border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-200",
 };
 
-// Admins only: whether callink-worker has a live CalLink session. Logins last a
-// fixed 24 h from sign-in, so this says when it runs out, and the button renews it
-// (the worker signs in and Duo pushes to the CalNet account owner's phone).
-function WorkerBanner({ worker, queued, now }: { worker: Worker | null; queued: number; now: number }) {
-  let tone: keyof typeof TONE;
-  let text: string;
-  let renew = false;
-  const expires = worker?.sessionExpiresAt?.getTime() ?? null;
-  if (!worker) {
-    tone = "warn";
-    text = "The CalLink worker hasn't reported in yet.";
-  } else if (now - worker.lastSeenAt.getTime() > STALE_MS) {
-    tone = "warn";
-    text = `The CalLink worker was last seen ${formatWhen(worker.lastSeenAt)}; its session status may be out of date.`;
-  } else if (worker.session !== "ok" || (expires != null && expires <= now)) {
-    tone = "bad";
-    text = "CalLink session: needs a new login.";
-    renew = true;
-  } else if (expires != null && expires - now < SOON_MS) {
-    tone = "warn";
-    text = `CalLink session: signed in, but it runs out at ${formatWhen(new Date(expires))}.`;
-    renew = true;
-  } else {
-    tone = "ok";
-    text = expires != null ? `CalLink session: signed in until ${formatWhen(new Date(expires))}.` : "CalLink session: signed in.";
-  }
-  const login = loginView(worker, now);
-  if (login.kind === "busy") tone = "warn";
-  // A sign-in that finished in the last 10 minutes is worth mentioning.
-  const recent = login.kind === "done" && now - login.at.getTime() < 10 * 60_000;
+// Admins only: whether callink-worker is running, and whose CalLink it can file with now.
+function WorkerBanner({
+  worker,
+  queued,
+  connected,
+  now,
+}: {
+  worker: { lastSeenAt: Date; lastScrapeAt: Date | null } | null;
+  queued: number;
+  connected: { name: string; calnetId: string; until: Date | null }[];
+  now: number;
+}) {
+  const down = !worker || now - worker.lastSeenAt.getTime() > STALE_MS;
   return (
-    <div className={`mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm ${TONE[tone]}`}>
-      <div>
-        <p>
-          {text}
-          {queued > 0 && ` ${queued} approved request${queued > 1 ? "s" : ""} waiting to be filed.`}
-        </p>
-        {login.kind === "busy" && <p className="mt-1 font-medium">{login.text}</p>}
-        {recent && <p className="mt-1 text-xs">Last sign-in ({formatWhen(login.at)}): {login.text}</p>}
-      </div>
-      {worker && <CallinkLoginButton busy={login.kind === "busy"} label={renew ? "Sign in to CalLink" : "Renew CalLink login"} />}
+    <div className={`mb-4 rounded-lg border p-3 text-sm ${TONE[down ? "warn" : "ok"]}`}>
+      <p>
+        {!worker
+          ? "The CalLink worker hasn't reported in yet."
+          : down
+            ? `The CalLink worker was last seen ${formatWhen(worker.lastSeenAt)}; is it running?`
+            : `CalLink worker running${worker.lastScrapeAt ? `; last read CalLink's history ${formatWhen(worker.lastScrapeAt)}` : ""}.`}
+        {queued > 0 && ` ${queued} request${queued > 1 ? "s" : ""} queued for CalLink.`}
+      </p>
+      <p className="mt-1 text-xs">
+        {connected.length === 0
+          ? "No one's CalLink is connected, so nothing can be filed, and CalLink's history isn't being read (that needs an admin's or PVP's)."
+          : `Connected: ${connected.map((c) => `${c.name} (${c.calnetId}${c.until ? `, until ${formatWhen(c.until)}` : ""})`).join(", ")}.`}
+      </p>
     </div>
   );
 }

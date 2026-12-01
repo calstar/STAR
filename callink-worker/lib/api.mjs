@@ -24,14 +24,22 @@ export function starproject() {
   }
 
   return {
-    /** null when there's nothing to do. */
-    claim: () => call('POST', '/api/worker/jobs/claim'),
+    /** The next job for one of `filers` (members whose CalLink session is live); null when there's none. */
+    claim: filers => call('POST', '/api/worker/jobs/claim', { filers }),
     result: (id, body) => call('POST', `/api/worker/jobs/${id}/result`, body),
     release: id => call('POST', `/api/worker/jobs/${id}/release`),
+    /** Every member session's state. Answers { queued, keep, readers }: the members
+     * whose sessions to keep (others disconnected) and the officers among them, whose
+     * sessions may read all of STAR's requests. */
     heartbeat: body => call('POST', '/api/worker/heartbeat', body),
-    /** true once per admin press of "Sign in to CalLink". */
-    loginRequested: async () => (await call('GET', '/api/worker/login')).login === true,
-    reportLogin: (state, note) => call('POST', '/api/worker/login', { state, note }),
+    /** { logins, work }: logins, members who just pressed Connect, each with the
+     * passphrase for this one sign-in; work, that a claim would find a job. */
+    poll: async () => {
+      const out = await call('GET', '/api/worker/login');
+      return { logins: Array.isArray(out.logins) ? out.logins : [], work: out.work === true };
+    },
+    /** How a member's sign-in goes: waiting_duo (with Duo's code, if any), then ok or failed. */
+    reportLogin: (userId, state, extra = {}) => call('POST', '/api/worker/login', { userId, state, ...extra }),
     /** CalLink's financeAccount objects, as read at `asOf`. */
     accounts: (accounts, asOf) => call('POST', '/api/worker/accounts', { accounts, asOf }),
     /** Imported receipts someone asked STARProject for that it doesn't hold yet: { receipts: [{ id, href }] }. */
