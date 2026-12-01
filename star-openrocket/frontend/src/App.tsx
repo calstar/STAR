@@ -843,6 +843,7 @@ export default function App() {
           flight={flight}
           onFlightChange={setFlight}
           recovery={recovery}
+          rocketDoc={orkState?.document ?? rocketDoc}
           result={flightDynResult}
           onResult={setFlightDynResult}
         />

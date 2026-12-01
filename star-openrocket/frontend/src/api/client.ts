@@ -1,6 +1,7 @@
 /** Thin fetch wrapper for the build-artifact endpoints in backend/main.py. */
 
 import type {
+  OrkFlightResult,
   Browsed,
   BuildJob,
   Manifest,
@@ -19,6 +20,7 @@ import type {
   StabilityResult,
 } from '../types'
 import type { Analysis as OrkAnalysis, Conditions as OrkConditions, RocketDocument } from '@openrocket-web'
+import type { OrkFlightRequest } from '../lib/designRequests'
 
 /** The server puts the real reason in `detail`; surfacing it beats a bare 502. */
 async function fail(url: string, response: Response): Promise<never> {
@@ -216,6 +218,19 @@ export async function computeFlightDynamics(
   })
   if (!response.ok) await fail(url, response)
   return response.json() as Promise<FlightDynamicsResult>
+}
+
+/** The OpenRocket tab's rocket, flown: the 6-DOF ascent of its component tree, then
+ *  the descent under its parachutes (backend/ork_flight.py). */
+export async function computeOrkFlight(request: OrkFlightRequest): Promise<OrkFlightResult> {
+  const url = '/api/ork-flight'
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  })
+  if (!response.ok) await fail(url, response)
+  return response.json() as Promise<OrkFlightResult>
 }
 
 // -- The OpenRocket tab (openrocket-web's API, mounted at /api/ork) -------------

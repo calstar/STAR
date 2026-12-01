@@ -1,5 +1,7 @@
 /**
- * Flight Dynamics tab: a 6-DOF ascent (RocketPy) driven by the CAD rocket.
+ * Flight Dynamics tab: a 6-DOF ascent (RocketPy) driven by the CAD rocket -- or by the
+ * OpenRocket tab's rocket, built from components, which also comes back down: its
+ * descent under its own parachutes rides along (POST /api/ork-flight).
  *
  * Ascent only (rail -> apogee); descent/recovery is the recovery calculator's job.
  * Aero uses RocketPy's native surfaces; the stability panel overlays our CP(M) margin
@@ -27,10 +29,12 @@ import {
   YAxis,
 } from 'recharts'
 
-import { computeFlightDynamics } from '../../api/client'
+import type { RocketDocument } from '@openrocket-web'
+
+import { computeFlightDynamics, computeOrkFlight } from '../../api/client'
 import type { FlightParams } from '../../types/config'
-import type { FaceRef, FlightDynamicsResult, FlightDynamicsSample, MotorSelection } from '../../types'
-import { flightDynamicsRequest } from '../../lib/designRequests'
+import type { FaceRef, FlightDynamicsResult, FlightDynamicsSample, MotorSelection, OrkFlightResult } from '../../types'
+import { flightDynamicsRequest, orkFlightRequest } from '../../lib/designRequests'
 import { useUnits } from '../../lib/units/unitsContext'
 import type { Kind } from '../../lib/units/quantities'
 import type { UiConfig } from '../../recovery/types/schema'
@@ -50,9 +54,18 @@ interface Props {
   /** The shared recovery config — its site + wind (set on the Environment tab) are
    *  the atmosphere/wind this ascent flies through, so both halves of the flight agree. */
   recovery: UiConfig
+  /** The OpenRocket tab's rocket (what it shows, else the design's), to fly instead of the CAD. */
+  rocketDoc: RocketDocument | null
   /** Last run result, owned by App so it survives tab switches. */
   result: FlightDynamicsResult | null
   onResult: (result: FlightDynamicsResult | null) => void
+}
+
+type Source = 'cad' | 'openrocket'
+
+/** The ork flight's extras, when this result came from the OpenRocket tab's rocket. */
+function orkPart(r: FlightDynamicsResult | null): OrkFlightResult | null {
+  return r && 'rocket' in r ? (r as OrkFlightResult) : null
 }
 
 const G = 9.80665
@@ -208,7 +221,7 @@ function TimeLine({
   )
 }
 
-export function FlightDynamicsTab({ modelId, motorSel, outerFaces, finFaces, nFins, railLength, overrides, flight, onFlightChange, recovery, result, onResult }: Props) {
+export function FlightDynamicsTab({ modelId, motorSel, outerFaces, finFaces, nFins, railLength, overrides, flight, onFlightChange, recovery, rocketDoc, result, onResult }: Props) {
   // Rail angle, heading and the CP model are design fields. Running the sim and
   // the compare-series toggles only change what you are looking at.
   const readOnly = useDisabled()
@@ -228,15 +241,25 @@ export function FlightDynamicsTab({ modelId, motorSel, outerFaces, finFaces, nFi
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Which rocket to fly: a viewing choice, like the compare series. The CAD one when
+  // there is one ready to fly, else the OpenRocket tab's.
+  const [source, setSource] = useState<Source>(() => (modelId && motorSel) || !rocketDoc ? 'cad' : 'openrocket')
+  const ork = orkPart(result)
+  const canFly = source === 'cad' ? Boolean(modelId && motorSel) : Boolean(rocketDoc)
   // Which series to overlay on the shared-time compare plot: a viewing choice,
   // kept per browser rather than on the design. See lib/uiPrefs.ts.
   const [compare, toggleCompare] = useStoredSet(COMPARE_KEY, ['altitude', 'speed'])
 
   async function run() {
-    if (!modelId || !motorSel) return
+    if (!canFly) return
     setBusy(true)
     setError(null)
     try {
+      if (source === 'openrocket') {
+        onResult(await computeOrkFlight(orkFlightRequest(rocketDoc!, { railLength, flight: { inclination, heading } }, recovery)))
+        return
+      }
+      if (!modelId || !motorSel) return
       // Attach the shared environment: the same site atmosphere + wind the recovery
       // descent uses, so the ascent flies through identical air (set on Environment).
       // The same body the server builds from a saved design (lib/designRequests).
@@ -304,9 +327,16 @@ export function FlightDynamicsTab({ modelId, motorSel, outerFaces, finFaces, nFi
             <option value="rocketpy">RocketPy native</option>
           </select>
         </label>
+        <label className="flex flex-col text-xs text-[var(--color-text-secondary)]">
+          Rocket
+          <select value={source} onChange={(e) => setSource(e.target.value as Source)} data-testid="flight-source" className="mt-1 rounded border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] px-2 py-1 text-sm text-[var(--color-text-primary)]">
+            <option value="cad">CAD model</option>
+            <option value="openrocket" disabled={!rocketDoc}>OpenRocket tab</option>
+          </select>
+        </label>
         <button
           onClick={run}
-          disabled={busy || !modelId || !motorSel}
+          disabled={busy || !canFly}
           className="ml-auto rounded bg-[var(--color-accent)] px-4 py-2 text-xs font-medium text-white enabled:hover:bg-[var(--color-accent-hover)] disabled:opacity-40"
         >
           {busy ? 'Simulating…' : 'Run flight'}
@@ -318,7 +348,13 @@ export function FlightDynamicsTab({ modelId, motorSel, outerFaces, finFaces, nFi
         so this ascent and the recovery descent fly through the same air.
       </p>
 
-      {!motorSel && <p className="text-xs text-amber-300">Select a motor in the CAD tab first — a flight needs one.</p>}
+      {source === 'cad' && !motorSel && <p className="text-xs text-amber-300">Select a motor in the CAD tab first — a flight needs one.</p>}
+      {source === 'openrocket' && (
+        <p className="mb-3 text-2xs text-[var(--color-text-muted)]">
+          Flies the rocket the OpenRocket tab shows, with the motor configuration selected there, then brings it
+          down under its parachutes. Its mass, inertia, parts and drag are the tab's own.
+        </p>
+      )}
       {error && <p className="text-xs text-rose-400">{error}</p>}
 
       {result && (
@@ -331,7 +367,7 @@ export function FlightDynamicsTab({ modelId, motorSel, outerFaces, finFaces, nFi
 
           {/* Summary tiles */}
           <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
-            <Tile label="Apogee" value={q(result.apogee, 'altitude')} sub={`at ${result.apogeeTime.toFixed(1)} s · approx drag`} />
+            <Tile label="Apogee" value={q(result.apogee, 'altitude')} sub={`at ${result.apogeeTime.toFixed(1)} s${ork ? '' : ' · approx drag'}`} />
             <Tile label="Max velocity" value={q(result.maxSpeed, 'speed')} sub={`Mach ${result.maxMach.toFixed(2)}`} />
             <Tile label="Max-Q" value={q(result.maxDynamicPressure, 'pressure')} sub={`at ${result.maxDynamicPressureTime.toFixed(1)} s`} />
             <Tile label="Max accel" value={`${(result.maxAcceleration / G).toFixed(1)} g`} />
@@ -340,6 +376,8 @@ export function FlightDynamicsTab({ modelId, motorSel, outerFaces, finFaces, nFi
             <Tile label="Max AoA" value={`${result.maxAngleOfAttack.toFixed(1)}°`} />
             <Tile label="Drift @ apogee" value={q(result.driftDistance, 'distance')} sub={`bearing ${result.driftBearing.toFixed(0)}°`} />
           </div>
+
+          {ork && <OrkLanding result={ork} />}
 
           {/* Full-width overlay: compare any time series on a shared time axis. */}
           <div className="mb-2">
@@ -430,8 +468,10 @@ export function FlightDynamicsTab({ modelId, motorSel, outerFaces, finFaces, nFi
           </div>
 
           <div className="mt-3 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)]/40 px-3 py-2 text-2xs text-[var(--color-text-muted)]">
-            Approximations in this run: {result.approximations.join(' · ')}. Stability outputs are exact;
-            apogee / max-Q depend on the drag model. See FUTURE_IMPROVEMENTS.md.
+            Approximations in this run: {result.approximations.join(' · ')}.{' '}
+            {ork
+              ? 'Flown from the OpenRocket tab: within 2 % of OpenRocket\'s own apogee on its example rockets.'
+              : 'Stability outputs are exact; apogee / max-Q depend on the drag model. See FUTURE_IMPROVEMENTS.md.'}
           </div>
         </>
       )}
@@ -468,5 +508,43 @@ function Field({ label, value, set, min, max, step = 1 }: { label: string; value
         className="mt-1 w-24 rounded border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] px-2 py-1 text-sm text-[var(--color-text-primary)] disabled:cursor-not-allowed disabled:border-[var(--color-border)] disabled:text-[var(--color-text-muted)]"
       />
     </label>
+  )
+}
+
+
+/** What flew (the OpenRocket tab's rocket) and how it came down. */
+function OrkLanding({ result }: { result: OrkFlightResult }) {
+  const { q } = useUnits()
+  const d = result.descent
+  const n = d?.nominal
+  return (
+    <div className="mb-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)]/40 p-3" data-testid="ork-landing">
+      <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
+        Flew the OpenRocket tab&apos;s rocket on {result.motor.name}: {q(result.rocket.launchMass, 'mass')} at launch,{' '}
+        {result.rocket.surfaces.map((s) => s.name).join(', ')}.
+      </div>
+      {n ? (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Tile label="Flight time" value={`${n.flightTime.toFixed(1)} s`} sub={`descent ${n.descentTime.toFixed(1)} s`} />
+          <Tile label="Landing speed" value={q(n.impactVelocity, 'speed')} warn={n.impactVelocity > 7} />
+          <Tile label="Peak opening load" value={q(n.peakLoad, 'force')} sub={n.governingDevice && n.governingDevice !== '-' ? n.governingDevice : undefined} />
+          <Tile label="Deploys" value={`${n.devices.length} device${n.devices.length === 1 ? '' : 's'}`} sub={n.devices.map((v) => v.name).join(', ')} />
+        </div>
+      ) : (
+        <p className="text-xs text-amber-300">No descent: {(d?.notes ?? ['not run']).join('; ')}</p>
+      )}
+      {n && d && d.notes.length > 0 && (
+        <ul className="mt-2 list-disc pl-5 text-2xs text-[var(--color-text-muted)]">
+          {d.notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+      {n && (
+        <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
+          Nominal case at the axial airframe bound; the Recovery tab&apos;s failure cases are not run here.
+        </p>
+      )}
+    </div>
   )
 }

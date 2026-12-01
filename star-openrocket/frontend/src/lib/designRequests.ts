@@ -19,6 +19,7 @@ import type { FlightParams, OrkConfig } from '../types/config'
 import type { Config, UiConfig } from '../recovery/types/schema'
 import { toWireConfig } from '../recovery/lib/serialise'
 import { MATERIALS_BY_KEY } from './materials'
+import type { RocketDocument } from '@openrocket-web'
 
 /**
  * The manifest as edited: a typed-in mass wins over everything, then a catalog
@@ -72,6 +73,38 @@ export function flightDynamicsRequest(
     heading: cad.flight.heading,
     site: wire.site,
     wind: wire.wind,
+  }
+}
+
+/** POST /api/ork-flight's body: the OpenRocket tab's rocket, flown from the design's
+ *  rail in the same shared environment as the CAD flight. Its motor configuration is
+ *  the one selected in the tab. */
+export interface OrkFlightRequest {
+  document: RocketDocument
+  configId: string | null
+  railLength: number
+  inclination: number
+  heading: number
+  site: FlightDynamicsRequest['site']
+  wind: FlightDynamicsRequest['wind']
+  descent: boolean
+}
+
+export function orkFlightRequest(
+  document: RocketDocument,
+  cad: Pick<AscentInputs, 'railLength' | 'flight'>,
+  recovery: UiConfig,
+): OrkFlightRequest {
+  const wire = toWireConfig(recovery)
+  return {
+    document,
+    configId: document.selectedConfig ?? null,
+    railLength: cad.railLength,
+    inclination: cad.flight.inclination,
+    heading: cad.flight.heading,
+    site: wire.site,
+    wind: wire.wind,
+    descent: true,
   }
 }
 

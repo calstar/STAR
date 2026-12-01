@@ -372,6 +372,38 @@ export interface FlightDynamicsResult {
   approximations: string[]
 }
 
+/**
+ * POST /api/ork-flight: the OpenRocket tab's rocket, flown (backend/ork_flight.py).
+ * The same ascent result as the CAD flight, plus what was flown and the descent.
+ */
+export interface OrkFlightResult extends FlightDynamicsResult {
+  rocket: {
+    configId: string | null
+    structureMass: number
+    structureCg: number
+    launchMass: number
+    burnoutMass: number
+    referenceDiameter: number
+    length: number
+    surfaces: { kind: string; name: string }[]
+    notes: string[]
+  }
+  /** Absent when the descent was not asked for; `nominal` null when nothing deploys. */
+  descent?: {
+    config: unknown | null
+    notes: string[]
+    nominal: {
+      airframeBound: string
+      descentTime: number
+      flightTime: number
+      impactVelocity: number
+      peakLoad: number
+      governingDevice: string | null
+      devices: { name: string; trigger: string; value: number }[]
+    } | null
+  }
+}
+
 /** Launch conditions for the 6-DOF flight, on top of the geometry/motor request. */
 export interface FlightDynamicsRequest extends StabilityRequest {
   inclination?: number
