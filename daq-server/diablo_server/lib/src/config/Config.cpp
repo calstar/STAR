@@ -133,31 +133,6 @@ public:
     }
 };
 
-// Verbatim from the old LoadActiveBoards.cpp: log slot collisions (kind-scoped) and slot>8
-// overflow.
-void check_board_slots(std::map<ActiveBoardKind, std::map<uint8_t, std::string>>& slot_owner,
-                       ActiveBoardKind kind, uint8_t slot, const std::string& section,
-                       int board_id) {
-    auto& owners = slot_owner[kind];
-    auto prev = owners.find(slot);
-    if (prev != owners.end()) {
-        std::cerr << "[Config] ERROR: board slot " << static_cast<int>(slot) << " claimed by both ["
-                  << prev->second << "] and [" << section
-                  << "] - their channels will merge into one Elodin entity. Give them board_ids "
-                     "that differ mod 10."
-                  << std::endl;
-    } else {
-        owners.emplace(slot, section);
-    }
-    if (slot > 8) {
-        std::cerr << "[Config] ERROR: [" << section << "] board_id " << board_id << " maps to slot "
-                  << static_cast<int>(slot)
-                  << ", but the packet id low byte only encodes slots 1-8. Its channels will "
-                     "collide with another board."
-                  << std::endl;
-    }
-}
-
 }  // namespace
 
 ActiveBoardKind kind_of(const std::string& type_str) {
@@ -251,13 +226,33 @@ BoardConfig parse_board(Reader& r, const std::string& section, const toml::table
     return b;
 }
 
-// The environmental identity rules, as messages. Empty means the boards are fine.
-std::vector<std::string> environmental_board_errors(const Config& cfg) {
+// Environmental entities use the full ID. Other registered board kinds share eight slots per kind.
+std::vector<std::string> board_identity_errors(const Config& cfg) {
     std::vector<std::string> out;
     std::map<int, std::string> owners;
+    std::map<std::pair<ActiveBoardKind, uint8_t>, std::string> slots;
     for (const auto& b : cfg.boards) {
-        if (!b.enabled || b.type != "ENVIRONMENTAL")
+        if (!b.enabled)
             continue;
+        const auto kind = kind_of(b.type);
+        if (kind == ActiveBoardKind::UNKNOWN)
+            continue;
+        if (kind != ActiveBoardKind::ENVIRONMENTAL) {
+            if (b.board_id < 0)
+                continue;
+            const auto slot = b.slot();
+            if (slot > 8) {
+                out.push_back("[" + b.section + "] board_id " + std::to_string(b.board_id) +
+                              " maps to slot " + std::to_string(slot) +
+                              ", but packet IDs only encode slots 1-8");
+                continue;
+            }
+            const auto [owner, inserted] = slots.emplace(std::make_pair(kind, slot), b.section);
+            if (!inserted)
+                out.push_back(b.type + " slot " + std::to_string(slot) + " is claimed by both [" +
+                              owner->second + "] and [" + b.section + "]");
+            continue;
+        }
         if (b.board_id < 1 || b.board_id > 255) {
             out.push_back("[" + b.section + "] " + kEnvIdRule);
             continue;
@@ -270,8 +265,8 @@ std::vector<std::string> environmental_board_errors(const Config& cfg) {
     return out;
 }
 
-void validate_environmental_boards(const Config& cfg) {
-    auto errors = environmental_board_errors(cfg);
+void validate_board_identities(const Config& cfg) {
+    auto errors = board_identity_errors(cfg);
     if (!errors.empty())
         throw ConfigError("board table", std::move(errors));
 }
@@ -645,7 +640,7 @@ Config from_table(const toml::table& t, std::vector<std::string>& errors) {
             r.fail(CNV(v), "[" + key + "]", "must be a table, got " + type_name(v));
     }
 
-    for (auto& e : environmental_board_errors(c))
+    for (auto& e : board_identity_errors(c))
         r.errors.push_back(std::move(e));
     c.t7_boards = detail::parse_t7_boards(t, c.t7_errors);
 
@@ -778,9 +773,8 @@ int load_at_startup(const std::string& path, const std::string& tag, Config& out
 }
 
 std::map<ActiveBoardKind, std::vector<elodin::BoardChannels>> active_boards(const Config& cfg) {
-    validate_environmental_boards(cfg);
+    validate_board_identities(cfg);
     std::map<ActiveBoardKind, std::vector<elodin::BoardChannels>> result;
-    std::map<ActiveBoardKind, std::map<uint8_t, std::string>> slot_owner;
     for (const auto& b : cfg.boards) {
         if (b.type.empty() || !b.enabled || b.board_id < 0)
             continue;
@@ -788,10 +782,6 @@ std::map<ActiveBoardKind, std::vector<elodin::BoardChannels>> active_boards(cons
         if (bt == ActiveBoardKind::UNKNOWN)
             continue;
         const uint8_t slot = b.slot();
-        // Environmental tables use the full board ID, not a channel-slot block.
-        if (bt != ActiveBoardKind::ENVIRONMENTAL)
-            check_board_slots(slot_owner, bt, slot, b.section, b.board_id);
-
         elodin::BoardChannels bc;
         bc.board_id = static_cast<uint8_t>(b.board_id);
         bc.board_number = slot;

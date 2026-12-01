@@ -7,7 +7,7 @@ Derived from what the simulators send, not from a run:
   - board_simulator.py --skip-startup sends one pass result per active connector plus adc_good
     (published as sensor_0), for every enabled board except ENVIRONMENTAL and BALL_VALVE (and the
     T7, which it does not simulate; make_fixture.py disables it in the sim config);
-  - board_startup_sim.py (board 60, [boards.integration_startup] in the services config) sends
+  - board_startup_sim.py (board 23, [boards.integration_startup] in the services config) sends
     adc_good and a pass for connector 2;
   - --fail BOARD:CH (the selftest session; the simulator was started with the same
     --fail-connector) marks that connector's expected result 0: the board's entry gains

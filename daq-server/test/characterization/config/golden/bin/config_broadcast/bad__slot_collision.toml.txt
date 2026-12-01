@@ -1,6 +1,7 @@
-[ConfigBroadcast] No packets from config yet (no designated_survivor?); retrying each cycle
-[ConfigBroadcast] board traffic pinned to <iface> 127.0.0.1 (auto)
-[ConfigBroadcast] Started — interval=60000ms (C++ standalone, live config reload)
-[ConfigBroadcast] 0 packet types
-=== stopped
+[ConfigBroadcast] FATAL: config config/config.toml refused, 3 problems:
+[ConfigBroadcast]   PT slot 1 is claimed by both [boards.pt_a] and [boards.pt_b]
+[ConfigBroadcast]   [boards.pt_c] board_id 29 maps to slot 9, but packet IDs only encode slots 1-8
+[ConfigBroadcast]   [boards.tc_d] board_id 20 maps to slot 10, but packet IDs only encode slots 1-8
+[ConfigBroadcast] Not starting (exit 78, EX_CONFIG): systemd will not restart this until the config is fixed.
+=== exit 78
 === port 5005: 0 datagram(s)

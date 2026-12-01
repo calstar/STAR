@@ -41,7 +41,7 @@ static const char* kConfig = R"TOML(
 [boards.pt_board_z]
 type = "PT"
 ip = "192.168.2.99"
-board_id = 29
+board_id = 27
 enabled = true
 
 [boards.pt_board]
@@ -62,10 +62,10 @@ ip = "192.168.2.28"
 board_id = 28
 enabled = false
 
-[boards.pt_board_slot10]
+[boards.pt_board_slot8]
 type = "PT"
-ip = "192.168.2.30"
-board_id = 30
+ip = "192.168.2.38"
+board_id = 38
 enabled = true
 
 [boards.actuator_board]
@@ -89,8 +89,8 @@ enabled = true
 [sensor_roles_pt_board_off]
 "Ghost Sensor" = 3
 
-[sensor_roles_pt_board_slot10]
-"Slot Ten Sensor" = 2
+[sensor_roles_pt_board_slot8]
+"Slot Eight Sensor" = 2
 
 [sensor_roles_actuator_board]
 "Not A Sensor" = 1
@@ -128,18 +128,11 @@ int main() {
         }
     }
 
-    // ── slot() wraparound: board_id 30 -> slot 10, not slot 0 ─────────────────────────────────
+    // The last encodable slot still has its own channel table.
     {
-        const auto r = fsw::config::find_pt_role(cfg, "Slot Ten Sensor");
-        check(r.has_value(), "Slot Ten Sensor resolves");
-        if (r) {
-            check(r->board_number == 10, "board_id 30 -> slot 10 (not 0)");
-            // (10-1)*0x20 + 0x10 + 2 = 0x120 + 0x12 = 0x132, truncated to uint8_t = 0x32.
-            // Pinned as the encoding's actual behaviour at slot 10 rather than asserted correct:
-            // a slot-10 PT board would collide with slot 2's channel 2. Worth knowing.
-            check(r->table_lo == static_cast<uint8_t>((10 - 1) * 0x20 + 0x10 + 2),
-                  "slot 10 table_lo follows the documented encoding");
-        }
+        const auto r = fsw::config::find_pt_role(cfg, "Slot Eight Sensor");
+        check(r.has_value() && r->board_number == 8 && r->table_lo == 0xf2,
+              "board 38 channel 2 resolves to calibrated table 0xf2");
     }
 
     // ── Boards that must not contribute roles ────────────────────────────────────────────────
@@ -166,7 +159,7 @@ int main() {
     // ── pt_role_tables: every role on every enabled PT board, and nothing else ───────────────
     {
         const auto all = fsw::config::pt_role_tables(cfg);
-        // 1 (z) + 3 (pt_board) + 2 (pt_board_2) + 1 (slot10) = 7; the disabled and ACTUATOR
+        // 1 (z) + 3 (pt_board) + 2 (pt_board_2) + 1 (slot8) = 7; the disabled and ACTUATOR
         // boards contribute nothing.
         check(all.size() == 7, "pt_role_tables lists every enabled PT board's roles and no others");
         bool saw_ghost = false, saw_actuator_role = false;

@@ -20,7 +20,7 @@ GET /api/config/validate
   content-type: application/json
   access-control-allow-methods: GET, POST, PUT, DELETE, OPTIONS
   access-control-allow-headers: Content-Type
-  body: {"errors": 1, "issues": [{"level": "error", "message": "PT Board #3 (integration_startup): Board ID 60 maps to slot 10, but packet IDs only encode slots 1-8.", "page": "boards"}], "profile": "default", "warnings": 0}
+  body: {"errors": 0, "issues": [], "profile": "default", "warnings": 0}
 GET /api/gui-config
   status 200
   content-type: application/json

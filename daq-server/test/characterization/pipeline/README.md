@@ -5,7 +5,7 @@ bash test/characterization/pipeline/run.sh             # every session
 bash test/characterization/pipeline/run.sh pt          # one routed PT board, the full script → golden/
 bash test/characterization/pipeline/run.sh nocal       # the backend with no PT calibration file → golden/nocal/
 bash test/characterization/pipeline/run.sh boards      # every simulated board type → golden/boards/
-bash test/characterization/pipeline/run.sh stalesub    # D-SUB: a subscription accepted inside a re-registration window → golden/stalesub/
+bash test/characterization/pipeline/run.sh stalesub    # registrars refuse the old slot-collision fixture
 bash test/characterization/pipeline/run.sh operator    # a WS client whose X-Auth-Email is an approved operator → golden/operator/
 bash test/characterization/pipeline/run.sh holds       # an accepted timed hold, then :9998 stalled and down → golden/holds/
 bash test/characterization/pipeline/run.sh startlog    # the backend alone, its startup log (G12) → golden/startlog/
@@ -19,7 +19,7 @@ CHAR_UPDATE=1 bash test/characterization/pipeline/run.sh   # rewrite goldens (ma
 `run.sh` takes the stack lock itself (re-entrant under `gate.sh` / `characterization/run.sh`) and
 refuses to run on the stand. Without a git repository (a `git archive` export, a deployed stand)
 it names the lock `$TMPDIR/daq-stack.lock` instead of asking git; nothing else in the harness or the
-stack calls git. Once it holds the lock: pt ~75 s, nocal ~20 s, boards ~40 s, stalesub ~60 s,
+stack calls git. Once it holds the lock: pt ~75 s, nocal ~20 s, boards ~40 s, stalesub <1 s,
 operator ~20 s. Env:
 `CHAR_BUILD_DIR` (default `build-gate/`, then `build/`), `ELODIN_DB` (an elodin-db binary; default
 `~/.cargo/bin/elodin-db`), `CHAR_KEEP=1` (keep `.tmp/char_pipeline_<mode>_<pid>/` with every
@@ -106,21 +106,8 @@ OTA 26414. daq_bridge also hard-codes UDP 5008, which is why the lock matters.
 - **Connect backfill horizon.** The viewer client connects ~10 s after the first sample, well
   inside the backend's 60 s connect backfill; at ~60 s the one-shot self-test series fell outside
   it on the slower machine.
-- **Registrars before the backend.** `daq_bridge` and `calibration_service` each register the
-  calibrated tables. The boards fixture's startup board 60 sits on PT slot 10, whose uint8 table
-  ids wrap onto PT2.CH1 (`[0x20,0x21]` raw, `[0x20,0x31]` calibrated; the validator's slot-10
-  error in `golden/boards/http.txt` is this), so each registrar registers those ids as PT10.CH1
-  and, a moment later, as PT2.CH1 again — ~130 ms apart on Linux arm64, ~3 ms on macOS. elodin-db
-  binds a VTableStream to the table's components at subscribe time; a backend subscription
-  accepted inside that window stays on the PT10 components and delivers nothing for the rest of the
-  run, and since it was accepted the backend never retries it (`LEDGER.md` D41, D-SLOT, D-SUB).
-  That is how `PT2_Cal.CH1.*` went missing from the Linux boards golden (216 → 213 series) while
-  `calibration_service` was started after the backend. `run.sh` now starts the backend only after
-  the bridge has logged `[Elodin] Drain complete, ready for TABLE data` (its last registration plus
-  its hard-coded 1.5 s drain) and calibration_service `[Cal] Connected to Elodin, registered
-  calibrated VTables, subscribed.`; each wait is capped at 30 s (the backend's own port-wait cap;
-  both lines come within ~3 s idle) and fails loudly. Board 60 itself stays: moving it would drop
-  the golden lines that freeze D-SLOT.
+- **Registrars before the backend.** The backend waits for the bridge and calibration service
+  to register their tables. The startup simulator uses PT board 23 (slot 3) at 127.0.0.60.
 
 ### Why one board
 
@@ -140,7 +127,7 @@ the packets/calibration areas'). Side effect, frozen: `/api/config/validate` and
 The complement: every board type the simulator models, streaming at once from its own
 `127.0.0.<board_id>` (config_base's 192.168.2.x → 127.0.0.x, no board moved): PT (21, 22), LC (42),
 TC (51), RTD (31), encoder (61), actuator (12, 14), ball valve (71), environmental (25), plus the
-startup board 60 (`[boards.integration_startup]`, as test_integration.sh declares it), played by
+startup board 23 (`[boards.integration_startup]`, as test_integration.sh declares it), played by
 `sim/board_startup_sim.py` through SETUP → reported stuck in setup (>4 s) → SENSOR_CONFIG → SELF_TEST,
 after which it goes silent and is reported lost. `config_broadcast_service` is started by the
 session only once the "stuck in setup" notification has arrived: left running from the start,
@@ -158,50 +145,11 @@ On macOS it needs the 16 board_id loopback aliases (`11 12 13 14 21 22 25 31 32 
 71`, the list test_integration.sh uses). `run.sh boards` checks `ifconfig lo0` first and fails
 (exit 7) naming every missing alias; it never skips. Linux has all of 127/8.
 
-### The stalesub session (`run.sh stalesub` → `golden/stalesub/stalesub.txt`)
+### The stalesub session
 
-D-SUB, made deterministic. The race "Registrars before the backend" removes from the other three
-sessions is arranged here on purpose, step by step, each step waiting on the service's own log
-line, so the defect is characterized instead of merely sidestepped:
-
-1. DB, sequencer, `daq_bridge` as usual (the bridge leaves `[0x20,0x31]` registered as
-   `PT2_Cal.CH1`, having registered it as `PT10_Cal.CH1` first).
-2. **Registrar A**: `calibration_service` on `registrar_a.toml` — the fixture's config with every
-   board but `[boards.integration_startup]` (board 60, slot 10) disabled — in its own cwd
-   (`regA/`). It logs the slot-10 `[Config] ERROR` and re-registers `[0x20,0x31]` as
-   `PT10_Cal.CH1`; once it has logged `[Cal] Connected to Elodin, registered calibrated VTables,
-   subscribed.` it is stopped and reaped. The table outlives its connection.
-3. The backend starts and subscribes with every table registered: `[0x20,0x31]` is accepted,
-   bound to the PT10 components. `run.sh` waits for its passes as always.
-4. The real `calibration_service` starts and registers `PT10_Cal.CH1` then `PT2_Cal.CH1` under
-   `[0x20,0x31]` — the re-registration under a live subscription. The simulator (board 22 only,
-   from `127.0.0.22`) starts after it.
-5. `session.ts stalesub`: wait for `PT2_Cal.CH2` (the control: the startup board never touched
-   channel 2's tables) → connect A → watch for 2 × `RESUBSCRIBE_MIN_MS` (`server.ts`, 5000) +
-   2 s: a backend re-sending silent pairs at its minimum pass period would have re-sent twice
-   → one `query_historical` over those 12 s for `PT2.CH1.raw_adc_counts`,
-   `PT2_Cal.CH1.pressure_psi`, `PT2_Cal.CH2.pressure_psi`. (Main's real cadence is longer:
-   `scheduleResubscribe` sleeps until the earliest *refused* pair is due, and the T7 tables no
-   `t7_bridge` registers here stretch that along their backoff ladder — 5, 10, 20, 40, 60 s — so a
-   pass may not fall inside the window at all. It does not matter for main: an accepted pair is
-   never re-sent in any pass; only a refusal or a disconnect un-marks it.)
-
-What `stalesub.txt` freezes (`characterize.py stalesub_report`): registrar A's slot-10 error and
-its registration count; the bridge's and calibration_service's; how many times elodin-db logged
-inserting vtable `[32, 49]` (five: bridge ×2, registrar A, calibration_service ×2) and `[32, 50]`
-(two); that the backend never gave up on `[0x20, 0x31]` (the only per-pair line it logs, and only
-for refusals); then, per channel of board 22, the live value of the raw stream and of every
-calibrated component (`absent` when no frame carried it), the series present in the connect
-backfill and in the query. Main's behaviour was: channel 1's raw stream flows, channels 2–4 flow
-raw and calibrated, and `PT2_Cal.CH1.*` is **absent** live, from the backfill and from the query —
-accepted, never refused, never retried, silent for the whole run. Since the D-SUB watch (#23,
-`backend/src/server/subscription-watch.ts`) the backend sees `PT2_Cal.CH1` silent while
-`PT2.CH1` and `PT2_Cal.CH2` deliver, flags it after 5 s and reconnects, and the fresh subscription
-binds to the live registration: the golden now has `PT2_Cal.CH1` live and in the query, inside the
-12 s window. The backfill on connect still predates the reconnect, so it shows the channel absent.
-It uses real elodin-db 0.16.1 and the real backend; no product code is touched.
-
-On macOS it needs the `127.0.0.22` alias only. It adds ~1 min to the area.
+Both table registrars must exit 78 for the slot-collision fixture. Before D-SLOT was fixed,
+this configuration allowed a second board to replace PT2's table layout. The backend's
+subscription-watch tests cover recovery when an accepted subscription stops delivering.
 
 ### The operator session (`run.sh operator` → `golden/operator/`)
 
@@ -481,7 +429,7 @@ those byte for byte (header, column order, cell format).
 | P9 | `/stats`, `/api/debug`, `/api/board-logs*` bodies → key/type schema | counters / wall clock |
 | P10 | the handshake's self-test replay is regrouped by board id (each board's frames keep their order) | `selfTestLatest` replays in Elodin arrival order, a race across boards |
 | P11 | in a run of consecutive `error` / `state_update` frames within a step, errors are recorded first (each kind keeps its own order) | a command's TCP reply (`error`) and the sequencer's Elodin publish (`state_update`) take independent paths; their order swapped under load |
-| P12 | self-test results are one line per board the simulators self-test (expected set from `selftest_expected.py`: adc_good + every active connector; board 60: 0 and 2), written as `<exact result> | not-received (one-shot UDP self-test, defect)`, and a rule line that fails if (a) a received result differs, (b) more than half the boards are not-received, or (c) the run is quiet (`CHAR_UNDER_LOAD` unset) and any board is not-received. The handshake replay and the history series are summarised there. A connector `selftest_expected.py --fail` names (the selftest session) is expected `0`, and the board's line says `all 1 but sensor_<n> = 0`; without `--fail` nothing changes | on a loaded Linux box some boards' one-shot self-test never reaches the backend |
+| P12 | self-test results are one line per board the simulators self-test (expected set from `selftest_expected.py`: adc_good + every active connector; board 23: 0 and 2), written as `<exact result> | not-received (one-shot UDP self-test, defect)`, and a rule line that fails if (a) a received result differs, (b) more than half the boards are not-received, or (c) the run is quiet (`CHAR_UNDER_LOAD` unset) and any board is not-received. The handshake replay and the history series are summarised there. A connector `selftest_expected.py --fail` names (the selftest session) is expected `0`, and the board's line says `all 1 but sensor_<n> = 0`; without `--fail` nothing changes | on a loaded Linux box some boards' one-shot self-test never reaches the backend |
 | P12d | in a quiet run every self-test path must carry every expected board exactly, checked separately: each client's handshake replay (A, B, C) and each full history reply (connect A, the unnarrowed query in `history`, viewer B), with the startup board exempt from paths that closed before it self-tested. A late client C (after the session) freezes the notification-buffer replay; its own backfill is past the 60 s horizon and is not frozen | the old golden froze each path line by line |
 | P14 | `GET /api/debug?values`: P9's schema, plus the values of `ingestConnected`, `useRelay` and `wsClients` (rendered `>=1` when at least one client is connected, else the number) | D64(3): these say how the backend is wired, not how much it has counted; the plain `/api/debug` line stays P9 |
 | A1 | `ACT_CMD.B2.CH7` (Fuel Main) commanded: `{0} \| {0, 1}`, an explicit alternative, only for that series | the sequencer's boot-time de-energized row is replayed by elodin-db on subscribe on a loaded Linux box (defect) |

@@ -1,4 +1,6 @@
-[StacklightService] Started — interval=1000ms target=127.0.0.1:5006
-[StacklightService] State from Elodin at 127.0.0.1:2240 [0x5000]
-[StacklightService] --force-state 1: skipping Elodin
-=== stopped
+[StacklightService] FATAL: config config/config.toml refused, 3 problems:
+[StacklightService]   PT slot 1 is claimed by both [boards.pt_a] and [boards.pt_b]
+[StacklightService]   [boards.pt_c] board_id 29 maps to slot 9, but packet IDs only encode slots 1-8
+[StacklightService]   [boards.tc_d] board_id 20 maps to slot 10, but packet IDs only encode slots 1-8
+[StacklightService] Not starting (exit 78, EX_CONFIG): systemd will not restart this until the config is fixed.
+=== exit 78

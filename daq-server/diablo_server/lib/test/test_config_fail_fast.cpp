@@ -146,6 +146,17 @@ int main() {
     refused("[[states]]\nid = 256\nname = \"Idle\"\n", "id = 256", "[[states]] id = 256");
     refused("[fire]\nduration_ms = -1\n", "[fire].duration_ms", "[fire].duration_ms = -1");
 
+    const std::string pt = "[boards.pt]\ntype = \"PT\"\nboard_id = 22\n";
+    refused(pt + "[boards.extra]\ntype = \"PT\"\nboard_id = 60\n", "slot 10",
+            "board 60 would alias PT2");
+    refused("[boards.pt]\ntype = \"PT\"\nid = 29\n", "slot 9", "legacy id outside slot range");
+    refused(pt + "[boards.second]\ntype = \"PT\"\nboard_id = 32\n", "slot 2",
+            "two enabled PT boards claim one slot");
+    accepted(pt + "[boards.tc]\ntype = \"TC\"\nboard_id = 32\n"
+                  "[boards.spare]\ntype = \"PT\"\nboard_id = 60\nenabled = false\n"
+                  "[boards.env]\ntype = \"ENVIRONMENTAL\"\nboard_id = 60\n",
+             "different table types, disabled board and full-width environmental id");
+
     std::cout << "C2-6: a value of the wrong type is refused, not defaulted" << std::endl;
     refused("[network]\nsensor_port = \"5006\"\n", "must be an integer", "port as a string");
     refused("[network]\nactuator_cmd_port = 5005.0\n", "must be an integer", "port as a float");

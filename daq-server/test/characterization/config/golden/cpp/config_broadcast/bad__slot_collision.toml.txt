@@ -35,5 +35,6 @@ packets.count = 0
 === captured stdout
 
 === captured stderr
+[ConfigBroadcast] config re-read refused, keeping the last good packets: [Config] config/config.toml refused: PT slot 1 is claimed by both [boards.pt_a] and [boards.pt_b]; [boards.pt_c] board_id 29 maps to slot 9, but packet IDs only encode slots 1-8; [boards.tc_d] board_id 20 maps to slot 10, but packet IDs only encode slots 1-8
 
 === exit 0

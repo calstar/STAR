@@ -3,15 +3,13 @@
  * WebSocket and HTTP and writes everything it saw, raw, to a JSON capture; characterize.py turns
  * that into the goldens. Nothing here judges the backend — it only records.
  *
- *   tsx session.ts <ws_port> <capture.json> [pt|nocal|boards|stalesub|operator|holds|selftest|unrecognized|mismatch|statecsv]
+ *   tsx session.ts <ws_port> <capture.json> [pt|nocal|boards|operator|holds|selftest|unrecognized|mismatch|statecsv]
  *
  * pt: the full scripted session against the one routed PT board. boards: every simulated board
- * type streaming at once, plus the startup board's SETUP -> SELF_TEST lifecycle (board 60, played
+ * type streaming at once, plus the startup board's SETUP -> SELF_TEST lifecycle (board 23, played
  * by sim/board_startup_sim.py: BOARD_STARTUP_SIM, PYTHON_BIN, CHAR_DAQ_UDP_PORT, CHAR_STARTUP_PORT).
- * stalesub: run.sh has arranged the D-SUB window (README "The stalesub session"); this only watches
- * what PT board 22 delivers, channel by channel, live and from history. operator: one client whose
- * upgrade carries an X-Auth-Email that is in operators.txt (README "The operator session").
- * what PT board 22 delivers, channel by channel, live and from history. holds: one accepted timed
+ * operator: one client whose upgrade carries an X-Auth-Email in operators.txt.
+ * holds: one accepted timed
  * hold, then the sequencer stalled (SIGSTOP) and gone (SIGTERM) under the backend's :9998 client;
  * run.sh hands over the sequencer's PID in <CHAR_FIXTURE>/ports.json (README "The holds session").
  * selftest, unrecognized, mismatch: the three WP6 gaps (DESIGN-WP6 §7 G2, G3, G1), each a session
@@ -522,7 +520,7 @@ async function boards(): Promise<void> {
   const exited = new Promise<number>((resolve) => {
     const p = spawn(process.env.PYTHON_BIN || 'python3', [
       process.env.BOARD_STARTUP_SIM!, '--listen-port', process.env.CHAR_STARTUP_PORT!,
-      '--daq-port', process.env.CHAR_DAQ_UDP_PORT!, '--board-ip', '127.0.0.60', '--board-id', '60',
+      '--daq-port', process.env.CHAR_DAQ_UDP_PORT!, '--board-ip', '127.0.0.60', '--board-id', '23',
       '--timeout-s', '30',
     ], { stdio: 'ignore' });
     p.on('exit', (c) => resolve(c ?? -1));
@@ -531,11 +529,11 @@ async function boards(): Promise<void> {
   const isStuck = (f: Frame) => {
     try {
       const m = JSON.parse(f.raw);
-      return m.type === 'notification' && m.payload?.key === 'setup_stuck_60' && m.payload?.ongoing === true;
+      return m.type === 'notification' && m.payload?.key === 'setup_stuck_23' && m.payload?.ongoing === true;
     } catch { return false; }
   };
   while (!cur!.frames.some(isStuck)) {
-    if (Date.now() > stuckBy) throw new Error('board 60 never reported stuck in setup');
+    if (Date.now() > stuckBy) throw new Error('board 23 never reported stuck in setup');
     await sleep(100);
   }
   const cb = spawn(process.env.CHAR_CONFIG_BROADCAST!, [
@@ -577,45 +575,6 @@ async function nocal(): Promise<void> {
   step('calibration_command');
   send('A', { type: 'calibration_command', payload: { commandType: 'char_probe' } });
   await settle(600);
-
-  step('disconnect');
-  await closeClient('A');
-  await settle(500);
-  cur!.t1 = Date.now();
-  fs.writeFileSync(OUT, JSON.stringify(capture));
-  console.log(`[session] wrote ${OUT}`);
-}
-
-/** The D-SUB window, arranged by run.sh: the backend's VTableStream for [0x20,0x31] was accepted
- *  while that table was PT10_Cal.CH1 and the table has since been re-registered as PT2_Cal.CH1.
- *  Watch PT board 22 for 2 x RESUBSCRIBE_MIN_MS (server.ts, 5000) + 2 s from the moment its
- *  untouched channel 2 first arrives calibrated: two resubscribe passes have run by then, so a
- *  backend that re-sent a silent pair would have had its chance. Then history, both ways. */
-async function stalesub(): Promise<void> {
-  step('readiness');
-  const deadline = Date.now() + 60000;
-  let seen = false;
-  const probe = new WebSocket(`ws://127.0.0.1:${PORT}`);
-  probe.on('message', (d) => {
-    try {
-      const m = JSON.parse(d.toString());
-      if (m.type === 'sensor_update' && m.payload?.entity === 'PT2_Cal.CH2') seen = true;
-    } catch { /* ignore */ }
-  });
-  while (Date.now() < deadline && !seen) await sleep(100);
-  probe.close();
-  if (!seen) throw new Error('pipeline not delivering PT2_Cal.CH2 (the control channel)');
-
-  step('connect');
-  await openClient('A');
-  await sleep(2 * 5000 + 2000);
-
-  step('history');
-  send('A', { type: 'query_historical', payload: {
-    keys: ['PT2.CH1.raw_adc_counts', 'PT2_Cal.CH1.pressure_psi', 'PT2_Cal.CH2.pressure_psi'],
-    sinceMs: Date.now() - 12000,
-  } });
-  await settle(1500);
 
   step('disconnect');
   await closeClient('A');
@@ -917,7 +876,7 @@ async function statecsv(): Promise<void> {
   console.log(`[session] wrote ${OUT}`);
 }
 
-(MODE === 'boards' ? boards() : MODE === 'nocal' ? nocal() : MODE === 'stalesub' ? stalesub()
+(MODE === 'boards' ? boards() : MODE === 'nocal' ? nocal()
   : MODE === 'operator' ? operator() : MODE === 'holds' ? holds()
   : MODE === 'selftest' ? selftest() : MODE === 'unrecognized' ? unrecognized() : MODE === 'mismatch' ? mismatch()
   : MODE === 'statecsv' ? statecsv() : main()).then(() => process.exit(0)).catch((err) => {

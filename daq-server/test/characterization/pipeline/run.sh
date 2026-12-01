@@ -7,8 +7,7 @@
 #   bash test/characterization/pipeline/run.sh            # both sessions
 #   bash test/characterization/pipeline/run.sh pt         # one routed PT board, the full script → golden/
 #   bash test/characterization/pipeline/run.sh boards     # every simulated board type → golden/boards/
-#   bash test/characterization/pipeline/run.sh stalesub   # D-SUB: a subscription accepted inside a
-#                                                        # re-registration window → golden/stalesub/
+#   bash test/characterization/pipeline/run.sh stalesub   # both registrars refuse aliased slots
 #   bash test/characterization/pipeline/run.sh operator   # a WS client whose X-Auth-Email is in
 #                                                        # operators.txt (H8b) → golden/operator/
 #   bash test/characterization/pipeline/run.sh holds      # an accepted timed hold (OK:<ms>), then
@@ -24,8 +23,8 @@
 #   bash test/characterization/pipeline/run.sh statecsv   # an idle-mode POST /api/state-csv deploy: config_updated,
 #                                                        # the next client's commanded snapshot → golden/statecsv/
 #
-# "boards" needs the board_id loopback aliases (127.0.0.<id>) on macOS ("stalesub" needs
-# 127.0.0.22, "mismatch" 127.0.0.71); it fails, never skips, when one is missing. Linux has all of 127/8.
+# "boards" needs the board_id loopback aliases (127.0.0.<id>) on macOS ("mismatch" needs
+# 127.0.0.71); it fails, never skips, when one is missing. Linux has all of 127/8.
 #
 # Takes the machine-wide stack lock itself (re-entrant under gate.sh / run.sh). Off the stand
 # only. Every service runs against a private fixture tree in .tmp/char_pipeline_<pid>/ with its
@@ -75,12 +74,42 @@ if [ "$(hostname)" = "star-rfs" ] || { command -v ip >/dev/null && ip -4 -o addr
   exit 3
 fi
 
+BUILD="${CHAR_BUILD_DIR:-}"
+if [ -z "$BUILD" ]; then
+  for b in "$ROOT/build-gate" "$ROOT/build"; do [ -x "$b/bin/daq_bridge" ] && BUILD="$b" && break; done
+fi
+BIN="$BUILD/bin"
+for b in daq_bridge sequencer_service calibration_service config_broadcast_service; do
+  [ -x "$BIN/$b" ] || { echo "pipeline: $BIN/$b missing — run scripts/build.sh" >&2; exit 2; }
+done
+# The original stale-subscription fixture used a board slot that aliases PT2.
+# Both production registrars must now refuse that fixture before connecting to the DB.
+if [ "$MODE" = stalesub ]; then
+  python3 - "$BIN" "$HERE/../config/fixtures/bad/slot_collision.toml" <<'PYTEST'
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+with tempfile.TemporaryDirectory() as work:
+    config = Path(work) / "config.toml"
+    config.write_text(Path(sys.argv[2]).read_text().replace("192.168.2.", "127.0.0."))
+    for name, flags in [("daq_bridge", []), ("calibration_service", ["--config"])]:
+        result = subprocess.run([Path(sys.argv[1]) / name, *flags, config], cwd=work,
+                                capture_output=True, text=True, timeout=5)
+        if result.returncode != 78 or "maps to slot 10" not in result.stderr:
+            sys.exit(f"{name}: expected slot refusal, got {result.returncode}: {result.stderr}")
+PYTEST
+  echo "pipeline[stalesub]: both registrars refused the aliased slot"
+  exit 0
+fi
+
 # The boards session sends as every simulated board from 127.0.0.<board_id>. Same list as
 # test/test_integration.sh: every board_id octet in config_base.toml plus the startup board (60).
-# stalesub sends only as pt_board_2 (22); mismatch adds the ball valve (71) to pt's board.
-if { [ "$MODE" = boards ] || [ "$MODE" = stalesub ] || [ "$MODE" = mismatch ]; } && [ "$(uname)" = "Darwin" ]; then
+# mismatch adds the ball valve (71) to pt's board.
+if { [ "$MODE" = boards ] || [ "$MODE" = mismatch ]; } && [ "$(uname)" = "Darwin" ]; then
   missing=()
-  ALIASES="11 12 13 14 21 22 25 31 32 41 42 51 52 60 61 71"; [ "$MODE" = stalesub ] && ALIASES=22
+  ALIASES="11 12 13 14 21 22 25 31 32 41 42 51 52 60 61 71"
   [ "$MODE" = mismatch ] && ALIASES=71
   for i in $ALIASES; do
     ifconfig lo0 2>/dev/null | grep -q "inet 127\.0\.0\.$i " || missing+=("127.0.0.$i")
@@ -93,14 +122,6 @@ if { [ "$MODE" = boards ] || [ "$MODE" = stalesub ] || [ "$MODE" = mismatch ]; }
   fi
 fi
 
-BUILD="${CHAR_BUILD_DIR:-}"
-if [ -z "$BUILD" ]; then
-  for b in "$ROOT/build-gate" "$ROOT/build"; do [ -x "$b/bin/daq_bridge" ] && BUILD="$b" && break; done
-fi
-BIN="$BUILD/bin"
-for b in daq_bridge sequencer_service calibration_service config_broadcast_service; do
-  [ -x "$BIN/$b" ] || { echo "pipeline: $BIN/$b missing — run scripts/build.sh" >&2; exit 2; }
-done
 # elodin-db: the version CI and setup.sh pin. Another version is a different DB with different
 # wire behaviour (0.14.2 answers this stack's subscriptions with VTableNotFound/InvalidMsgId and
 # delivers nothing), so it is refused rather than recorded. ELODIN_DB overrides the lookup.
@@ -324,17 +345,7 @@ fi
 # Start order: DB, sequencer, bridge, calibration, backend, (config broadcast), sim -- production's
 # (lifecycle/ freezes it), not test_integration.sh's, which put calibration_service after the
 # backend. Both registrars (daq_bridge and calibration_service each register the calibrated
-# tables) must have finished before the backend subscribes: the startup board 60 sits on PT slot
-# 10, whose uint8 table ids wrap onto PT2.CH1 ([0x20,0x21] raw, [0x20,0x31] calibrated), so each
-# registrar registers those ids as PT10.CH1 and, a moment later (~130 ms on Linux arm64, ~3 ms on
-# macOS), as PT2.CH1 again. elodin-db binds a VTableStream to the table's components at subscribe
-# time: a backend subscription accepted inside that window stays on the PT10 components and
-# delivers nothing for the rest of the run, with no refusal to retry (D-SLOT / D-SUB,
-# docs/remaster/LEDGER.md D41) -- the boards golden lost PT2_Cal.CH1 on Linux exactly so. The
-# goldens freeze board 60 (the validator's slot-10 error, its setup/lost lifecycle), so the board
-# stays and the backend instead starts only after each registrar has logged completing its
-# registration. Each wait is bounded by the same 30 s cap as the backend's own port wait: on an
-# idle machine both lines come within ~3 s (the bridge's includes its hard-coded 1.5 s drain).
+# tables) finish before the backend subscribes in the normal startup sequence.
 "$ELODIN_DB" run "127.0.0.1:$P_ELODIN" "$FX/elodin_db" > "$FX/logs/elodin.log" 2>&1 &
 PIDS+=($!); wait_port $P_ELODIN elodin 15
 
@@ -376,29 +387,7 @@ start_calibration() {
     > "$FX/logs/calibration.log" 2>&1 &
   PIDS+=($!); wait_log "${PIDS[-1]}" calibration "$CAL_DONE" 30
 }
-if [ "$MODE" != stalesub ]; then
-  start_calibration
-else
-  # stalesub: the D-SUB window, made deterministic. Registrar A is calibration_service run on a
-  # config holding only the startup board (slot 10): it re-registers [0x20,0x31] -- PT2_Cal.CH1 as
-  # the bridge just left it -- as PT10_Cal.CH1, and is stopped once it has logged doing so (the
-  # table outlives its connection). The backend then starts and subscribes with every table
-  # registered, so [0x20,0x31] is accepted, bound to the PT10 components. Only after the backend's
-  # passes are done does the real calibration_service start and register PT10 then PT2 again. No
-  # racing anywhere: every step waits on the service's own line.
-  mkdir -p "$FX/regA"
-  (cd "$FX/regA" && exec env -u CAL_BACKUP_PATH -u CAL_VERBOSE "$BIN/calibration_service" \
-    --config "$FX/registrar_a.toml" --adjustments "$FX/regA/adjustments.json" \
-    --elodin-host 127.0.0.1 --elodin-port $P_ELODIN) > "$FX/logs/registrar_a.log" 2>&1 &
-  REGA=$!; PIDS+=($REGA); wait_log $REGA registrar_a "$CAL_DONE" 30
-  kill $REGA
-  i=0
-  while kill -0 $REGA 2>/dev/null; do
-    sleep 0.25; i=$((i + 1))
-    [ $i -lt 40 ] || { echo "pipeline: registrar A still alive 10 s after SIGTERM" >&2; kill -9 $REGA; exit 5; }
-  done
-  wait $REGA 2>/dev/null || true
-fi
+start_calibration
 
 # The backend runs from char/backend: its state-CSV loaders (state-csv/state-actuators.ts,
 # state-csv/state-transitions.ts) look in <cwd>/../../config, as production's cwd
@@ -419,7 +408,6 @@ until awk '/VTableStream: sent/ { if (done) more = 1; else if ($0 !~ /queued for
   sleep 0.25; i=$((i + 1))
   [ $i -lt 240 ] || { echo "pipeline: backend never finished subscribing" >&2; tail -20 "$FX/logs/backend.log" >&2; exit 5; }
 done
-[ "$MODE" != stalesub ] || start_calibration  # the re-registration, after the subscription
 
 # --low-noise: constant ADC per channel. No timing pathologies, no --allow-ip-fallback: the pt
 # sim config enables only pt_board, at 127.0.0.1; the boards one every board at 127.0.0.<id>.

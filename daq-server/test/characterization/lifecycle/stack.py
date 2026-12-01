@@ -162,7 +162,7 @@ def build_config(
     text = text.replace("192.168.2.255", "127.0.0.1").replace("192.168.2.", "127.0.0.")
     if "integration_startup" in boards:
         text += (
-            '\n[boards.integration_startup]\nenabled = true\ntype = "PT"\nboard_id = 60\n'
+            '\n[boards.integration_startup]\nenabled = true\ntype = "PT"\nboard_id = 23\n'
             f'ip = "127.0.0.1"\nsend_port = {p["P_DAQ"]}\nlisten_port = {boards["integration_startup"]}\n'
             "num_sensors = 1\nactive_connectors = [1]\nvoltage_reference = 1\n"
             "necessary_for_abort = false\nenable_serial_printing = 0\ndesignated_survivor = false\n"

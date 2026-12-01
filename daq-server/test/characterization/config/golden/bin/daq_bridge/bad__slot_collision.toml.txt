@@ -2,14 +2,9 @@
 Config: config/config.toml
 Listening on: 0.0.0.0:5006
 
-[TimeSync] mode=board-clock window=10s
-[DAQ] board traffic pinned to <iface> 127.0.0.1 (auto)
-[Config] Loopback fallback (127.0.0.<host-octet>): 4 enabled boards
-[Config] Board routing table (from config/config.toml):
-  127.0.0.20 → TC (1 channels) ✅
-  127.0.0.21 → PT (2 channels) ✅
-  127.0.0.29 → PT (1 channels) ✅
-  127.0.0.31 → PT (2 channels) ✅
-  127.0.0.41 → PT (1 channels) ❌
-[System] Mode: GROUND
-=== stopped
+[DAQ Bridge] FATAL: config config/config.toml refused, 3 problems:
+[DAQ Bridge]   PT slot 1 is claimed by both [boards.pt_a] and [boards.pt_b]
+[DAQ Bridge]   [boards.pt_c] board_id 29 maps to slot 9, but packet IDs only encode slots 1-8
+[DAQ Bridge]   [boards.tc_d] board_id 20 maps to slot 10, but packet IDs only encode slots 1-8
+[DAQ Bridge] Not starting (exit 78, EX_CONFIG): systemd will not restart this until the config is fixed.
+=== exit 78
