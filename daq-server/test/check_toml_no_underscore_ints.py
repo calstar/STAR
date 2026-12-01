@@ -57,18 +57,21 @@ def scan_file(path: str) -> list[tuple[int, str]]:
     return violations
 
 
+def config_files(config_dir: str) -> list[str]:
+    """Sources only. The deployed file and simulator overlay are generated locally."""
+    top_level = sorted(
+        path for path in glob.glob(os.path.join(config_dir, "*.toml"))
+        if os.path.basename(path) not in {"config.toml", "sim_config.toml"}
+    )
+    return top_level + sorted(glob.glob(os.path.join(config_dir, "profiles", "**", "*.toml"), recursive=True))
+
+
 def main() -> int:
     here = os.path.dirname(os.path.abspath(__file__))
     daq_root = os.path.dirname(here)  # daq-server/
     config_dir = os.path.join(daq_root, "config")
-    # config/*.toml plus the committed config profiles, the source of truth (config.toml itself is
-    # a git-ignored generated artifact). Profiles are directories: this used to glob
-    # profiles/*.toml, matched nothing, and so never checked a config the stand loads (C2-2).
-    profiles = sorted(
-        set(glob.glob(os.path.join(config_dir, "profiles", "**", "*.toml"), recursive=True))
-    )
-    files = sorted(glob.glob(os.path.join(config_dir, "*.toml"))) + profiles
-    if not profiles:
+    files = config_files(config_dir)
+    if not any(os.path.dirname(path) != config_dir for path in files):
         print(
             f"[check_toml] no profile TOML found under {os.path.join(config_dir, 'profiles')}: "
             "the check would pass on nothing",

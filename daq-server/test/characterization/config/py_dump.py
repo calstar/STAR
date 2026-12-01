@@ -2,8 +2,7 @@
 """Characterization of the Python config readers (area "config"); run by check.sh from this dir.
 
 - test/check_toml_no_underscore_ints.py: its verdict on the tracked tree (main()), and
-  scan_file() on every tracked TOML and every bad fixture, since main() only globs
-  config/*.toml and config/profiles/*.toml.
+  scan_file() on the same source configs and every bad fixture.
 - tools/calibration/calibration_robustness.py SystemConfig.load: the only reader of
   config/system_config.json.
 """
@@ -40,8 +39,7 @@ print(buf.getvalue(), end="")
 print(f"exit {rc}")
 
 files = sorted(
-    glob.glob(os.path.join(DAQ, "config", "*.toml"))
-    + glob.glob(os.path.join(DAQ, "config", "profiles", "*", "config.toml"))
+    chk.config_files(os.path.join(DAQ, "config"))
     + glob.glob(os.path.join(HERE, "fixtures", "bad", "*.toml"))
 )
 for f in files:

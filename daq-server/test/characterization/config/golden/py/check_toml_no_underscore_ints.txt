@@ -1,12 +1,14 @@
 == check_toml_no_underscore_ints.main()
-[check_toml] OK — 4 config TOML file(s) have no underscore-separated numbers.
+[check_toml] OK — 9 config TOML file(s) have no underscore-separated numbers.
 exit 0
 == scan_file config/config_base.toml
 == scan_file config/config_flight_daq.toml
 == scan_file config/config_ground_daq.toml
 == scan_file config/config_sitl.toml
+== scan_file config/profiles/copy-of-default/config.toml
 == scan_file config/profiles/default/config.toml
 == scan_file config/profiles/digital-twin/config.toml
+== scan_file config/profiles/le4/config.toml
 == scan_file config/profiles/server/config.toml
 == scan_file test/characterization/config/fixtures/bad/actuator_roles_bad.toml
 == scan_file test/characterization/config/fixtures/bad/bad_pt_type.toml
