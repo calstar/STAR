@@ -12,6 +12,8 @@ const HOME = process.env.CALLINK_HOME ?? path.join(os.homedir(), '.local/share/s
 export const PROFILE = process.env.CALLINK_PROFILE ?? path.join(HOME, 'callink-profile');
 export const DATA = process.env.CALLINK_DATA ?? path.join(HOME, 'callink-data');
 export const RUNS = process.env.CALLINK_OUT ?? path.join(HOME, 'callink-runs');
+// The worker's per-member CalLink sessions (cookies only, one file each).
+export const SESSIONS = process.env.CALLINK_SESSIONS ?? path.join(HOME, 'callink-sessions');
 
 export const log = (...a) => console.log(new Date().toISOString(), ...a);
 // Playwright appends a call log with the request's Cookie header to its errors: keep line one only.
@@ -19,11 +21,12 @@ export const brief = e => String(e?.message ?? e).split('\n')[0];
 
 export class SessionExpired extends Error {
   constructor(what) {
-    super(`${what}: CalLink session expired; run: node session.mjs login`);
+    super(`${what}: CalLink session expired`);
   }
 }
 
-/** The signed-in browser profile. One process at a time may hold it. */
+/** The hand-run tools' signed-in browser profile (`node session.mjs login`). One
+ * process at a time may hold it. The worker uses per-member sessions instead (sessions.mjs). */
 export function openSession() {
   return chromium.launchPersistentContext(PROFILE, { headless: true });
 }

@@ -111,22 +111,24 @@ Pause it any time with `sudo systemctl disable --now star-auto-update.timer`;
 
 ## Finance: the CalLink worker
 
-`callink-worker` files approved reimbursements from STARProject's Reimbursements tab on
-CalLink, and pushes CalLink's request history back every night. It signs in as a
-CalNet account, so CalLink's session needs a Duo approval roughly once a day. Admins
-see on /reimbursements when it runs out, and its **Sign in to CalLink** button has the worker
-sign in: Duo pushes to the account owner's phone, and approving it renews the 24 h.
-A press the worker doesn't take up within 2 minutes lapses, so no push arrives late.
+`callink-worker` files reimbursements from STARProject's Reimbursements tab on CalLink,
+each under the CalLink account of the member who sent it, and pushes CalLink's request
+history back every night. Nothing is signed in with a stored password: each member
+presses **Connect CalLink** on /reimbursements and gives their CalNet ID and passphrase,
+STARProject hands the passphrase to the worker for that one sign-in (held in memory,
+never written down), Duo pushes to their phone, and the worker keeps only their
+cookies (`/data/callink-sessions`, one file per member) until CalLink's 24 h runs out.
+A request the member files waits in the queue while their CalLink isn't connected.
+The nightly scrape, account balances and receipt downloads use a connected admin's or
+PVP's session, so at least one officer needs to be connected for those.
 
 ```bash
-# one-time: STARPROJECT_WORKER_TOKEN and CALLINK_CALNET_* in .env, then
+# one-time: STARPROJECT_WORKER_TOKEN in .env, then
 docker compose up -d starproject callink-worker
-docker compose exec callink-worker node session.mjs login    # or the button on /reimbursements; approve the Duo push
-docker compose exec callink-worker node push.mjs             # first import of CalLink's history
 docker compose logs -f callink-worker
 ```
 
-It starts **dry**: it claims each approved request, checks the whole CalLink form
+It starts **dry**: it claims each queued request, checks the whole CalLink form
 and hands the job back without filing. Set `CALLINK_WORKER_FLAGS=--live` in `.env`
 and `docker compose up -d callink-worker` when you want it to file. It never files a
 request twice: it looks for the request's `[STAR R-n]` tag on CalLink first, and a

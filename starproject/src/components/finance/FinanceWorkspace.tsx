@@ -223,7 +223,7 @@ function BulkBar({
 
   async function apply() {
     if (!chosen) return;
-    const extra = chosen.a === "send" ? " The worker files them on CalLink under MISC-STAR." : "";
+    const extra = chosen.a === "send" || chosen.a === "retry" ? " They are filed on CalLink under your own CalLink account." : "";
     if (!window.confirm(`${BULK_LABEL[chosen.a]}: ${targets.map((r) => `R-${r.number}`).join(", ")}?${extra}`)) return;
     setBusy(true);
     setMessage(null);

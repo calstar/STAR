@@ -1,34 +1,40 @@
 import { describe, expect, it } from "vitest";
 
-import { canTransition, displayStatus, needsAdmin, needsPvp } from "@/lib/finance/status";
+import { canTransition, displayStatus, needsAdmin } from "@/lib/finance/status";
 
 describe("canTransition", () => {
-  it("lets only admins and PVPs approve or reject", () => {
-    expect(canTransition("pending_approval", "awaiting_send", ["admin"])).toBe(true);
-    expect(canTransition("pending_approval", "awaiting_send", ["pvp"])).toBe(true);
-    expect(canTransition("pending_approval", "awaiting_send", ["owner"])).toBe(false);
+  it("has no approval step: nothing moves to awaiting_send any more", () => {
+    for (const from of ["pending_approval", "approved", "failed"] as const) {
+      expect(canTransition(from, "awaiting_send", ["admin", "pvp", "owner"])).toBe(false);
+    }
+  });
+
+  it("lets the owner, an admin or a PVP send an unsent one (under their own CalLink)", () => {
+    for (const from of ["pending_approval", "awaiting_send"] as const) {
+      expect(canTransition(from, "approved", ["owner"])).toBe(true);
+      expect(canTransition(from, "approved", ["admin"])).toBe(true);
+      expect(canTransition(from, "approved", ["pvp"])).toBe(true);
+      expect(canTransition(from, "approved", [])).toBe(false);
+    }
+  });
+
+  it("lets the owner, an admin or a PVP retry a failed filing", () => {
+    expect(canTransition("failed", "approved", ["owner"])).toBe(true);
+    expect(canTransition("failed", "approved", ["admin"])).toBe(true);
+    expect(canTransition("failed", "approved", ["worker"])).toBe(false);
+  });
+
+  it("keeps rejecting to officers", () => {
     expect(canTransition("pending_approval", "rejected", ["owner"])).toBe(false);
+    expect(canTransition("awaiting_send", "rejected", ["admin"])).toBe(true);
+    expect(canTransition("approved", "rejected", ["admin", "pvp"])).toBe(false);
   });
 
-  it("lets an admin approve their own request", () => {
-    expect(canTransition("pending_approval", "awaiting_send", ["admin", "owner"])).toBe(true);
-  });
-
-  it("never lets an approval reach the worker's queue on its own", () => {
-    expect(canTransition("pending_approval", "approved", ["admin", "pvp", "owner"])).toBe(false);
-  });
-
-  it("lets only a PVP send to CalLink or retry a failed filing", () => {
-    expect(canTransition("awaiting_send", "approved", ["pvp"])).toBe(true);
-    expect(canTransition("awaiting_send", "approved", ["admin", "owner"])).toBe(false);
-    expect(canTransition("failed", "approved", ["pvp"])).toBe(true);
-    expect(canTransition("failed", "approved", ["admin"])).toBe(false);
-  });
-
-  it("lets the owner cancel only while it is pending", () => {
-    expect(canTransition("pending_approval", "cancelled", ["owner"])).toBe(true);
-    expect(canTransition("approved", "cancelled", ["owner"])).toBe(false);
-    expect(canTransition("approved", "cancelled", ["admin"])).toBe(true);
+  it("lets the owner cancel until the worker takes it", () => {
+    expect(canTransition("approved", "cancelled", ["owner"])).toBe(true);
+    expect(canTransition("failed", "cancelled", ["owner"])).toBe(true);
+    expect(canTransition("submitting", "cancelled", ["owner", "admin", "pvp"])).toBe(false);
+    expect(canTransition("approved", "cancelled", [])).toBe(false);
   });
 
   it("never moves a filed request back", () => {
@@ -48,7 +54,7 @@ describe("displayStatus", () => {
   const base = { callinkStatus: null, callinkDeletedOn: null, needsCheck: false };
 
   it("shows ours before filing and CalLink's after", () => {
-    expect(displayStatus({ ...base, status: "pending_approval" }).label).toBe("Pending approval");
+    expect(displayStatus({ ...base, status: "approved" }).label).toBe("Queued for CalLink");
     expect(displayStatus({ ...base, status: "submitted", callinkStatus: "Unapproved" }).label).toBe(
       "Awaiting CalLink approval",
     );
@@ -62,17 +68,10 @@ describe("displayStatus", () => {
     ).toBe("Deleted on CalLink");
   });
 
-  it("flags what an admin must act on", () => {
-    expect(needsAdmin({ status: "pending_approval", needsCheck: false })).toBe(true);
+  it("flags a filing that failed or may have happened", () => {
     expect(needsAdmin({ status: "failed", needsCheck: false })).toBe(true);
     expect(needsAdmin({ status: "submitting", needsCheck: true })).toBe(true);
+    expect(needsAdmin({ status: "approved", needsCheck: false })).toBe(false);
     expect(needsAdmin({ status: "submitted", needsCheck: false })).toBe(false);
-    expect(needsAdmin({ status: "awaiting_send", needsCheck: false })).toBe(false);
-  });
-
-  it("flags what only a PVP can move on", () => {
-    expect(needsPvp({ status: "awaiting_send" })).toBe(true);
-    expect(needsPvp({ status: "failed" })).toBe(true);
-    expect(needsPvp({ status: "pending_approval" })).toBe(false);
   });
 });

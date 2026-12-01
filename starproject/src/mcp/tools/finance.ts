@@ -1,11 +1,10 @@
 import { z } from "zod";
 
 import {
-  approveReimbursement,
   bulkSetReimbursementStatus,
   cancelReimbursement,
+  disconnectCallink,
   rejectReimbursement,
-  requestCallinkLogin,
   resolveNeedsCheck,
   retryReimbursement,
   sendReimbursement,
@@ -21,7 +20,7 @@ import { createDraft, deleteDraft, fileDraft, getDraft, listDrafts, updateDraft 
 import { draftPatchShape } from "@/lib/finance/drafts";
 import { fileReimbursement } from "@/lib/finance/file";
 import { schoolYearOf } from "@/lib/finance/ledger";
-import { loginView } from "@/lib/finance/login";
+import { connectionView, isConnected } from "@/lib/finance/connect";
 import { getFinanceDetail, getProfileDefaults, getViewer, listFinanceRows, type FinanceRow } from "@/lib/finance/queries";
 import { MAX_RECEIPT_BYTES, RECEIPT_ACCEPT } from "@/lib/finance/receipts";
 import { consumeUploads, loadUploads, MAX_UPLOADS_PER_CALL, mintUploads } from "@/lib/finance/receipt-upload";
@@ -305,6 +304,14 @@ async function loadForReceipts(number: number, item: number | undefined) {
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
+/** Is an admin's or PVP's CalLink connected (the worker reads STAR-wide data with one)? */
+async function officerConnected(): Promise<boolean> {
+  const now = Date.now();
+  const rows = await prisma.callinkConnection.findMany({ where: { state: "ok" }, select: { state: true, expiresAt: true, user: { select: { email: true } } } });
+  for (const r of rows) if (isConnected(r, now) && ((await isAdmin(r.user.email)) || (await isPvp(r.user.email)))) return true;
+  return false;
+}
+
 /**
  * Ask the worker for imported receipts we don't hold, and wait (up to
  * FETCH_WAIT_MS) while it brings them in from CalLink. Only these receipts are
@@ -315,12 +322,12 @@ async function fetchFromCallink(ids: string[]): Promise<string | null> {
   if (ids.length === 0) return null;
   const askedAt = new Date();
   await prisma.receiptFile.updateMany({ where: { id: { in: ids }, blob: null }, data: { fetchRequestedAt: askedAt } });
-  const worker = await prisma.workerStatus.findUnique({ where: { id: "callink" }, select: { session: true, lastSeenAt: true } });
+  const worker = await prisma.workerStatus.findUnique({ where: { id: "callink" }, select: { lastSeenAt: true } });
   if (!worker || Date.now() - worker.lastSeenAt.getTime() > 10 * 60_000) {
     return "The CalLink worker hasn't reported in for over 10 minutes; the receipts are requested and come in once it is back.";
   }
-  if (worker.session !== "ok") {
-    return "The CalLink worker's session has expired; an admin presses \"Sign in to CalLink\" on Reimbursements, then the requested receipts come in.";
+  if (!(await officerConnected())) {
+    return "No admin or PVP has their CalLink connected, and the worker reads receipts with one of theirs; the requested receipts come in once one connects on Reimbursements.";
   }
   for (const end = Date.now() + FETCH_WAIT_MS; Date.now() < end; ) {
     await sleep(1500);
@@ -518,8 +525,9 @@ export const financeTools: ToolModule = (server) => {
     "file_reimbursement",
     {
       description:
-        "Admins or PVPs (MCP). File a reimbursement, exactly as the New reimbursement form does. It lands as pending_approval; nothing " +
-        `goes to CalLink until it is approved and a PVP sends it. 1 to ${MAX_ITEMS} items, each with its receipt in \`receipts\` at the ` +
+        "Admins or PVPs (MCP). File a reimbursement, exactly as the New reimbursement form does. It goes straight into the CalLink " +
+        "queue (approved) and the worker files it on CalLink under your own CalLink account, once you have connected it on " +
+        `Reimbursements (get_callink_connection says whether you have); approving it is CalLink's. 1 to ${MAX_ITEMS} items, each with its receipt in \`receipts\` at the ` +
         "same index (PDF, PNG or JPEG under 4 MB, checked by its bytes): a file on disk goes up through create_receipt_upload " +
         "and is named by uploadId; base64 inline still works. Amounts are text like \"12.34\"; the " +
         "total is their sum. saveProfile (default true) remembers the payee details as your profile. Returns the " +
@@ -616,8 +624,8 @@ export const financeTools: ToolModule = (server) => {
     "file_reimbursement_draft",
     {
       description:
-        "Admins or PVPs (MCP). File one of your drafts, exactly as file_reimbursement does (it lands as pending_approval; nothing goes " +
-        "to CalLink until it is approved and a PVP sends it), then delete the draft. Refused, with the list, while the draft " +
+        "Admins or PVPs (MCP). File one of your drafts, exactly as file_reimbursement does (queued for CalLink, to be filed under your " +
+        "own CalLink account), then delete the draft. Refused, with the list, while the draft " +
         "has problems. Returns the new R-number and the reimbursement.",
       inputSchema: { number: draftNumberSchema },
       annotations: WRITE,
@@ -642,23 +650,12 @@ export const financeTools: ToolModule = (server) => {
   );
 
   define(
-    "approve_reimbursement",
-    {
-      description:
-        "Admins or PVPs. Approve a pending_approval reimbursement: it moves to awaiting_send and stays on " +
-        "STARProject; nothing goes to CalLink until a PVP sends it (send_reimbursement). Returns the refreshed reimbursement.",
-      inputSchema: { number: numberSchema },
-      annotations: WRITE,
-    },
-    async ({ number }) => act(number, (id) => approveReimbursement(id)),
-  );
-
-  define(
     "send_reimbursement",
     {
       description:
-        "PVPs only. Send an approved reimbursement (awaiting_send) to CalLink: it is queued (approved) for the CalLink worker " +
-        "to file under MISC-STAR. Returns the refreshed reimbursement.",
+        "Its filer, an admin or a PVP. Send a reimbursement that was never sent (pending_approval or awaiting_send, from before " +
+        "filing went straight to CalLink): it is queued (approved), and the worker files it on CalLink under YOUR own CalLink " +
+        "account (MISC-STAR) once you have connected it. Returns the refreshed reimbursement.",
       inputSchema: { number: numberSchema },
       annotations: WRITE,
     },
@@ -683,7 +680,9 @@ export const financeTools: ToolModule = (server) => {
   define(
     "retry_reimbursement",
     {
-      description: "PVPs only. Put a failed filing back in the CalLink queue (failed -> approved) and clear its last error.",
+      description:
+        "Its filer, an admin or a PVP. Put a failed filing back in the CalLink queue (failed -> approved) and clear its last " +
+        "error; the worker files it under YOUR own CalLink account once you have connected it.",
       inputSchema: { number: numberSchema },
       annotations: WRITE,
     },
@@ -694,8 +693,8 @@ export const financeTools: ToolModule = (server) => {
     "cancel_reimbursement",
     {
       description:
-        "Admins or PVPs (MCP). Cancel a reimbursement before it reaches CalLink. The member who filed it may cancel while it is " +
-        "pending_approval; an admin or PVP may also cancel one that is awaiting_send, approved (queued) or failed. Final.",
+        "Admins or PVPs (MCP). Cancel a reimbursement before it reaches CalLink: one not sent yet, queued (approved) or " +
+        "failed; not once the worker is filing it. Its filer, an admin or a PVP. Final.",
       inputSchema: { number: numberSchema },
       annotations: DESTRUCTIVE,
     },
@@ -706,10 +705,10 @@ export const financeTools: ToolModule = (server) => {
     "bulk_set_reimbursement_status",
     {
       description:
-        "Admins or PVPs (MCP). The Reimbursements list's Set status on several at once, by R-number: approve " +
-        "(pending_approval), send (awaiting_send, PVPs only), retry (failed, PVPs only), reject (pending_approval or " +
-        "awaiting_send; note required, every member sees it) or cancel (pending_approval, awaiting_send, approved, " +
-        "failed). Each goes through the single-reimbursement action; one that can't move is listed in failed and " +
+        "Admins or PVPs (MCP). The Reimbursements list's Set status on several at once, by R-number: send " +
+        "(pending_approval or awaiting_send) or retry (failed), both queued to be filed under YOUR own CalLink account; " +
+        "reject (pending_approval or awaiting_send; note required, every member sees it) or cancel (pending_approval, " +
+        "awaiting_send, approved, failed). Each goes through the single-reimbursement action; one that can't move is listed in failed and " +
         "the rest still move. Reject and cancel are final. Returns { done, failed: [{ number, error }] }.",
       inputSchema: {
         numbers: z.array(numberSchema).min(1).max(200),
@@ -737,7 +736,7 @@ export const financeTools: ToolModule = (server) => {
       description:
         "Admins only. A filing the worker could not confirm (status submitting, needsCheck): record what you found " +
         "on CalLink by searching its [STAR R-n] tag. filed: true marks it submitted (the next scrape links it); " +
-        "filed: false puts it back to awaiting_send for a PVP to send again.",
+        "filed: false marks it failed, for its filer or an officer to retry.",
       inputSchema: {
         number: numberSchema,
         filed: z.boolean().describe("true if the request is on CalLink, false if it is not"),
@@ -764,17 +763,43 @@ export const financeTools: ToolModule = (server) => {
   );
 
   define(
-    "request_callink_login",
+    "get_callink_connection",
     {
       description:
-        "Admins only. Ask callink-worker to sign in to CalLink (the Reimbursements banner's button). The worker picks it " +
-        "up within seconds and Duo pushes to the CalNet account owner's phone. Refused while a sign-in is under way " +
-        "or if the worker has never reported in.",
+        "Your own CalLink connection, as the card on Reimbursements shows it: the CalNet ID it is signed in as, its state " +
+        "(connected until expiresAt, a sign-in under way, expired or failed with why), and how many of your reimbursements " +
+        "are queued for it. What you file or send goes to CalLink under this account. Connecting needs your CalNet passphrase " +
+        "and a Duo push, so it is done on the Reimbursements page, never through MCP.",
       inputSchema: {},
-      annotations: WRITE,
+      annotations: READ,
     },
     async () => {
-      const result = await requestCallinkLogin();
+      const user = await getCurrentDbUser();
+      const [c, queued] = await Promise.all([
+        prisma.callinkConnection.findUnique({ where: { userId: user.id } }),
+        prisma.reimbursement.count({ where: { status: "approved", filerId: user.id } }),
+      ]);
+      return {
+        calnetId: c?.calnetId ?? null,
+        state: connectionView(c, Date.now()),
+        connected: isConnected(c, Date.now()),
+        expiresAt: c?.expiresAt?.toISOString() ?? null,
+        queued,
+      };
+    },
+  );
+
+  define(
+    "disconnect_callink",
+    {
+      description:
+        "Disconnect your own CalLink: the worker forgets your session within a minute. Anything you queued waits until you " +
+        "connect again on Reimbursements.",
+      inputSchema: {},
+      annotations: DESTRUCTIVE,
+    },
+    async () => {
+      const result = await disconnectCallink();
       if ("error" in result) throw new Error(result.error);
       return { ok: true };
     },
@@ -784,16 +809,30 @@ export const financeTools: ToolModule = (server) => {
     "get_worker_status",
     {
       description:
-        "Admins only. The CalLink worker's last report (the Reimbursements banner): session state and expiry, last seen, " +
-        "last scrape, and the sign-in request's state, plus `login` as the banner words it. `worker` is null when " +
-        "the worker has never reported in.",
+        "Admins only. The CalLink worker's last report (the Reimbursements banner): last seen and last read of CalLink's " +
+        "history (`worker`, null when it has never reported in), and every member's CalLink connection: who, the CalNet ID, " +
+        "state and when it runs out.",
       inputSchema: {},
       annotations: READ,
     },
     async () => {
       await requireAdmin();
-      const worker = await prisma.workerStatus.findUnique({ where: { id: "callink" } });
-      return { worker, login: loginView(worker, Date.now()) };
+      const now = Date.now();
+      const [worker, connections] = await Promise.all([
+        prisma.workerStatus.findUnique({ where: { id: "callink" } }),
+        prisma.callinkConnection.findMany({ include: { user: { select: { email: true } } } }),
+      ]);
+      return {
+        worker,
+        connections: connections.map((c) => ({
+          email: c.user.email,
+          calnetId: c.calnetId,
+          connected: isConnected(c, now),
+          state: connectionView(c, now),
+          expiresAt: c.expiresAt?.toISOString() ?? null,
+          checkedAt: c.checkedAt?.toISOString() ?? null,
+        })),
+      };
     },
   );
 };

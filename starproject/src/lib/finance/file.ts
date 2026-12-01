@@ -6,8 +6,9 @@ import { reimbursementInputSchema } from "@/lib/finance/schema";
 import { displayNameOf } from "@/lib/names";
 
 // Filing a reimbursement: the form's JSON in `payload` plus one receipt per
-// item as `receipt-<index>`. It lands as pending_approval; nothing goes to
-// CalLink until an admin approves it. Shared by POST /api/finance/requests (the
+// item as `receipt-<index>`. It goes straight into callink-worker's queue
+// (approved), to be filed on CalLink under the filer's own connected CalLink
+// account; approving it is CalLink's job (stage 2). Shared by POST /api/finance/requests (the
 // web form) and the MCP `file_reimbursement` tool, which build the same FormData.
 
 export type Filer = { id: string; email: string; name: string | null; displayName: string | null };
@@ -64,7 +65,9 @@ export async function fileReimbursement(user: Filer, form: FormData): Promise<Fi
     const r = await tx.reimbursement.create({
       data: {
         source: "starproject",
-        status: "pending_approval",
+        status: "approved",
+        filerId: user.id,
+        approvedAt: new Date(),
         subject: input.subject,
         description: input.description ?? null,
         projectId: project?.id ?? null,
@@ -90,7 +93,7 @@ export async function fileReimbursement(user: Filer, form: FormData): Promise<Fi
             uid: input.uid,
           },
         },
-        events: { create: { kind: "created", toStatus: "pending_approval", actorId: user.id } },
+        events: { create: { kind: "created", toStatus: "approved", actorId: user.id } },
       },
       select: { id: true, number: true },
     });

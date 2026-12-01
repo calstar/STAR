@@ -288,7 +288,8 @@ defineTool(server, "archive_task", {
 **Admins or PVPs:** every reimbursement tool (from `list_reimbursements` through
 `get_worker_status`, drafts included) refuses anyone who is neither an admin nor a PVP
 before it runs (`guardedDefine` in `src/mcp/tools/_shared.ts`); the notes below still
-apply on top (any admin approves, only a PVP sends to CalLink or retries). **Purchase requests** are
+apply on top (a reimbursement goes straight to CalLink under its filer's own connected CalLink
+account; there is no approval step in STARProject). **Purchase requests** are
 open to every member, as the page is (any member lists, reads and makes one, and cancels
 their own); `approve_`/`reject_purchase_request` refuse anyone who is not a PVP
 (`src/lib/pvp.ts`), admins included. The web pages are unchanged.
@@ -382,21 +383,21 @@ Subteams → Budget is.
 | `get_reimbursement_receipts` | A reimbursement's line items plus the receipt files: PDFs as embedded resources, images as images (`item` for one item; up to 20 MB per call). A CalLink receipt not yet held is downloaded for that call (callink-worker, up to 30 s wait) and kept; nothing is downloaded unless asked for | read; payee, filer and admins only |
 | `get_payee_defaults` | What the New reimbursement form pre-fills for you (saved profile, else your newest CalLink request, else account) | read |
 | `create_receipt_upload` | One-time upload links (`count`, 15 min) for receipt files: PUT the raw bytes (`curl -T receipt.pdf "<uploadUrl>"`, optional `&name=`) to `/api/mcp/uploads/<id>`, then name the `uploadId` in a receipt | write; only the minter can use an upload; deleted once filed |
-| `file_reimbursement` | File a reimbursement like the form: the form's fields plus `receipts`, one per item, each an `uploadId` from `create_receipt_upload` or inline base64 (PDF/PNG/JPEG under 4 MB); lands as `pending_approval` | write; same code path as `POST /api/finance/requests` |
+| `file_reimbursement` | File a reimbursement like the form: the form's fields plus `receipts`, one per item, each an `uploadId` from `create_receipt_upload` or inline base64 (PDF/PNG/JPEG under 4 MB); goes straight into the CalLink queue, filed under your own connected CalLink account | write; same code path as `POST /api/finance/requests` |
 | `draft_reimbursement` | Start a draft (D-number): any of the form's fields so far, plus `receipts` by item index; returns `problems`, what filing still needs | write; private to you |
 | `update_reimbursement_draft` | Change a draft: fields given replace (payee merges, `items` replaces the list), `receipts` set by item index, `removeReceipts` | write |
 | `list_reimbursement_drafts` / `get_reimbursement_draft` | Your drafts with their fields, receipts and `problems` | read |
 | `file_reimbursement_draft` | File a ready draft exactly as `file_reimbursement` does, then delete it | write; refused while it has problems |
 | `delete_reimbursement_draft` | Throw a draft away | destructive |
-| `approve_reimbursement` | Approve a pending reimbursement; it waits (`awaiting_send`) on STARProject until a PVP sends it | admins or PVPs; write |
-| `send_reimbursement` | Send an approved (`awaiting_send`) reimbursement to CalLink: queue it for the worker | PVPs only; write |
+| `send_reimbursement` | Send one never sent (`pending_approval`/`awaiting_send`, from before filing went straight to CalLink): queue it, to be filed under your own CalLink | its filer, admins or PVPs; write |
 | `reject_reimbursement` | Reject a pending or awaiting-send reimbursement with a reason (≤1000 chars) | admins or PVPs; destructive (final) |
-| `retry_reimbursement` | Put a failed filing back in the CalLink queue | PVPs only; write |
-| `cancel_reimbursement` | Cancel before it reaches CalLink: the filer while pending, an admin or PVP also when awaiting send, approved or failed | destructive (final) |
-| `bulk_set_reimbursement_status` | The list's Set status on several by R-number: `approve`, `send`, `retry`, `reject` (`note` required), `cancel`, with the same per-status rules as the single tools. Returns `{ done, failed }` | destructive (reject/cancel are final) |
-| `resolve_needs_check` | Record whether a filing the worker could not confirm is on CalLink (`filed`); not filed goes back to awaiting send | admins only; write |
-| `request_callink_login` | Ask callink-worker to sign in to CalLink (sends the Duo push) | admins only; write |
-| `get_worker_status` | The CalLink worker's last report and the sign-in banner state | admins only; read |
+| `retry_reimbursement` | Put a failed filing back in the CalLink queue, to be filed under your own CalLink | its filer, admins or PVPs; write |
+| `cancel_reimbursement` | Cancel before it reaches CalLink: unsent, queued or failed | its filer, admins or PVPs; destructive (final) |
+| `bulk_set_reimbursement_status` | The list's Set status on several by R-number: `send`, `retry`, `reject` (`note` required), `cancel`, with the same per-status rules as the single tools. Returns `{ done, failed }` | destructive (reject/cancel are final) |
+| `resolve_needs_check` | Record whether a filing the worker could not confirm is on CalLink (`filed`); not filed becomes Filing failed, to retry | admins only; write |
+| `get_callink_connection` | Your own CalLink connection: CalNet ID, state, when it runs out, how many of yours are queued for it. Connecting (passphrase + Duo) is only on the Reimbursements page, never over MCP | read |
+| `disconnect_callink` | Disconnect your own CalLink; what you queued waits until you connect again | destructive |
+| `get_worker_status` | The CalLink worker's last report and every member's CalLink connection (who, CalNet ID, state, expiry) | admins only; read |
 | `tag_reimbursement` | Set the project and subteam a reimbursement counts under in the Finance tab's spending breakdown (left out stays, null clears) | write; admins or its filer |
 | `get_finance_overview` | The Finance tab for a school year: CalLink SUMMARY and other accounts, hand-kept accounts, spending (paid/pending by month, subteam, project), planned income, every subteam's budget; cents | admins only; read |
 | `create_finance_account` / `update_finance_account` | Add an account CalLink doesn't report (balance in dollars, may be negative); change one (left out stays; a CalLink account takes only its note) | admins only; write |

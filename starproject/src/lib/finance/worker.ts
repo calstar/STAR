@@ -3,7 +3,10 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import type { CallinkAccount } from "@/lib/finance/accounts";
 import { mapScrapedRecord, subjectTag, type MappedRequest, type ScrapedRecord } from "@/lib/finance/callink-import";
-import { LOGIN_PICKUP_MS } from "@/lib/finance/login";
+import { isAdmin } from "@/lib/admins";
+import { PICKUP_MS } from "@/lib/finance/connect";
+import { takePassphrase } from "@/lib/finance/handoff";
+import { isPvp } from "@/lib/pvp";
 import { toWorkerRequest, type WorkerRequest } from "@/lib/finance/serialize";
 
 // What the worker API does. callink-worker is the only caller (token-gated in
@@ -18,10 +21,10 @@ const WORKER = { actorLabel: "worker" };
 
 export type ClaimedJob =
   | { kind: "none" }
-  | { kind: "reconcile"; job: { id: string; number: number; tag: string; subject: string; amountCents: number } }
+  | { kind: "reconcile"; job: { id: string; number: number; tag: string; subject: string; amountCents: number; filerId: string | null } }
   | {
       kind: "file";
-      job: { id: string; number: number; tag: string; leaseUntil: string };
+      job: { id: string; number: number; tag: string; leaseUntil: string; filerId: string };
       request: WorkerRequest;
       receipts: { receiptId: string; fileName: string; url: string }[];
     };
@@ -32,21 +35,33 @@ const leaseEnd = () => new Date(Date.now() + LEASE_MINUTES * 60_000);
  * Whether a claim would find something: an approved request, or a filing whose
  * lease ran out. The worker asks between polls so a send is picked up in seconds.
  */
+// Members whose CalLink session is live (as the worker last reported it).
+const connected = () => ({ state: "ok", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] });
+
+/** Is anything waiting that a claim would hand out? (The worker's fast pickup.) */
 export async function hasWork(): Promise<boolean> {
   const n = await prisma.reimbursement.count({
     where: {
-      OR: [{ status: "approved" }, { status: "submitting", needsCheck: false, leaseUntil: { lt: new Date() } }],
+      OR: [
+        { status: "approved", filer: { callinkConnection: connected() } },
+        { status: "submitting", needsCheck: false, leaseUntil: { lt: new Date() } },
+      ],
     },
   });
   return n > 0;
 }
 
-export async function claimJob(): Promise<ClaimedJob> {
+/**
+ * The worker's next job. `filers` are the members whose CalLink sessions it holds
+ * live: it is only handed a request whose filer is one of them, since it files
+ * every request under its filer's own CalLink account.
+ */
+export async function claimJob(filers: string[]): Promise<ClaimedJob> {
   // 1. A filing whose lease ran out: the worker died mid-way. Check, never re-file.
   const stale = await prisma.reimbursement.findFirst({
     where: { status: "submitting", needsCheck: false, leaseUntil: { lt: new Date() } },
     orderBy: { leaseUntil: "asc" },
-    select: { id: true, number: true, subject: true, amountCents: true, leaseUntil: true },
+    select: { id: true, number: true, subject: true, amountCents: true, leaseUntil: true, filerId: true },
   });
   if (stale) {
     const took = await prisma.reimbursement.updateMany({
@@ -56,17 +71,25 @@ export async function claimJob(): Promise<ClaimedJob> {
     if (took.count === 1) {
       return {
         kind: "reconcile",
-        job: { id: stale.id, number: stale.number, tag: subjectTag(stale.number).trim(), subject: stale.subject, amountCents: stale.amountCents },
+        job: {
+          id: stale.id,
+          number: stale.number,
+          tag: subjectTag(stale.number).trim(),
+          subject: stale.subject,
+          amountCents: stale.amountCents,
+          filerId: stale.filerId,
+        },
       };
     }
   }
 
+  if (!filers.length) return { kind: "none" };
   // 2. The oldest approved request, claimed so no second worker can take it.
   const claimed = await prisma.$queryRaw<{ id: string }[]>`
     UPDATE "Reimbursement"
        SET status = 'submitting', "leaseUntil" = ${leaseEnd()}, attempts = attempts + 1, "updatedAt" = now()
      WHERE id = (SELECT id FROM "Reimbursement"
-                  WHERE status = 'approved'
+                  WHERE status = 'approved' AND "filerId" = ANY(${filers})
                   ORDER BY "approvedAt" ASC NULLS LAST, number ASC
                   LIMIT 1
                   FOR UPDATE SKIP LOCKED)
@@ -89,7 +112,7 @@ export async function claimJob(): Promise<ClaimedJob> {
     const { request, receipts } = toWorkerRequest(r);
     return {
       kind: "file",
-      job: { id, number: r.number, tag: subjectTag(r.number).trim(), leaseUntil: r.leaseUntil!.toISOString() },
+      job: { id, number: r.number, tag: subjectTag(r.number).trim(), leaseUntil: r.leaseUntil!.toISOString(), filerId: r.filerId! },
       request,
       receipts: receipts.map((f) => ({ ...f, url: `/api/worker/receipts/${f.receiptId}` })),
     };
@@ -240,7 +263,7 @@ async function applyRecord(rec: ScrapedRecord, counts: ScrapeCounts) {
       // Ours: CalLink's numbers and status only; what the member filed stays as filed.
       // On CalLink means filed, whatever we thought: a "failed" or re-queued request
       // found there must never be filed again.
-      const nowFiled = ["submitting", "failed", "approved", "awaiting_send"].includes(row.status);
+      const nowFiled = ["submitting", "failed", "approved", "awaiting_send", "pending_approval"].includes(row.status);
       await tx.reimbursement.update({
         where: { id: row.id },
         data: {
@@ -308,22 +331,35 @@ export async function importScrape(records: ScrapedRecord[], listedIds?: number[
 
 // ---- heartbeat ----------------------------------------------------------------------
 
-export async function heartbeat(input: {
-  session: "ok" | "expired";
-  sessionExpiresAt?: string | null;
-  lastScrapeAt?: string | null;
-  note?: string | null;
-}) {
+export type SessionReport = { userId: string; alive: boolean; expiresAt: string | null };
+
+/**
+ * The worker reports each member session it holds. Answers which to keep (members
+ * still connected here; it forgets the rest) and which belong to officers (admins
+ * and PVPs), whose sessions it uses to read all of STAR's requests.
+ */
+export async function heartbeat(input: { sessions: SessionReport[]; lastScrapeAt?: string | null; note?: string | null }) {
+  const now = new Date();
   const data = {
-    session: input.session,
-    sessionExpiresAt: input.sessionExpiresAt ? new Date(input.sessionExpiresAt) : null,
-    lastSeenAt: new Date(),
+    lastSeenAt: now,
     lastScrapeAt: input.lastScrapeAt ? new Date(input.lastScrapeAt) : undefined,
     note: input.note ?? null,
   };
   await prisma.workerStatus.upsert({ where: { id: "callink" }, create: { id: "callink", ...data }, update: data });
+  for (const s of input.sessions) {
+    // Only a settled connection follows the worker's view; one mid-sign-in is the sign-in's.
+    await prisma.callinkConnection.updateMany({
+      where: { userId: s.userId, state: { in: ["ok", "expired"] } },
+      data: s.alive
+        ? { state: "ok", expiresAt: s.expiresAt ? new Date(s.expiresAt) : null, checkedAt: now }
+        : { state: "expired", checkedAt: now },
+    });
+  }
+  const rows = await prisma.callinkConnection.findMany({ select: { userId: true, user: { select: { email: true } } } });
+  const readers: string[] = [];
+  for (const r of rows) if ((await isAdmin(r.user.email)) || (await isPvp(r.user.email))) readers.push(r.userId);
   const queued = await prisma.reimbursement.count({ where: { status: "approved" } });
-  return { queued };
+  return { queued, keep: rows.map((r) => r.userId), readers };
 }
 
 // ---- CalLink account balances ------------------------------------------------------------
@@ -355,23 +391,57 @@ export async function recordCallinkAccounts(accounts: CallinkAccount[], asOf: Da
   return { updated };
 }
 
-// ---- the admin "Sign in to CalLink" button ---------------------------------------------
+// ---- "Connect CalLink" ------------------------------------------------------------------
 
-/** The worker's poll: is there a fresh sign-in request? Takes it, so it runs once. */
-export async function takeLoginRequest(): Promise<boolean> {
+export type LoginHandoff = { userId: string; calnetId: string; password: string };
+
+/**
+ * The worker's poll: members who just pressed Connect, each with the passphrase for
+ * this one sign-in. Each is taken once. One whose passphrase this process no longer
+ * holds (STARProject restarted meanwhile) fails, so the member is asked again.
+ */
+export async function takeLogins(): Promise<LoginHandoff[]> {
   const now = new Date();
-  const taken = await prisma.workerStatus.updateMany({
-    where: { id: "callink", loginState: "requested", loginRequestedAt: { gt: new Date(now.getTime() - LOGIN_PICKUP_MS) } },
-    data: { loginState: "running", loginUpdatedAt: now, loginNote: null },
+  const waiting = await prisma.callinkConnection.findMany({
+    where: { state: "requested", requestedAt: { gt: new Date(now.getTime() - PICKUP_MS) } },
+    select: { userId: true, calnetId: true, requestedAt: true },
   });
-  return taken.count === 1;
+  const out: LoginHandoff[] = [];
+  for (const w of waiting) {
+    const took = await prisma.callinkConnection.updateMany({
+      where: { userId: w.userId, state: "requested", requestedAt: w.requestedAt },
+      data: { state: "running", updatedAt: now, note: null },
+    });
+    if (took.count !== 1) continue;
+    const password = takePassphrase(w.userId);
+    if (password == null) {
+      await prisma.callinkConnection.update({
+        where: { userId: w.userId },
+        data: { state: "failed", updatedAt: now, note: "STARProject restarted before the sign-in started; connect again" },
+      });
+      continue;
+    }
+    out.push({ userId: w.userId, calnetId: w.calnetId, password });
+  }
+  return out;
 }
 
-/** The worker reports how the sign-in it took is going. */
-export async function reportLogin(state: "waiting_duo" | "ok" | "failed", note?: string | null) {
-  const updated = await prisma.workerStatus.updateMany({
-    where: { id: "callink", loginState: { in: ["running", "waiting_duo"] } },
-    data: { loginState: state, loginUpdatedAt: new Date(), loginNote: note?.slice(0, 500) ?? null },
+/** The worker reports how a member's sign-in is going. */
+export async function reportLogin(
+  userId: string,
+  state: "waiting_duo" | "ok" | "failed",
+  extra: { note?: string | null; duoCode?: string | null; expiresAt?: string | null } = {},
+) {
+  const now = new Date();
+  const updated = await prisma.callinkConnection.updateMany({
+    where: { userId, state: { in: ["running", "waiting_duo"] } },
+    data: {
+      state,
+      updatedAt: now,
+      note: extra.note?.slice(0, 500) ?? null,
+      duoCode: state === "waiting_duo" ? (extra.duoCode?.slice(0, 12) ?? null) : null,
+      ...(state === "ok" ? { expiresAt: extra.expiresAt ? new Date(extra.expiresAt) : null, checkedAt: now } : {}),
+    },
   });
   return { updated: updated.count };
 }

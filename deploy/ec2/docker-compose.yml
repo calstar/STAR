@@ -79,14 +79,16 @@ services:
       starproject-db:
         condition: service_healthy
 
-  # Files approved Finance-tab reimbursements on CalLink and keeps STARProject's
-  # copy of CalLink current (nightly scrape). Talks to starproject over this
-  # network, not through Caddy. Signed in with a CalNet account that needs a Duo
-  # approval about once a day:
-  #   docker compose exec callink-worker node session.mjs login   # then tap Duo
+  # Files reimbursements on CalLink, each under the CalLink account of the member
+  # who sent it, and keeps STARProject's copy of CalLink current (nightly scrape,
+  # with an admin's or PVP's session). Talks to starproject over this network, not
+  # through Caddy. No CalNet password is configured here: each member presses
+  # Connect CalLink on /reimbursements and approves the Duo push; the worker keeps
+  # only their cookies, for CalLink's 24 h.
   # Dry by default (checks each form, files nothing); set CALLINK_WORKER_FLAGS=--live
-  # in .env to file for real. /data holds the session, the scrape (payee PII) and
-  # the filing journal; it is rebuilt by a login and a scrape, so it isn't backed up.
+  # in .env to file for real. /data holds members' sessions (cookies), the scrape
+  # (payee PII) and the filing journal; members reconnect and the scrape reruns, so
+  # it isn't backed up.
   callink-worker:
     image: ghcr.io/calstar/star-callink-worker:latest
     pull_policy: always
@@ -95,8 +97,6 @@ services:
     environment:
       STARPROJECT_URL: http://starproject:3000
       WORKER_TOKEN: ${STARPROJECT_WORKER_TOKEN:-}
-      CALNET_USERNAME: ${CALLINK_CALNET_USERNAME:-}
-      CALNET_PASSWORD: ${CALLINK_CALNET_PASSWORD:-}
       CALLINK_WORKER_FLAGS: ${CALLINK_WORKER_FLAGS:-}
     volumes:
       - callink_data:/data
