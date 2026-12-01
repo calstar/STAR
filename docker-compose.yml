@@ -482,6 +482,9 @@ services:
       # For a person's browser, not this network: pid_image_link hands out a link
       # that opens a diagram there (the P&ID image is drawn by the app itself).
       PID_DESIGNER_PUBLIC_URL: https://pid-designer.${BASE_DOMAIN:-starberkeley.org}
+      # Likewise for openrocket_save_rocket: a link that opens the saved design on
+      # star-openrocket's OpenRocket tab.
+      OPENROCKET_PUBLIC_URL: https://openrocket.${BASE_DOMAIN:-starberkeley.org}
     volumes:
       # Exports, tables and download blobs. A pure cache with a size cap: safe
       # to wipe, the next call rebuilds what it needs.

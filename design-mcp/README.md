@@ -9,8 +9,11 @@ permission decision.
 - **Endpoint:** `https://mcp.starberkeley.org/mcp` (Streamable HTTP, stateless, JSON responses)
 - **Auth:** `Authorization: Bearer sp_…`: a **STARProject** token with **Design tools** ticked
 - **Runs on:** the apps box, next to the apps it reads (`docker-compose.yml`, service `design-mcp`)
-- **Read-only:** no tool saves, shares or deletes anything in an app. Some compute (an export, a
-  6-DOF flight) and cache the result; that is all.
+- **Read-only, but for one write:** `openrocket_save_rocket` saves a rocket the agent built as one
+  of *your* star-openrocket designs (a new one, or a new version of one you can edit), through the
+  app's own document store and checkout, so it shows in your design list and its history. Nothing
+  else saves, and nothing shares or deletes. Some tools compute (an export, a 6-DOF flight) and
+  cache the result. `tests/test_tools.py` names the writes; any other tool must be read-only.
 
 STARProject's own MCP (tasks, finance) is a separate server on EC2: `starproject/docs/MCP.md`.
 The two servers share one kind of token, minted and revoked in one place.
@@ -100,6 +103,12 @@ agent ──HTTPS──▶ Cloudflare ──▶ caddy (mcp.*: no cookie gate, X-
 | `openrocket_design_requests(design_id)` | the exact request bodies that design runs with (per-part masses, faces, motor, site, wind, devices); a big model's as a link plus a summary |
 | `openrocket_flight_dynamics`, `openrocket_stability`, `openrocket_recovery`, `openrocket_export_ork` | the same runs from a body built from scratch (for a saved design, `openrocket_run_design(changes=)` is the what-if) |
 | `openrocket_recovery_devices` | the parachute catalog |
+| `openrocket_rocket_examples`, `openrocket_rocket_example(name)` | OpenRocket's example rockets, as a **rocket document** (the OpenRocket tab's component tree + motor configurations; `openrocket-web/docs/SCHEMA.md`) to build from |
+| `openrocket_component_defaults(type)`, `openrocket_rocket_materials`, `openrocket_rocket_motors` | a fresh component with OpenRocket's defaults; the materials; the motors the tab can fly |
+| `openrocket_analyze_rocket(document \| design_id)` | **test a rocket as the OpenRocket tab does**: length, diameter, launch/empty CG and mass, CP, CNα, stability (cal and %), Cd, per component, warnings, and every motor configuration's stability, CG, CP and mass; plus the side view as a picture with CG and CP marked |
+| `openrocket_export_rocket` | the rocket as an `.ork` link (desktop OpenRocket) |
+| `openrocket_get_rocket(design_id)` | the OpenRocket-tab rocket saved in a design |
+| `openrocket_save_rocket(document, name \| design_id)` | **the one write**: analyses the rocket (refused if that fails), then saves it as a new design of yours, or as the rocket of one you can edit (its CAD and recovery kept, a new history entry). Refused while the design is checked out, by anyone, your own browser included. Returns `open`, a link to the design on the OpenRocket tab |
 | `feedtwin_list_runs`, `feedtwin_get_run`, `feedtwin_diff_runs` | cockpit run records and what differs between two |
 | `feedtwin_session_csv(session_id)` | a live cockpit session's whole trace as the Plots tab's CSV (the app's `history.csv`), as a link |
 
@@ -139,7 +148,10 @@ backend, the tab fetches the same thing, and these tools read it:
   Export clicks. It works for an agent that has a browser signed in to STAR, e.g. Claude
   in Chrome on the person's own browser. Without one, `get_design` gives the drawing as JSON.
 
-Still not here: **parts-hub** (Node, its own auth) and **writes** of any kind. In claude.ai, links
+A rocket built here can be tested for stability, CG, CP, mass and drag, not flown: the OpenRocket
+tab has no flight simulation yet, and the 6-DOF (`openrocket_run_design`) runs from a CAD model.
+
+Still not here: **parts-hub** (Node, its own auth), and any write but `openrocket_save_rocket`. In claude.ai, links
 are only as useful as the sandbox's network access: plots, summaries and tables work there,
 `/files/*` downloads may not.
 
@@ -173,6 +185,7 @@ neither a token check nor a dev email, or with both.
 | `DESIGN_MCP_JOB_CONCURRENCY`, `DESIGN_MCP_JOB_INLINE_WAIT_S` | jobs at once (2), wait before handing back a job id (25) |
 | `ENGINE_DESIGN_URL`, `PID_DESIGNER_URL`, `OPENROCKET_URL`, `FEED_TWIN_URL`, `DAQ_VIEWER_URL` | each app's API on the compose network |
 | `PID_DESIGNER_PUBLIC_URL` | pid-designer for a person's browser, for `pid_image_link` |
+| `OPENROCKET_PUBLIC_URL` | star-openrocket for a person's browser: the `open` link `openrocket_save_rocket` returns |
 | `DESIGN_MCP_AUTH_SERVER` | the OAuth authorization server named to clients; defaults to `DESIGN_MCP_VERIFY_URL`'s origin |
 
 ## Deploying (once)

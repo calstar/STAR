@@ -1,8 +1,11 @@
 """The tools, one module per app, each registering onto the server with ``register``.
 
-Every tool is read-only toward the apps: it reads designs, runs and results, and
-may *compute* (export a file, run a simulation) but never saves, shares or deletes
-anything in an app. Writing is a later decision, not an accident of a pass-through.
+The tools read the apps: designs, runs and results, and may *compute* (export a
+file, run a simulation). One writes, deliberately and nothing else does:
+``openrocket_save_rocket`` (tools/rocket.py) saves a rocket an agent built as one
+of the token owner's own star-openrocket designs, through the app's document store
+and its checkout, exactly as the browser saves one. Nothing shares or deletes.
+A new write is a decision, not an accident of a pass-through: give it WRITE.
 """
 
 from __future__ import annotations
@@ -26,6 +29,9 @@ READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 #: Computes on the server (an export, a simulation) and caches the result; still
 #: changes nothing in any app.
 COMPUTE = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
+#: Saves something in an app, as the token's owner (a new design, or a new version
+#: of one). Never deletes or overwrites history.
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
 
 
 @dataclass
@@ -50,7 +56,7 @@ class Ctx:
 
 
 def register_all(server, ctx: Ctx) -> None:
-    from . import daq, documents, feedtwin, layerx, meta, openrocket, tables
+    from . import daq, documents, feedtwin, layerx, meta, openrocket, rocket, tables
 
-    for module in (meta, tables, documents, daq, layerx, openrocket, feedtwin):
+    for module in (meta, tables, documents, daq, layerx, openrocket, rocket, feedtwin):
         module.register(server, ctx)

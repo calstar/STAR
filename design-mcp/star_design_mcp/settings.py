@@ -59,6 +59,8 @@ class Settings:
     #: P&ID image is drawn by the app in a browser, so pid_image_link hands out a link
     #: here. Unset: that tool says so.
     pid_designer_public_url: str | None = None
+    #: star-openrocket for a person's browser: the link openrocket_save_rocket returns.
+    openrocket_public_url: str | None = None
     #: The OAuth authorization server for clients with no header token (claude.ai
     #: connectors): STARProject, which mints the tokens this server checks. Named
     #: in /.well-known/oauth-protected-resource and in every 401. Defaults to the
@@ -127,6 +129,7 @@ def load(env: dict[str, str] | None = None) -> Settings:
         job_inline_wait_s=number("DESIGN_MCP_JOB_INLINE_WAIT_S", 25, minimum=0),
         app_urls=app_urls,
         pid_designer_public_url=env.get("PID_DESIGNER_PUBLIC_URL", "").strip().rstrip("/") or None,
+        openrocket_public_url=env.get("OPENROCKET_PUBLIC_URL", "").strip().rstrip("/") or None,
         auth_server=_auth_server(env, verify_url),
     )
 

@@ -80,13 +80,21 @@ export function defaultViewerConfig(): ViewerConfig {
 
 import type { UiConfig } from '../recovery/types/schema'
 import { defaultUiConfig } from '../recovery/lib/serialise'
+import type { RocketDocument } from '@openrocket-web'
 
 export interface OrkConfig {
   version: 1
   cad: ViewerConfig
   recovery: UiConfig
+  /**
+   * The OpenRocket tab's rocket (openrocket-web's document: a component tree and
+   * its motor configurations), saved with the design so it opens with it. Null
+   * for a design nobody has built one in; the tab then keeps what it showed.
+   * An agent can build one too (design-mcp's openrocket_save_rocket).
+   */
+  openrocket: RocketDocument | null
 }
 
 export function defaultOrkConfig(): OrkConfig {
-  return { version: 1, cad: defaultViewerConfig(), recovery: defaultUiConfig() }
+  return { version: 1, cad: defaultViewerConfig(), recovery: defaultUiConfig(), openrocket: null }
 }
