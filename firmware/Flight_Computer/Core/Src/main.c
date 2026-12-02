@@ -27,6 +27,8 @@
 #include "board.h"
 #include "bringup_task.h"
 #include "usbd_cdc_if.h"
+#include "usb_link.h"
+#include "board_config.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -145,7 +147,7 @@ int main(void)
   MX_TIM1_Init();
   MX_RTC_Init();
   /* USER CODE BEGIN 2 */
-
+  board_config_init(); /* before any task reads the settings */
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -1079,11 +1081,7 @@ void StartDefaultTask(void *argument)
   /* init code for USB_DEVICE */
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 5 */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
+  usb_link_run(); /* the GUI's link; never returns */
   /* USER CODE END 5 */
 }
 

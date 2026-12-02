@@ -18,6 +18,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "fc_config.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -57,10 +59,25 @@ typedef struct {
 
 void radio_task_last_rx(radio_rx_t* out);
 
+/* First ARM frame accepted, waiting for the second. The bring-up task reads
+ * this for the yellow double-blink. False before the radio task exists. */
+bool radio_task_arm_pending(void);
+
 /* Called from the radio task when the ARM gate confirms a command. */
 void radio_task_on_command(void (*callback)(radio_command_t command));
 
+/* Every frame received with a good CRC, whole (the ground station's view).
+ * Called in the radio task: copy and return, never block. */
+typedef void (*radio_frame_cb_t)(uint8_t type, uint16_t seq,
+                                 const uint8_t* payload, uint8_t len,
+                                 int16_t rssi_x2, int16_t snr_x4);
+void radio_task_on_frame(radio_frame_cb_t callback);
+
 bool radio_task_start(void);
+
+/* New link settings (already checked): the radio task re-runs its full
+ * start-up with them, then returns to the RX mode it was in. */
+void radio_task_set_config(const fc_config_t* c);
 
 /* Switch the radio to sniff mode (SetRxDutyCycle, DS 13.1.7).
  * Safe to call from any task. The radio uses these parameters until
@@ -71,6 +88,19 @@ void radio_task_start_sniff(uint32_t rx_ms, uint32_t sleep_ms);
 void radio_task_start_continuous_rx(void);
 
 /* Frame type (src/radio/frame.h FrameType) + payload; blocks until TxDone. */
+/* As radio_task_send_frame, with a preamble of `preamble` symbols for this
+ * frame (Arm/Un-arm to a rocket that sniffs in Idle: > 1 s, ~260+). */
+radio_send_result_t radio_task_send_frame_preamble(uint8_t type,
+                                                   const uint8_t* payload,
+                                                   uint8_t len,
+                                                   uint16_t preamble);
+
+/* Ground station: Arm sends two Arm frames with consecutive seqs (the
+ * rocket's gate needs both within kArmConfirmWindowMs), Un-arm sends two
+ * Un-arm frames; both with a 260-symbol preamble, heard by a rocket that
+ * sniffs in Idle. Blocks ~3 s. The result of the last frame sent. */
+radio_send_result_t radio_task_ground_command(bool arm);
+
 radio_send_result_t radio_task_send_frame(uint8_t type, const uint8_t* payload,
                                           uint8_t len);
 
