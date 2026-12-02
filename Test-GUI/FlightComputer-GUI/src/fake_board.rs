@@ -20,6 +20,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use crate::config::{self as cfg, Values};
 use crate::emmc::{self, BlockWriter};
 use crate::protocol::{self as p, msg, result, self_test as st, state, Ack, Frame, FrameReader};
+use crate::radio::{self, frame_type as ft};
 use crate::records as rec;
 
 pub const SELF_TEST_S: f64 = 3.0;
@@ -92,22 +93,9 @@ fn pressure(alt_m: f64) -> f64 {
 }
 
 fn gnss(t_us: u32, hmsl_m: f64, vel_up: f64, sv: u8) -> Vec<u8> {
-    let (lat, lon) = (35.3466, -117.8085); // FAR site, Mojave
-    rec::pack_gnss(
-        t_us,
-        t_us,
-        t_us / 1000,
-        (lat * 1e7) as i32,
-        (lon * 1e7) as i32,
-        (hmsl_m * 1000.0) as i32,
-        [0, 0, (-vel_up * 1000.0) as i32],
-        1500,
-        2500,
-        120,
-        3,
-        sv,
-        1,
-    )
+    let (lat, lon) = ((35.3466 * 1e7) as i32, (-117.8085 * 1e7) as i32); // FAR site, Mojave
+    let (hmsl, vel) = ((hmsl_m * 1000.0) as i32, [0, 0, (-vel_up * 1000.0) as i32]);
+    rec::pack_gnss(t_us, t_us, t_us / 1000, lat, lon, hmsl, vel, 1500, 2500, 120, 3, sv, 1)
 }
 
 /// Two recorded flights; session 2 carries a REC_CONFIG record, session 1 does not.
@@ -257,7 +245,7 @@ impl FakeBoard {
         self.t0 = (self.clock)();
         self.saved = self.read_flash();
         self.from_defaults = self.saved.is_none();
-        self.active = self.saved.as_deref().and_then(|b| cfg::unpack(b).ok()).unwrap_or_else(cfg::defaults);
+        self.active = self.saved_or_defaults();
         self.stream_rate = 0;
         self.stream_mask = p::STREAM_ALL;
         self.next_sample = 0.0;
@@ -270,6 +258,10 @@ impl FakeBoard {
     /// Probe every chip, as the firmware's board_chips_check does.
     fn check_chips(&mut self) {
         self.chips = core::array::from_fn(|i| if self.missing & (1 << i) != 0 { st::TIMEOUT } else { st::PASS });
+    }
+
+    fn saved_or_defaults(&self) -> Values {
+        self.saved.as_deref().and_then(|b| cfg::unpack(b).ok()).unwrap_or_else(cfg::defaults)
     }
 
     fn read_flash(&self) -> Option<Vec<u8>> {
@@ -291,10 +283,6 @@ impl FakeBoard {
 
     pub fn state(&self) -> u8 {
         self.state_override.unwrap_or(if self.uptime() < SELF_TEST_S { state::SELF_TEST } else { state::IDLE })
-    }
-
-    pub fn log_blocks(&self) -> &[Vec<u8>] {
-        &self.log.blocks
     }
 
     // ---- transport side
@@ -324,6 +312,10 @@ impl FakeBoard {
     fn handle(&mut self, fr: Frame) {
         let pl = fr.payload.as_slice();
         match fr.ty {
+            // Settings, saves and card writes only in SELF_TEST or IDLE.
+            msg::CONFIG_SET | msg::CONFIG_SAVE | msg::LOG_WIPE | msg::LOG_TEST if !self.configurable() => {
+                self.ack(&fr, result::WRONG_STATE, self.state() as u16)
+            }
             msg::HELLO => {
                 let info = p::Info {
                     protocol_version: p::PROTOCOL_VERSION,
@@ -380,9 +372,6 @@ impl FakeBoard {
                 }
             }
             msg::CONFIG_SET => {
-                if !self.configurable() {
-                    return self.ack(&fr, result::WRONG_STATE, self.state() as u16);
-                }
                 let Ok(vals) = cfg::unpack(pl) else { return self.ack(&fr, result::BAD_FRAME, 0) };
                 if let Some((f, _)) = cfg::problems(&vals).first() {
                     return self.ack(&fr, result::BAD_VALUE, f.id);
@@ -391,16 +380,13 @@ impl FakeBoard {
                 self.ack(&fr, result::OK, 0);
             }
             msg::CONFIG_SAVE => {
-                if !self.configurable() {
-                    return self.ack(&fr, result::WRONG_STATE, self.state() as u16);
-                }
                 let blob = cfg::pack(&self.active).expect("active config packs");
                 self.write_flash(blob);
                 self.from_defaults = false;
                 self.ack(&fr, result::OK, 0);
             }
             msg::CONFIG_REVERT => {
-                self.active = self.saved.as_deref().and_then(|b| cfg::unpack(b).ok()).unwrap_or_else(cfg::defaults);
+                self.active = self.saved_or_defaults();
                 self.ack(&fr, result::OK, 0);
             }
             msg::RADIO_ARM | msg::RADIO_UNARM => {
@@ -476,9 +462,6 @@ impl FakeBoard {
                 self.ack(&fr, result::OK, 0);
             }
             msg::LOG_WIPE => {
-                if !self.configurable() {
-                    return self.ack(&fr, result::WRONG_STATE, self.state() as u16);
-                }
                 if pl != p::WIPE_MAGIC.to_le_bytes() {
                     return self.ack(&fr, result::BAD_MAGIC, 0);
                 }
@@ -492,9 +475,6 @@ impl FakeBoard {
                 _ => self.ack(&fr, result::BAD_FRAME, 0),
             },
             msg::LOG_TEST => {
-                if !self.configurable() {
-                    return self.ack(&fr, result::WRONG_STATE, self.state() as u16);
-                }
                 if pl.len() != 4 {
                     return self.ack(&fr, result::BAD_FRAME, 0);
                 }
@@ -516,20 +496,18 @@ impl FakeBoard {
 
     /// What the board works out from block headers plus each session's first and last block.
     pub fn sessions(&self) -> Vec<p::SessionEntry> {
+        let block = |i: u32| emmc::check_block(&self.log.blocks[i as usize], i, None).expect("the simulator's own blocks are valid");
         let mut out: Vec<p::SessionEntry> = Vec::new();
-        for (i, raw) in self.log.blocks.iter().enumerate() {
-            let s = p::u32_at(raw, 12);
+        for i in 0..self.log.blocks.len() as u32 {
+            let s = block(i).session;
             match out.last_mut() {
                 Some(e) if e.session == s => e.blocks += 1,
-                _ => out.push(p::SessionEntry { session: s, first_block: i as u32, blocks: 1, duration_ms: 0, utc_start: 0 }),
+                _ => out.push(p::SessionEntry { session: s, first_block: i, blocks: 1, duration_ms: 0, utc_start: 0 }),
             }
         }
         for e in &mut out {
-            let first = &self.log.blocks[e.first_block as usize];
-            let last = &self.log.blocks[(e.first_block + e.blocks - 1) as usize];
-            let t0 = p::u32_at(first, emmc::HEADER + 2);
-            let used = p::u16_at(last, 18) as usize;
-            let last_t = emmc::iter_records(&last[emmc::HEADER..emmc::HEADER + used]).last().map(|r| r.1);
+            let t0 = emmc::iter_records(block(e.first_block).payload).next().map_or(0, |r| r.1);
+            let last_t = emmc::iter_records(block(e.first_block + e.blocks - 1).payload).last().map(|r| r.1);
             e.duration_ms = last_t.map_or(0, |t| t - t0);
             e.utc_start = self.utc_starts.iter().find(|(s, _)| *s == e.session).map_or(0, |x| x.1);
         }
@@ -657,53 +635,44 @@ impl FakeBoard {
         if r.state == state::IDLE && now >= r.next_hb {
             r.next_hb = now + 1.0;
             r.heartbeats += 1;
-            let mut hb = vec![r.state, 0, 0];
-            hb.extend_from_slice(&(up_ms / 1000).to_le_bytes());
-            frames.push((0x01, hb));
+            let mut hb = vec![r.state, 0, 0]; // battery 0 mV: on USB
+            hb.extend((up_ms / 1000).to_le_bytes());
+            frames.push((ft::HEARTBEAT, hb));
             let mut st = vec![r.state];
-            st.extend_from_slice(&up_ms.to_le_bytes());
-            st.extend_from_slice(&r.heartbeats.to_le_bytes());
-            for c in [31_000u16, 16_000, 0, 0, 11_500, 100, 150] {
-                st.extend_from_slice(&c.to_le_bytes());
+            st.extend(up_ms.to_le_bytes());
+            st.extend(r.heartbeats.to_le_bytes());
+            for c in [31_000u16, 16_000, 0, 0, 11_500, 100, 150, 5060] {
+                st.extend(c.to_le_bytes()); // the 7 ADC counts, then battery mV
             }
-            st.extend_from_slice(&5060u16.to_le_bytes());
-            st.extend_from_slice(&[1, 0b1001_0111]); // on USB; live: IMU, high-g, baro, radio, eMMC
-            for (res, val) in [(1, 0x6B), (1, 0x32), (1, 0x09), (1, 0), (1, 0), (1, 0), (1, 0), (1, 4)] {
-                st.extend_from_slice(&[res, val]);
-            }
-            st.extend_from_slice(&0u16.to_le_bytes());
-            frames.push((0x03, st));
+            st.extend([1, 0b1001_0111]); // on USB; live: IMU, high-g, baro, radio, eMMC
+            st.extend([1, 0x6B, 1, 0x32, 1, 0x09, 1, 0, 1, 0, 1, 0, 1, 0, 1, 4]); // (result, value) per chip
+            st.extend(0u16.to_le_bytes()); // radio device errors
+            frames.push((ft::STATUS, st));
         }
         if r.state == state::ARMED && now >= r.next_tel {
             r.next_tel = now + 0.5;
+            let t_us = up_ms * 1000;
             let mut t = vec![r.state];
-            t.extend_from_slice(&up_ms.to_le_bytes());
-            t.push(0x07); // IMU, high-g, baro new
-            t.extend_from_slice(&(up_ms * 1000).to_le_bytes()); // rec_imu_t
-            t.extend_from_slice(&0i16.to_le_bytes());
-            for v in [0i16, 0, 0, 0, 0, 2049] {
-                t.extend_from_slice(&v.to_le_bytes()); // gyro x3, accel x3: ~1 g on z at +-16 g
-            }
-            t.extend_from_slice(&(up_ms * 1000).to_le_bytes()); // rec_highg_t
-            t.extend_from_slice(&[0, 0, 1]);
-            t.extend_from_slice(&(up_ms * 1000).to_le_bytes()); // rec_baro_t
-            t.extend_from_slice(&2150i32.to_le_bytes());
-            t.extend_from_slice(&101_325i32.to_le_bytes());
+            t.extend(up_ms.to_le_bytes());
+            t.push(radio::FRESH_IMU | radio::FRESH_HIGHG | radio::FRESH_BARO);
+            t.extend(rec::pack_imu(t_us, 0, [0; 3], [0, 0, 2049])); // ~1 g on z at +-16 g
+            t.extend(rec::pack_highg(t_us, [0, 0, 1]));
+            t.extend(rec::pack_baro(t_us, 2150, 101_325));
             for v in [374_000_000i32, -1_222_000_000, 50_000] {
-                t.extend_from_slice(&v.to_le_bytes());
+                t.extend(v.to_le_bytes()); // lat, lon, hMSL
             }
-            t.extend_from_slice(&[3, 9]);
-            frames.push((0x20, t));
+            t.extend([3, 9]); // fix type, satellites
+            frames.push((ft::TELEMETRY, t));
         }
         for (ty, payload) in frames {
             let r = &mut self.rocket;
             let mut f = vec![ty];
-            f.extend_from_slice(&r.seq.to_le_bytes());
+            f.extend(r.seq.to_le_bytes());
             r.seq = r.seq.wrapping_add(1);
-            f.extend_from_slice(&(-40i16).to_le_bytes()); // RSSI -20 dBm
-            f.extend_from_slice(&44i16.to_le_bytes()); // SNR 11 dB
+            f.extend((-40i16).to_le_bytes()); // RSSI -20 dBm
+            f.extend(44i16.to_le_bytes()); // SNR 11 dB
             f.push(payload.len() as u8);
-            f.extend_from_slice(&payload);
+            f.extend(payload);
             self.send(msg::RADIO_RX, 0, &f);
         }
     }

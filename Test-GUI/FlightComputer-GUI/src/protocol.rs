@@ -196,11 +196,6 @@ pub mod disk {
     pub const MOUNTED: u8 = 1;
     pub const FULL: u8 = 2;
     pub const FAULT: u8 = 3;
-
-    pub fn name(d: u8) -> String {
-        const N: [&str; 4] = ["unmounted", "mounted", "full", "fault"];
-        N.get(d as usize).map(|s| s.to_string()).unwrap_or_else(|| format!("state {d}"))
-    }
 }
 
 // SET_STREAM mask bits: which records the board streams.
@@ -282,14 +277,7 @@ impl FrameReader {
         while let Some(rel) = self.buf[start..].iter().position(|&b| b == 0) {
             let chunk = &self.buf[start..start + rel];
             start += rel + 1;
-            if !self.synced {
-                self.synced = true;
-                if let Ok(f) = decode_frame(chunk) {
-                    frames.push(f);
-                    self.good_frames += 1;
-                }
-                continue;
-            }
+            let first = !std::mem::replace(&mut self.synced, true);
             if chunk.is_empty() {
                 continue;
             }
@@ -298,6 +286,7 @@ impl FrameReader {
                     frames.push(f);
                     self.good_frames += 1;
                 }
+                Err(_) if first => {} // the port opened mid-frame
                 Err(_) => self.bad_frames += 1,
             }
         }
@@ -388,6 +377,14 @@ impl Ack {
     pub fn ok(&self) -> bool {
         self.result == result::OK
     }
+    /// Ok if the board accepted the request, else its refusal, worded.
+    pub fn check(&self) -> Result<(), String> {
+        if self.ok() {
+            Ok(())
+        } else {
+            Err(self.describe())
+        }
+    }
     pub fn describe(&self) -> String {
         let r = result::name(self.result);
         match self.result {
@@ -428,10 +425,7 @@ impl Info {
     }
     pub fn unpack(b: &[u8]) -> Result<Self, String> {
         let mut r = Rd::new(b);
-        let protocol_version = r.u8()?;
-        let config_version = r.u8()?;
-        let config_size = r.u16()?;
-        let uptime_ms = r.u32()?;
+        let (protocol_version, config_version, config_size, uptime_ms) = (r.u8()?, r.u8()?, r.u16()?, r.u32()?);
         let uid: [u8; 12] = r.take(12)?.try_into().unwrap();
         let git = r.take(16)?;
         let end = git.iter().position(|&c| c == 0).unwrap_or(16);

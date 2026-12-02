@@ -440,9 +440,7 @@ impl GroundState {
             format!("{dist:.0} m {} of where it armed, {height:.0} m above the sea", bearing_name(east, north))
         };
     }
-}
 
-impl GroundState {
     fn gps_view(&self) -> GpsView {
         let mut g = GpsView::default();
         let t = self.telemetry.as_ref();

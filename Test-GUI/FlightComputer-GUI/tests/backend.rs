@@ -108,7 +108,6 @@ fn status_and_live() {
         let live = r.sink.live.lock().unwrap();
         live.iter()
             .rev()
-            .filter_map(|v| serde_json::from_value::<serde_json::Value>(v.clone()).ok())
             .flat_map(|v| v["points"].as_array().cloned().unwrap_or_default())
             .find(|p| p["plot"] == PLOT_ACCEL)
             .and_then(|p| p["y"][2].as_f64())

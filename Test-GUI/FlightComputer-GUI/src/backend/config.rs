@@ -16,7 +16,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::format::Tone;
-use super::{Purpose, Shared};
+use super::{payload_of, Purpose, Shared};
 use crate::config::{self as cfg, Field, Values};
 use crate::lora;
 use crate::protocol::{self as p, msg, slot, Frame};
@@ -27,6 +27,9 @@ const SAVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const FREQ_KEY: &str = "radio_freq_hz";
 const MASK_KEY: &str = "gnss_constellations";
 const MODULATION: [&str; 3] = ["radio_sf", "radio_bw_hz", "radio_cr"];
+/// The heartbeat interval fields, and how the duty lines name them.
+const HEARTBEATS: [(&str, &str); 3] = [("hb_self_test_ms", "self-test"), ("hb_idle_ms", "idle"), ("hb_flight_ms", "flight")];
+const ARMED: &str = "The board is armed or flying: its settings cannot be changed until it is back in IDLE.";
 
 #[derive(Serialize, Deserialize)]
 struct ConfigFile {
@@ -103,6 +106,7 @@ pub struct ConfigView {
     pub can_revert: bool,
 }
 
+#[derive(Default)]
 pub struct ConfigState {
     pub editor: Values,
     /// Text typed into a field, kept so the box shows exactly what was typed
@@ -137,18 +141,13 @@ fn parse_number(f: &Field, text: &str) -> Result<i64, String> {
     }
 }
 
-impl ConfigState {
-    pub fn new() -> Self {
-        Self {
-            editor: cfg::defaults(),
-            texts: HashMap::new(),
-            unparsed: HashMap::new(),
-            board_active: None,
-            board_saved: None,
-            saved_note: false,
-        }
-    }
+/// The heartbeat's radio figures, or None while a modulation setting is not allowed.
+fn heartbeat_figures(v: &Values) -> Option<lora::LinkFigures> {
+    let ok = cfg::problems(v).iter().all(|(f, _)| !MODULATION.contains(&f.key));
+    ok.then(|| lora::figures(v["radio_sf"], v["radio_bw_hz"], v["radio_cr"], v["radio_preamble"], HEARTBEAT_PAYLOAD))
+}
 
+impl ConfigState {
     pub fn on_disconnected(&mut self) {
         self.board_active = None;
         self.board_saved = None;
@@ -194,9 +193,8 @@ impl ConfigState {
         let mut issues: Vec<String> = unparsed.into_iter().map(|(_, e)| e.clone()).collect();
         let problems = cfg::problems(v);
         issues.extend(problems.iter().filter(|(f, _)| !self.unparsed.contains_key(&cfg::index(f.key))).map(|(_, m)| m.clone()));
-        if problems.iter().all(|(f, _)| !MODULATION.contains(&f.key)) {
-            let toa = lora::time_on_air_ms(v["radio_sf"], v["radio_bw_hz"], v["radio_cr"], v["radio_preamble"], HEARTBEAT_PAYLOAD);
-            for key in ["hb_self_test_ms", "hb_idle_ms", "hb_flight_ms"] {
+        if let Some(toa) = heartbeat_figures(v).map(|fig| fig.time_on_air_ms) {
+            for (key, _) in HEARTBEATS {
                 if toa >= v[key] as f64 {
                     issues.push(format!(
                         "{}: a heartbeat takes {toa:.0} ms on air, longer than the {} ms interval",
@@ -217,7 +215,7 @@ impl ConfigState {
         if !sh.client.is_ready() {
             Err("Not connected to a board.".into())
         } else if !sh.configurable() {
-            Err("The board is armed or flying: its settings cannot be changed until it is back in IDLE.".into())
+            Err(ARMED.into())
         } else {
             Ok(())
         }
@@ -324,7 +322,7 @@ impl ConfigState {
             return ("Not connected. You can still edit, import and export.".into(), None);
         };
         if !sh.configurable() {
-            ("The board is armed or flying: its settings cannot be changed until it is back in IDLE.".into(), Some(Tone::Bad))
+            (ARMED.into(), Some(Tone::Bad))
         } else if self.saved_note && flags & p::FLAG_CONFIG_UNSAVED == 0 {
             ("Saved. The board will boot with these settings.".into(), Some(Tone::Good))
         } else if flags & p::FLAG_CONFIG_DEFAULTS != 0 {
@@ -344,10 +342,9 @@ impl ConfigState {
 
     fn link_lines(&self) -> Vec<(String, String)> {
         let v = &self.editor;
-        if cfg::problems(v).iter().any(|(f, _)| MODULATION.contains(&f.key)) {
+        let Some(fig) = heartbeat_figures(v) else {
             return vec![("".into(), "The modulation settings are not valid.".into())];
-        }
-        let fig = lora::figures(v["radio_sf"], v["radio_bw_hz"], v["radio_cr"], v["radio_preamble"], HEARTBEAT_PAYLOAD);
+        };
         let mut lines = vec![
             ("Symbol time".into(), format!("{:.2} ms", fig.symbol_ms)),
             ("Low-data-rate optimisation".into(), if fig.ldro { "on (required)".into() } else { "off".into() }),
@@ -355,7 +352,7 @@ impl ConfigState {
             ("Raw bit rate".into(), format!("{:.0} bit/s", fig.bitrate_bps)),
             ("Sensitivity (estimate)".into(), format!("{:.1} dBm", fig.sensitivity_dbm)),
         ];
-        for (key, name) in [("hb_self_test_ms", "self-test"), ("hb_idle_ms", "idle"), ("hb_flight_ms", "flight")] {
+        for (key, name) in HEARTBEATS {
             let duty = 100.0 * fig.time_on_air_ms / v[key].max(1) as f64;
             lines.push((format!("TX duty, {name}"), format!("{duty:.1} %")));
         }
@@ -427,12 +424,6 @@ impl ConfigState {
     }
 }
 
-impl Default for ConfigState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 fn board_text(f: &Field, v: i64) -> String {
     match f.key {
         MASK_KEY => cfg::gnss_mask_text(v),
@@ -442,24 +433,14 @@ fn board_text(f: &Field, v: i64) -> String {
 }
 
 fn ack_of(res: Result<Frame, String>) -> Result<(), String> {
-    let fr = res?;
-    if fr.ty != msg::ACK {
-        return Err(format!("unexpected reply 0x{:02X}", fr.ty));
-    }
-    let a = p::Ack::unpack(&fr.payload)?;
-    if a.ok() {
-        Ok(())
-    } else {
-        Err(a.describe())
-    }
+    p::Ack::unpack(&payload_of(res, msg::ACK)?)?.check()
 }
 
+/// A CONFIG reply is u8 slot, then the blob.
 fn config_from(res: Result<Frame, String>) -> Result<Values, String> {
-    let fr = res?;
-    match fr.ty {
-        msg::ACK => Err(p::Ack::unpack(&fr.payload)?.describe()),
-        msg::CONFIG if !fr.payload.is_empty() => cfg::unpack(&fr.payload[1..]),
-        t => Err(format!("unexpected reply 0x{t:02X}")),
+    match payload_of(res, msg::CONFIG)?.get(1..) {
+        Some(blob) => cfg::unpack(blob),
+        None => Err(format!("unexpected reply 0x{:02X}", msg::CONFIG)),
     }
 }
 
@@ -479,7 +460,7 @@ mod tests {
 
     #[test]
     fn heartbeat_longer_than_interval_blocks_writing() {
-        let mut t = ConfigState::new();
+        let mut t = ConfigState::default();
         assert!(t.checks().0.is_empty());
         t.set_editor(cfg::defaults().with("radio_sf", 12).with("hb_flight_ms", 500));
         // An SF12 heartbeat is ~1.2 s on air: longer than the 1 s self-test and
@@ -493,7 +474,7 @@ mod tests {
 
     #[test]
     fn typed_text_parses_here() {
-        let mut t = ConfigState::new();
+        let mut t = ConfigState::default();
         t.edit("radio_freq_hz", "903.125");
         assert_eq!(t.editor["radio_freq_hz"], 903_125_000);
         t.edit("hb_idle_ms", "12x");

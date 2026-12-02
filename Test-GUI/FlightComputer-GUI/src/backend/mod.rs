@@ -43,126 +43,68 @@ use format::Tone;
 pub enum Purpose {
     Status,
     Stream,
-    ConfigRead {
-        then_editor: bool,
-    },
-    ConfigSet {
-        vals: Values,
-        save: bool,
-    },
-    ConfigReadback {
-        vals: Values,
-        save: bool,
-    },
-    ConfigSave {
-        vals: Values,
-    },
-    ConfigSavedReadback {
-        vals: Values,
-    },
+    ConfigRead { then_editor: bool },
+    ConfigSet { vals: Values, save: bool },
+    ConfigReadback { vals: Values, save: bool },
+    ConfigSave { vals: Values },
+    ConfigSavedReadback { vals: Values },
     ConfigRevert,
-    LogInfo {
-        gen: u32,
-    },
-    LogSessions {
-        gen: u32,
-    },
-    LogRead {
-        id: u32,
-    },
+    LogInfo { gen: u32 },
+    LogSessions { gen: u32 },
+    LogRead { id: u32 },
     LogAbort,
     LogWipe,
-    /// LOG_TEST: the eMMC write/read-back check.
-    LogTest,
+    LogTest, // LOG_TEST: the eMMC write/read-back check
     LogSelect,
-    /// RADIO_ARM / RADIO_UNARM to a receiver board.
-    Ground,
-    /// SELF_TEST: the board checks its chips again.
-    SelfTest,
+    Ground,   // RADIO_ARM / RADIO_UNARM to a receiver board
+    SelfTest, // SELF_TEST: the board checks its chips again
 }
 
 /// Everything the window can ask for. Each is checked here before anything is
 /// sent; a command that is not allowed right now becomes a notice, not a frame.
+/// (Plain `//` comments on the variants keep rustfmt from spreading each over lines.)
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
     Rescan,
-    SelectPort {
-        port: String,
-    },
+    SelectPort { port: String },
     Connect,
     Disconnect,
-    SetStream {
-        rate: u16,
-        mask: u8,
-    },
-    /// A field's text as typed (numbers parse here, frequency in MHz).
-    ConfigEdit {
-        key: String,
-        text: String,
-    },
-    /// Flip one bit of a bitmask field (the GNSS constellations).
-    ConfigToggle {
-        key: String,
-        bit: i64,
-    },
+    SetStream { rate: u16, mask: u8 },
+    // A field's text as typed (numbers parse here, frequency in MHz).
+    ConfigEdit { key: String, text: String },
+    // Flip one bit of a bitmask field (the GNSS constellations).
+    ConfigToggle { key: String, bit: i64 },
     ConfigRead,
     ConfigApply,
     ConfigSave,
     ConfigRevert,
     ConfigDefaults,
-    ConfigImport {
-        path: PathBuf,
-    },
-    ConfigExport {
-        path: PathBuf,
-    },
-    /// Stop recording flight data (it starts on arm).
-    RecordingStop,
-    /// Save the recorded flight data as one CSV file.
-    RecordingSave {
-        path: PathBuf,
-    },
+    ConfigImport { path: PathBuf },
+    ConfigExport { path: PathBuf },
+    RecordingStop,                   // stop recording flight data (it starts on arm)
+    RecordingSave { path: PathBuf }, // save the recorded flight data as one CSV file
     FlightsRefresh,
-    FlightDownload {
-        session: u32,
-    },
+    FlightDownload { session: u32 },
     FlightCancel,
-    /// Plot a downloaded flight of the connected board's card.
-    FlightOpen {
-        session: u32,
-    },
-    /// Plot a flight folder from disk.
-    FlightOpenFolder {
-        path: PathBuf,
-    },
-    /// Show a flight's folder in Finder / Explorer: this card's flight
-    /// `session` if given, else the plotted one.
-    FlightReveal {
-        session: Option<u32>,
-    },
-    /// `confirm` must be exactly "WIPE".
-    FlightWipe {
-        confirm: String,
-    },
-    /// Write a test chunk to the card's spare area and read it back (LOG_TEST).
+    FlightOpen { session: u32 },        // plot a downloaded flight of the connected board's card
+    FlightOpenFolder { path: PathBuf }, // plot a flight folder from disk
+    // Show a flight's folder in Finder / Explorer: this card's flight
+    // `session` if given, else the plotted one.
+    FlightReveal { session: Option<u32> },
+    FlightWipe { confirm: String }, // `confirm` must be exactly "WIPE"
+    // Write a test chunk to the card's spare area and read it back (LOG_TEST).
     FlightCheckCard,
-    /// Which card the Flights tab reads: 0 eMMC, 1 SD NAND (the backup).
-    FlightCard {
-        card: u8,
-    },
+    FlightCard { card: u8 }, // which card the Flights tab reads: 0 eMMC, 1 SD NAND (the backup)
     DismissNotice,
-    /// Receiver board: Arm / Un-arm the rocket, retried until it shows it.
+    // Receiver board: Arm / Un-arm the rocket, retried until it shows it.
     GroundArm,
     GroundUnarm,
-    /// Ground station position: from the rocket's latest fix, typed, or none.
+    // Ground station position: from the rocket's latest fix, typed, or none.
     GroundStationFromFix,
-    GroundStationSet {
-        text: String,
-    },
+    GroundStationSet { text: String },
     GroundStationClear,
-    /// Have the board check its chips again (SELF_TEST), then show the results.
-    SelfTest,
+    SelfTest, // have the board check its chips again (SELF_TEST), then show the results
 }
 
 /// Where the controller sends what the window should know. The Tauri app emits
@@ -243,6 +185,17 @@ impl Shared {
     }
 }
 
+/// A reply's payload if it is a `ty` frame; else why not: the board's refusal
+/// (an ACK) or an unexpected reply.
+pub(crate) fn payload_of(res: Result<Frame, String>, ty: u8) -> Result<Vec<u8>, String> {
+    let fr = res?;
+    match fr.ty {
+        t if t == ty => Ok(fr.payload),
+        msg::ACK => Err(p::Ack::unpack(&fr.payload)?.describe()),
+        t => Err(format!("unexpected reply 0x{t:02X}")),
+    }
+}
+
 /// `Documents/STAR Flights`, or the home folder if there is no Documents.
 pub fn default_flights_root() -> PathBuf {
     dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from(".")).join("STAR Flights")
@@ -298,9 +251,9 @@ impl Controller {
                 values: Vec::new(),
                 flights_root: opts.flights_root.clone(),
             },
-            live: live::LiveState::new(),
+            live: live::LiveState::default(),
             heartbeats: heartbeats::Heartbeats::default(),
-            config: config::ConfigState::new(),
+            config: config::ConfigState::default(),
             flights: flights::FlightsState::default(),
             ground: ground::GroundState::default(),
             messages: Default::default(),

@@ -138,8 +138,8 @@ pub struct LiveState {
     pub recorder: super::recording::Recorder,
 }
 
-impl LiveState {
-    pub fn new() -> Self {
+impl Default for LiveState {
+    fn default() -> Self {
         Self {
             rate: DEFAULT_RATE,
             mask: p::STREAM_ALL,
@@ -155,7 +155,9 @@ impl LiveState {
             recorder: Default::default(),
         }
     }
+}
 
+impl LiveState {
     pub fn restart(&mut self) {
         self.t0 = Instant::now();
         self.latest.clear();
@@ -200,15 +202,7 @@ impl LiveState {
     }
 
     pub fn on_stream_reply(&mut self, res: Result<Frame, String>) {
-        self.error = match res {
-            Err(e) => Some(e),
-            Ok(fr) => match p::Ack::unpack(&fr.payload) {
-                Ok(a) if a.ok() => None,
-                Ok(a) => Some(a.describe()),
-                Err(e) => Some(e),
-            },
-        }
-        .map(|e| format!("Stream request refused: {e}"));
+        self.error = res.and_then(|fr| p::Ack::unpack(&fr.payload)?.check()).err().map(|e| format!("Stream request refused: {e}"));
     }
 
     pub fn on_sample(&mut self, sh: &Shared, t: u8, data: &[u8]) {
@@ -272,22 +266,15 @@ impl LiveState {
             unit: unit.into(),
             stale: !self.streaming(bit),
         };
-        let imu = match self.latest.get(&rec::REC_IMU) {
-            Some(Decoded::Imu(d)) => Some(d),
-            _ => None,
-        };
-        let highg = match self.latest.get(&rec::REC_HIGHG) {
-            Some(Decoded::HighG(d)) => Some(d),
-            _ => None,
-        };
-        let baro = match self.latest.get(&rec::REC_BARO) {
-            Some(Decoded::Baro(d)) => Some(d),
-            _ => None,
-        };
-        let gnss = match self.latest.get(&rec::REC_GNSS) {
-            Some(Decoded::Gnss(d)) => Some(d),
-            _ => None,
-        };
+        let (mut imu, mut highg, mut baro, mut gnss) = (None, None, None, None);
+        for d in self.latest.values() {
+            match d {
+                Decoded::Imu(d) => imu = Some(d),
+                Decoded::HighG(d) => highg = Some(d),
+                Decoded::Baro(d) => baro = Some(d),
+                Decoded::Gnss(d) => gnss = Some(d),
+            }
+        }
         let fixed = gnss.filter(|g| g.fix_type >= 3);
         vec![
             r("Accel (IMU)", xyz(imu.map(|d| d.accel_g), 3), "g", p::STREAM_IMU),
@@ -331,11 +318,5 @@ impl LiveState {
             heartbeats: None,
             show_graphs: true,
         }
-    }
-}
-
-impl Default for LiveState {
-    fn default() -> Self {
-        Self::new()
     }
 }
