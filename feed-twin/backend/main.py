@@ -178,7 +178,20 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="feed-twin API", version=feedtwin.__version__, lifespan=_lifespan)
+def _own_session(request: Request) -> None:
+    """A session is its opener's: any ``/api/session/{session_id}/...`` route
+    refuses another caller. One with no record stays as it was (the route's 404)."""
+    opened = _OPENED.get(request.path_params.get("session_id", ""))
+    if opened is not None and opened.user != _who(request):
+        raise HTTPException(status_code=403, detail="That stand is another user's.")
+
+
+app = FastAPI(
+    title="feed-twin API",
+    version=feedtwin.__version__,
+    lifespan=_lifespan,
+    dependencies=[Depends(_own_session)],
+)
 # Every refusal is {"detail": "<one plain sentence>"}, validation lists and
 # unexpected errors included (backend.errors).
 errors.install(app)
@@ -3129,6 +3142,8 @@ async def open_session(
     # left holding a seat until the server is full.
     replaces = str(settings.pop("replaces", "") or "")
     closed = _CLOSED.get(replaces, "")
+    if (taken := _OPENED.get(replaces)) is not None and taken.user != _who(request):
+        raise HTTPException(status_code=403, detail="That stand is another user's.")
     if replaces in _SESSIONS:
         _close_session(
             replaces,
