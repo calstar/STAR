@@ -28,6 +28,18 @@ static int msOf(const Inputs &in, Rgb c, uint32_t from, uint32_t to) {
     return n;
 }
 
+// How many separate times in [from, to) the LED turns to `c`.
+static int blinks(const Inputs &in, Rgb c, uint32_t from, uint32_t to) {
+    int n = 0;
+    bool was = false;
+    for (uint32_t t = from; t < to; t++) {
+        bool is = color(in, t) == c;
+        n += is && !was;
+        was = is;
+    }
+    return n;
+}
+
 int main() {
     // Modes.
     CHECK(mode(base(true, Sense::Live)) == Mode::Armed);
@@ -38,33 +50,37 @@ int main() {
     CHECK(mode(base(false, Sense::Open)) == Mode::Disarmed);
     CHECK(mode(base(true, Sense::Unknown)) == Mode::Armed);  // settling: no false fault
 
-    // Armed: red half of every second, nothing else.
+    // Armed: one 150 ms red blink per 2 s frame, nothing else.
     auto armed = base(true, Sense::Live);
-    CHECK(msOf(armed, RED, 0, 3000) == 1500);
-    CHECK(msOf(armed, OFF, 0, 3000) == 1500);
+    CHECK(blinks(armed, RED, 0, FRAME_MS) == 1);
+    CHECK(msOf(armed, RED, 0, 2 * FRAME_MS) == 300);
+    CHECK(msOf(armed, OFF, 0, 2 * FRAME_MS) == 2 * FRAME_MS - 300);
 
-    // Restored: the same blink plus a 100 ms red blip per second.
+    // Restored: two red blinks per frame.
     auto restored = armed;
     restored.restored = true;
-    CHECK(msOf(restored, RED, 0, 3000) == 1800);
-    CHECK(color(restored, 750) == RED);
-    CHECK(color(armed, 750) == OFF);
+    CHECK(blinks(restored, RED, 0, FRAME_MS) == 2);
+    CHECK(msOf(restored, RED, 0, FRAME_MS) == 300);
+    CHECK(color(restored, 450) == RED);
+    CHECK(color(armed, 450) == OFF);
 
-    // Disarmed: one 60 ms dim green blip per 3 s, load or not.
+    // Disarmed: one dim green blink per frame, load or not.
     for (Sense s : {Sense::LoadPresent, Sense::Open}) {
-        CHECK(msOf(base(false, s), DIM_GREEN, 0, 6000) == 120);
-        CHECK(msOf(base(false, s), OFF, 0, 6000) == 6000 - 120);
+        CHECK(blinks(base(false, s), DIM_GREEN, 0, FRAME_MS) == 1);
+        CHECK(msOf(base(false, s), DIM_GREEN, 0, 2 * FRAME_MS) == 300);
+        CHECK(msOf(base(false, s), OFF, 0, 2 * FRAME_MS) == 2 * FRAME_MS - 300);
     }
-    CHECK(msOf(base(false, Sense::Unknown), OFF, 0, 3000) == 3000);
+    CHECK(msOf(base(false, Sense::Unknown), OFF, 0, FRAME_MS) == (int)FRAME_MS);
 
-    // No battery, disarmed: one 400 ms dim blue pulse per 3 s, whatever the sense
+    // No battery, disarmed: one dim blue blink per frame, whatever the sense
     // line says, and no green (green means ready to arm).
     for (Sense s : {Sense::Open, Sense::LoadPresent, Sense::Unknown}) {
         auto nb = base(false, s);
         nb.noBattery = true;
         CHECK(mode(nb) == Mode::DisarmedNoBattery);
-        CHECK(msOf(nb, DIM_BLUE, 0, 3000) == 400);
-        CHECK(msOf(nb, DIM_GREEN, 0, 3000) == 0);
+        CHECK(blinks(nb, DIM_BLUE, 0, FRAME_MS) == 1);
+        CHECK(msOf(nb, DIM_BLUE, 0, FRAME_MS) == 150);
+        CHECK(msOf(nb, DIM_GREEN, 0, FRAME_MS) == 0);
     }
     // No battery, armed: VOUT can't be live, so it's the fault.
     auto nbArmed = base(true, Sense::LoadPresent);
@@ -74,8 +90,8 @@ int main() {
     auto nbNoIna = base(false, Sense::Open);
     nbNoIna.noBattery = true;
     nbNoIna.inaOk = false;
-    CHECK(msOf(nbNoIna, DIM_BLUE, 0, 3000) == 400);
-    CHECK(msOf(nbNoIna, BLUE, 0, 3000) == 120);
+    CHECK(msOf(nbNoIna, DIM_BLUE, 0, FRAME_MS) == 150);
+    CHECK(msOf(nbNoIna, BLUE, 0, FRAME_MS) == 120);
 
     // Fault: red flicker, switching every 100 ms.
     auto fault = base(true, Sense::Open);
@@ -83,16 +99,21 @@ int main() {
     CHECK(msOf(fault, OFF, 0, 1000) == 500);
     CHECK(color(fault, 50) == RED && color(fault, 150) == OFF && color(fault, 250) == RED);
 
-    // INA260 missing: two 60 ms blue blips per 3 s, and they don't cut into the red
-    // or the disarmed green.
+    // INA260 missing: two 60 ms blue blips per frame, and they don't cut into the
+    // counted blinks, even the restored double.
     auto noIna = armed;
     noIna.inaOk = false;
-    CHECK(msOf(noIna, BLUE, 0, 3000) == 120);
-    CHECK(msOf(noIna, RED, 0, 3000) == 1500);
+    CHECK(blinks(noIna, BLUE, 0, FRAME_MS) == 2);
+    CHECK(msOf(noIna, BLUE, 0, FRAME_MS) == 120);
+    CHECK(msOf(noIna, RED, 0, FRAME_MS) == 150);
+    auto noInaRestored = restored;
+    noInaRestored.inaOk = false;
+    CHECK(blinks(noInaRestored, RED, 0, FRAME_MS) == 2);
+    CHECK(blinks(noInaRestored, BLUE, 0, FRAME_MS) == 2);
     auto noInaDisarmed = base(false, Sense::Open);
     noInaDisarmed.inaOk = false;
-    CHECK(msOf(noInaDisarmed, BLUE, 0, 3000) == 120);
-    CHECK(msOf(noInaDisarmed, DIM_GREEN, 0, 3000) == 60);
+    CHECK(msOf(noInaDisarmed, BLUE, 0, FRAME_MS) == 120);
+    CHECK(msOf(noInaDisarmed, DIM_GREEN, 0, FRAME_MS) == 150);
 
     // Only pure primaries, anywhere.
     const Inputs all[] = {armed, restored, fault, noIna, noInaDisarmed,
