@@ -11,6 +11,7 @@ instead of spreading it across the groups.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,22 @@ def _changed(**changes: Any) -> dict[str, Any]:
         else:
             out[key] = value
     return out
+
+
+def test_a_saved_record_is_valid_json_when_a_number_is_not_finite() -> None:
+    """json.dumps never offers a float to ``default``: worst_residual = inf was
+    written as a bare ``Infinity`` that no other JSON reader accepts."""
+
+    def refuse(token: str) -> None:
+        raise AssertionError(f"bare {token} in a saved record")
+
+    record = _record("nan1", INPUTS, thrust=float("nan"))
+    record["solver"] = {"worst_residual": [float("inf"), {"x": float("-inf")}]}
+    saved = run_records.store.save("alice", record)
+    path = run_records.store.folder("alice") / f"{saved['id']}.json"
+    parsed = json.loads(path.read_text(), parse_constant=refuse)
+    assert parsed["solver"]["worst_residual"] == [None, {"x": None}]
+    assert parsed["outcome"]["thrust"] is None
 
 
 # ------------------------------------------------------------------- diffing
