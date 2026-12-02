@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		00FC1C037CC8072ED942746B /* STARSwitchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E0A4F0124DE257526F2E39 /* STARSwitchApp.swift */; };
 		12C807F62BF23B085C0703FD /* SwitchManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A64D443482C8422DCD6CAE /* SwitchManager.swift */; };
+		2E5A8022D560FA47C6AADF5B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 21B4E8EC9534ADF950C0150E /* Assets.xcassets */; };
+		37EA57803CF654B4B00A6AEA /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 49B2CF9DBCE8C106A61DBBB1 /* PrivacyInfo.xcprivacy */; };
 		8AAB325C2F4E263703A35CE6 /* SwitchProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = F523B8A0D9E76F582ED3D597 /* SwitchProtocol */; };
 		967D56F806269180EC607140 /* SwitchCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8994EA8CAC6FC0453B568B7C /* SwitchCard.swift */; };
 		BC5F592E57E2ACDE5ED14C28 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11C3E040DC76E1204750B705 /* ContentView.swift */; };
@@ -18,6 +20,8 @@
 /* Begin PBXFileReference section */
 		11C3E040DC76E1204750B705 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		16A64D443482C8422DCD6CAE /* SwitchManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchManager.swift; sourceTree = "<group>"; };
+		21B4E8EC9534ADF950C0150E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		49B2CF9DBCE8C106A61DBBB1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		5914DCB41D19B532DD173D9C /* STARSwitch.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = STARSwitch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		71A9D9BA11154C945E0C5A83 /* SwitchProtocol */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SwitchProtocol; path = SwitchProtocol; sourceTree = SOURCE_ROOT; };
 		8994EA8CAC6FC0453B568B7C /* SwitchCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchCard.swift; sourceTree = "<group>"; };
@@ -49,8 +53,10 @@
 		3D39BAB5F01F3159581CD83A /* STARSwitch */ = {
 			isa = PBXGroup;
 			children = (
+				21B4E8EC9534ADF950C0150E /* Assets.xcassets */,
 				11C3E040DC76E1204750B705 /* ContentView.swift */,
 				BD00B969B6A46DF7E0D23782 /* Info.plist */,
+				49B2CF9DBCE8C106A61DBBB1 /* PrivacyInfo.xcprivacy */,
 				D4E0A4F0124DE257526F2E39 /* STARSwitchApp.swift */,
 				8994EA8CAC6FC0453B568B7C /* SwitchCard.swift */,
 				979137DEB13C062B2FCE356A /* SwitchDevice.swift */,
@@ -84,6 +90,7 @@
 			buildConfigurationList = 331162BC5A26DC8DBAB8BB22 /* Build configuration list for PBXNativeTarget "STARSwitch" */;
 			buildPhases = (
 				E67F7EAF2FBBE03698196F28 /* Sources */,
+				3E6DE93773316E2E96CC3C98 /* Resources */,
 				DEA0675CF4BE7E79484258A9 /* Frameworks */,
 			);
 			buildRules = (
@@ -134,6 +141,18 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		3E6DE93773316E2E96CC3C98 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2E5A8022D560FA47C6AADF5B /* Assets.xcassets in Resources */,
+				37EA57803CF654B4B00A6AEA /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		E67F7EAF2FBBE03698196F28 /* Sources */ = {
@@ -276,7 +295,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = HY3X72VR9F;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_FILE = STARSwitch/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -295,7 +314,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = HY3X72VR9F;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_FILE = STARSwitch/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
