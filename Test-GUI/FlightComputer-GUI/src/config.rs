@@ -18,6 +18,8 @@
 use std::collections::BTreeMap;
 use std::ops::{Index, IndexMut};
 
+use crate::emmc::crc32; // IEEE CRC-32, the one the eMMC log uses (emmc_log_crc32)
+
 pub const CONFIG_VERSION: u8 = 2;
 const HEADER: usize = 4; // u8 version, u8 reserved, u16 size (whole blob incl. CRC)
 
@@ -107,290 +109,136 @@ pub const GNSS_NAMES: [(i64, &str); 6] = [
     (GNSS_GLONASS, "GLONASS"),
 ];
 
-macro_rules! field {
-    ($id:expr, $key:expr, $group:expr, $label:expr, $ty:ident, $default:expr, $unit:expr $(, $name:ident = $val:expr)* $(,)?) => {{
-        #[allow(unused_mut)]
-        let mut f = Field {
-            id: $id, key: $key, group: $group, label: $label, ty: Ty::$ty, default: $default, unit: $unit,
-            choices: None, limits: None, labels: &[], source: "", help: "",
-        };
-        $( field!(@set f, $name, $val); )*
-        f
-    }};
-    (@set $f:ident, choices, $v:expr) => { $f.choices = Some($v) };
-    (@set $f:ident, limits, $v:expr) => { $f.limits = Some($v) };
-    (@set $f:ident, labels, $v:expr) => { $f.labels = $v };
-    (@set $f:ident, source, $v:expr) => { $f.source = $v };
-    (@set $f:ident, help, $v:expr) => { $f.help = $v };
+impl Field {
+    const fn new(id: u16, key: &'static str, group: &'static str, label: &'static str, ty: Ty, default: i64, unit: &'static str) -> Self {
+        Self { id, key, group, label, ty, default, unit, choices: None, limits: None, labels: &[], source: "", help: "" }
+    }
+    const fn choices(self, choices: &'static [i64]) -> Self {
+        Self { choices: Some(choices), ..self }
+    }
+    const fn limits(self, lo: i64, hi: i64) -> Self {
+        Self { limits: Some((lo, hi)), ..self }
+    }
+    const fn labels(self, labels: &'static [(i64, &'static str)]) -> Self {
+        Self { labels, ..self }
+    }
+    const fn source(self, source: &'static str) -> Self {
+        Self { source, ..self }
+    }
+    const fn help(self, help: &'static str) -> Self {
+        Self { help, ..self }
+    }
 }
 
 pub const N: usize = 19;
 
 pub fn fields() -> &'static [Field; N] {
-    use std::sync::OnceLock;
-    static F: OnceLock<[Field; N]> = OnceLock::new();
-    F.get_or_init(build_fields)
+    &FIELDS
 }
 
-fn build_fields() -> [Field; N] {
-    [
-        // ---- LoRa radio (SX1262)
-        field!(
-            1,
-            "radio_freq_hz",
-            "Radio",
-            "Frequency",
-            U32,
-            915_000_000,
-            "Hz",
-            limits = (902_000_000, 928_000_000),
-            source = "Semtech SX1261/2 datasheet Rev 2.2 (150-960 MHz chip range); limits are the US amateur 33 cm band, 47 CFR 97.301",
-            help = "Carrier frequency, anywhere in the 33 cm ham band. The ground station must match."
-        ),
-        field!(
-            2,
-            "radio_sf",
-            "Radio",
-            "Spreading factor",
-            U8,
-            9,
-            "",
-            choices = &[7, 8, 9, 10, 11, 12],
-            labels = &[(7, "SF7"), (8, "SF8"), (9, "SF9"), (10, "SF10"), (11, "SF11"), (12, "SF12")],
-            source = "Semtech SX1261/2 datasheet Rev 2.2 §6.1.1.1 (chip: SF5-SF12); SF7-12 is what the firmware's time on air covers (firmware src/app/fc_config.c)",
-            help = "Higher is longer range but slower."
-        ),
-        field!(
-            3,
-            "radio_bw_hz",
-            "Radio",
-            "Bandwidth",
-            U32,
-            125_000,
-            "Hz",
-            choices = &[125_000, 250_000, 500_000],
-            labels = &[(125_000, "125 kHz"), (250_000, "250 kHz"), (500_000, "500 kHz")],
-            source = "Semtech SX1261/2 datasheet Rev 2.2 §13.4.5 SetModulationParams (chip: 7.8-500 kHz); 125/250/500 kHz is what the firmware's time on air covers (firmware src/app/fc_config.c)",
-            help = "Narrower is longer range but slower."
-        ),
-        field!(
-            4,
-            "radio_cr",
-            "Radio",
-            "Coding rate",
-            U8,
-            5,
-            "",
-            choices = &[5, 6, 7, 8],
-            labels = &[(5, "4/5"), (6, "4/6"), (7, "4/7"), (8, "4/8")],
-            source = "Semtech SX1261/2 datasheet Rev 2.2 §13.4.5, CR 4/5..4/8",
-            help = "Extra error correction. Higher is more robust but slower."
-        ),
-        field!(
-            5,
-            "radio_tx_dbm",
-            "Radio",
-            "TX power",
-            I8,
-            22,
-            "dBm",
-            limits = (-9, 22),
-            source = "Semtech SX1261/2 datasheet Rev 2.2 §13.4.4 SetTxParams, -9..+22 dBm on the SX1262 PA",
-            help = "Transmit power."
-        ),
-        field!(
-            6,
-            "radio_preamble",
-            "Radio",
-            "Preamble",
-            U16,
-            8,
-            "symbols",
-            limits = (6, 1024),
-            source = "Semtech SX1261/2 datasheet Rev 2.2 §13.4.6 SetPacketParams (chip allows 1..65535)",
-            help = "Length of the lead-in before each packet. Must match the ground station."
-        ),
-        field!(
-            7,
-            "radio_sync_word",
-            "Radio",
-            "Sync word",
-            U16,
-            0x1424,
-            "",
-            choices = &[0x1424, 0x3444],
-            labels = &[(0x1424, "0x1424 (private)"), (0x3444, "0x3444 (public / LoRaWAN)")],
-            source = "Semtech SX1261/2 datasheet Rev 2.2 §13.4.7, LoRa sync word register 0x0740",
-            help = "Network ID. Must match the ground station."
-        ),
-        field!(
-            8,
-            "hb_self_test_ms",
-            "Radio",
-            "Heartbeat in self-test",
-            U16,
-            1000,
-            "ms",
-            limits = (100, 60_000),
-            source = "#137: 1-2 Hz during self-test",
-            help = "How often the board radios its status during self-test. Saved, but the firmware sends nothing during self-test yet."
-        ),
-        field!(
-            9,
-            "hb_idle_ms",
-            "Radio",
-            "Heartbeat in idle",
-            U16,
-            10_000,
-            "ms",
-            limits = (1000, 60_000),
-            source = "#137: roughly every ten seconds in idle; at least 1 s (Idle sleeps in whole seconds, firmware src/app/fc_config.c)",
-            help = "How often the board radios its status while idle on the pad."
-        ),
-        field!(
-            10,
-            "hb_flight_ms",
-            "Radio",
-            "Heartbeat armed / in flight",
-            U16,
-            500,
-            "ms",
-            limits = (500, 60_000),
-            source = "firmware src/app/telemetry_task.c: a 57-byte telemetry frame is ~350 ms on air at SF9/125 kHz, and the radio needs a gap to hear an Un-arm",
-            help = "How often the armed board radios its latest sensor readings (telemetry)."
-        ),
-        // ---- GNSS (MAX-M10S)
-        field!(
-            11,
-            "gnss_rate_ms",
-            "GNSS",
-            "Navigation rate",
-            U16,
-            100,
-            "ms",
-            choices = &[100, 125, 200, 250, 500, 1000],
-            labels = &[(100, "10 Hz"), (125, "8 Hz"), (200, "5 Hz"), (250, "4 Hz"), (500, "2 Hz"), (1000, "1 Hz")],
-            source = "MAX-M10S datasheet UBX-20035208 p.4: up to 10 Hz (app/gnss_core.h)",
-            help = "How often the GNSS reports a position."
-        ),
-        field!(
-            12,
-            "gnss_dyn_model",
-            "GNSS",
-            "Dynamic model",
-            U8,
-            8,
-            "",
-            choices = &[0, 2, 3, 4, 5, 6, 7, 8],
-            labels = &[
-                (0, "Portable"),
-                (2, "Stationary"),
-                (3, "Pedestrian"),
-                (4, "Automotive"),
-                (5, "Sea"),
-                (6, "Airborne <1g"),
-                (7, "Airborne <2g"),
-                (8, "Airborne <4g")
-            ],
-            source = "u-blox M10 interface description, CFG-NAVSPG-DYNMODEL",
-            help = "The motion the GNSS receiver expects. Airborne suits a rocket."
-        ),
-        field!(
-            13,
-            "gnss_constellations",
-            "GNSS",
-            "Constellations",
-            U8,
-            GNSS_GPS | GNSS_SBAS | GNSS_GALILEO | GNSS_BEIDOU | GNSS_QZSS,
-            "",
-            limits = (0x1F, 0x1F),
-            source = "u-blox M10 interface description, CFG-SIGNAL-*_ENA; the module's default, which the firmware does not change yet (firmware src/app/fc_config.c)",
-            help = "Which satellite systems to track. Fixed at the module's default until the firmware sends CFG-SIGNAL."
-        ),
-        // ---- IMU (ISM330DHCX)
-        field!(
-            14,
-            "imu_odr_hz",
-            "IMU",
-            "Output data rate",
-            U16,
-            833,
-            "Hz",
-            choices = &[26, 52, 104, 208, 416, 833],
-            source = "ST ISM330DHCX datasheet DS13012 Rev 7 p.49 Table 43 (ODR_XL) / p.50 Table 46 (ODR_G); up to 833 Hz, the rate the sensor task and eMMC log are tested at (firmware src/app/fc_config.c)",
-            help = "IMU sample rate, for both accel and gyro."
-        ),
-        field!(
-            15,
-            "imu_accel_fs_g",
-            "IMU",
-            "Accel range",
-            U8,
-            16,
-            "g",
-            choices = &[2, 4, 8, 16],
-            labels = &[(2, "±2 g"), (4, "±4 g"), (8, "±8 g"), (16, "±16 g")],
-            source = "ST ISM330DHCX datasheet DS13012 Rev 7 p.49 Table 42 (FS_XL); sensitivity Table 2",
-            help = "Largest acceleration the IMU can read. Higher range, coarser steps."
-        ),
-        field!(
-            16,
-            "imu_gyro_fs_dps",
-            "IMU",
-            "Gyro range",
-            U16,
-            4000,
-            "dps",
-            choices = &[125, 250, 500, 1000, 2000, 4000],
-            labels =
-                &[(125, "±125 dps"), (250, "±250 dps"), (500, "±500 dps"), (1000, "±1000 dps"), (2000, "±2000 dps"), (4000, "±4000 dps")],
-            source = "ST ISM330DHCX datasheet DS13012 Rev 7 p.50 Table 45 (FS_G, FS_125, FS_4000); sensitivity Table 2",
-            help = "Largest rotation rate the IMU can read. Higher range, coarser steps."
-        ),
-        // ---- high-g accelerometer (H3LIS100DL)
-        field!(
-            17,
-            "highg_odr_hz",
-            "High-g",
-            "Output data rate",
-            U16,
-            400,
-            "Hz",
-            choices = &[50, 100, 400],
-            source = "ST H3LIS100DL datasheet DocID027504 Rev 2 p.26, CTRL_REG1 DR bits: normal mode 50/100/400 Hz (DR=11 not allowed)",
-            help = "High-g accelerometer sample rate."
-        ),
-        // ---- barometer (MS5611)
-        field!(
-            18,
-            "baro_osr",
-            "Barometer",
-            "Oversampling",
-            U16,
-            4096,
-            "",
-            choices = &[256, 512, 1024, 2048, 4096],
-            labels =
-                &[(256, "256 (0.6 ms)"), (512, "512 (1.2 ms)"), (1024, "1024 (2.3 ms)"), (2048, "2048 (4.5 ms)"), (4096, "4096 (9.0 ms)")],
-            source = "TE MS5611-01BA03 datasheet p.3 (max conversion time per OSR)",
-            help = "Barometer oversampling. Higher is less noise but slower."
-        ),
-        // ---- what this board is
-        field!(
-            19,
-            "role",
-            "Board",
-            "Role",
-            U8,
-            0,
-            "",
-            choices = &[0, 1],
-            labels = &[(0, "Transmitter (flight computer)"), (1, "Receiver (ground station)")],
-            source = "firmware src/app/fc_config.h FC_ROLE_*: read at boot",
-            help = "What this board runs. Save, then reboot the board for a change to take effect."
-        ),
-    ]
-}
+static FIELDS: [Field; N] = [
+    // ---- LoRa radio (SX1262)
+    Field::new(1, "radio_freq_hz", "Radio", "Frequency", Ty::U32, 915_000_000, "Hz")
+        .limits(902_000_000, 928_000_000)
+        .source("Semtech SX1261/2 datasheet Rev 2.2 (150-960 MHz chip range); limits are the US amateur 33 cm band, 47 CFR 97.301")
+        .help("Carrier frequency, anywhere in the 33 cm ham band. The ground station must match."),
+    Field::new(2, "radio_sf", "Radio", "Spreading factor", Ty::U8, 9, "")
+        .choices(&[7, 8, 9, 10, 11, 12])
+        .labels(&[(7, "SF7"), (8, "SF8"), (9, "SF9"), (10, "SF10"), (11, "SF11"), (12, "SF12")])
+        .source("Semtech SX1261/2 datasheet Rev 2.2 §6.1.1.1 (chip: SF5-SF12); SF7-12 is what the firmware's time on air covers (firmware src/app/fc_config.c)")
+        .help("Higher is longer range but slower."),
+    Field::new(3, "radio_bw_hz", "Radio", "Bandwidth", Ty::U32, 125_000, "Hz")
+        .choices(&[125_000, 250_000, 500_000])
+        .labels(&[(125_000, "125 kHz"), (250_000, "250 kHz"), (500_000, "500 kHz")])
+        .source("Semtech SX1261/2 datasheet Rev 2.2 §13.4.5 SetModulationParams (chip: 7.8-500 kHz); 125/250/500 kHz is what the firmware's time on air covers (firmware src/app/fc_config.c)")
+        .help("Narrower is longer range but slower."),
+    Field::new(4, "radio_cr", "Radio", "Coding rate", Ty::U8, 5, "")
+        .choices(&[5, 6, 7, 8])
+        .labels(&[(5, "4/5"), (6, "4/6"), (7, "4/7"), (8, "4/8")])
+        .source("Semtech SX1261/2 datasheet Rev 2.2 §13.4.5, CR 4/5..4/8")
+        .help("Extra error correction. Higher is more robust but slower."),
+    Field::new(5, "radio_tx_dbm", "Radio", "TX power", Ty::I8, 22, "dBm")
+        .limits(-9, 22)
+        .source("Semtech SX1261/2 datasheet Rev 2.2 §13.4.4 SetTxParams, -9..+22 dBm on the SX1262 PA")
+        .help("Transmit power."),
+    Field::new(6, "radio_preamble", "Radio", "Preamble", Ty::U16, 8, "symbols")
+        .limits(6, 1024)
+        .source("Semtech SX1261/2 datasheet Rev 2.2 §13.4.6 SetPacketParams (chip allows 1..65535)")
+        .help("Length of the lead-in before each packet. Must match the ground station."),
+    Field::new(7, "radio_sync_word", "Radio", "Sync word", Ty::U16, 0x1424, "")
+        .choices(&[0x1424, 0x3444])
+        .labels(&[(0x1424, "0x1424 (private)"), (0x3444, "0x3444 (public / LoRaWAN)")])
+        .source("Semtech SX1261/2 datasheet Rev 2.2 §13.4.7, LoRa sync word register 0x0740")
+        .help("Network ID. Must match the ground station."),
+    Field::new(8, "hb_self_test_ms", "Radio", "Heartbeat in self-test", Ty::U16, 1000, "ms")
+        .limits(100, 60_000)
+        .source("#137: 1-2 Hz during self-test")
+        .help("How often the board radios its status during self-test. Saved, but the firmware sends nothing during self-test yet."),
+    Field::new(9, "hb_idle_ms", "Radio", "Heartbeat in idle", Ty::U16, 10_000, "ms")
+        .limits(1000, 60_000)
+        .source("#137: roughly every ten seconds in idle; at least 1 s (Idle sleeps in whole seconds, firmware src/app/fc_config.c)")
+        .help("How often the board radios its status while idle on the pad."),
+    Field::new(10, "hb_flight_ms", "Radio", "Heartbeat armed / in flight", Ty::U16, 500, "ms")
+        .limits(500, 60_000)
+        .source("firmware src/app/telemetry_task.c: a 57-byte telemetry frame is ~350 ms on air at SF9/125 kHz, and the radio needs a gap to hear an Un-arm")
+        .help("How often the armed board radios its latest sensor readings (telemetry)."),
+    // ---- GNSS (MAX-M10S)
+    Field::new(11, "gnss_rate_ms", "GNSS", "Navigation rate", Ty::U16, 100, "ms")
+        .choices(&[100, 125, 200, 250, 500, 1000])
+        .labels(&[(100, "10 Hz"), (125, "8 Hz"), (200, "5 Hz"), (250, "4 Hz"), (500, "2 Hz"), (1000, "1 Hz")])
+        .source("MAX-M10S datasheet UBX-20035208 p.4: up to 10 Hz (app/gnss_core.h)")
+        .help("How often the GNSS reports a position."),
+    Field::new(12, "gnss_dyn_model", "GNSS", "Dynamic model", Ty::U8, 8, "")
+        .choices(&[0, 2, 3, 4, 5, 6, 7, 8])
+        .labels(&[
+            (0, "Portable"),
+            (2, "Stationary"),
+            (3, "Pedestrian"),
+            (4, "Automotive"),
+            (5, "Sea"),
+            (6, "Airborne <1g"),
+            (7, "Airborne <2g"),
+            (8, "Airborne <4g"),
+        ])
+        .source("u-blox M10 interface description, CFG-NAVSPG-DYNMODEL")
+        .help("The motion the GNSS receiver expects. Airborne suits a rocket."),
+    Field::new(13, "gnss_constellations", "GNSS", "Constellations", Ty::U8, GNSS_GPS | GNSS_SBAS | GNSS_GALILEO | GNSS_BEIDOU | GNSS_QZSS, "")
+        .limits(0x1F, 0x1F)
+        .source("u-blox M10 interface description, CFG-SIGNAL-*_ENA; the module's default, which the firmware does not change yet (firmware src/app/fc_config.c)")
+        .help("Which satellite systems to track. Fixed at the module's default until the firmware sends CFG-SIGNAL."),
+    // ---- IMU (ISM330DHCX)
+    Field::new(14, "imu_odr_hz", "IMU", "Output data rate", Ty::U16, 833, "Hz")
+        .choices(&[26, 52, 104, 208, 416, 833])
+        .source("ST ISM330DHCX datasheet DS13012 Rev 7 p.49 Table 43 (ODR_XL) / p.50 Table 46 (ODR_G); up to 833 Hz, the rate the sensor task and eMMC log are tested at (firmware src/app/fc_config.c)")
+        .help("IMU sample rate, for both accel and gyro."),
+    Field::new(15, "imu_accel_fs_g", "IMU", "Accel range", Ty::U8, 16, "g")
+        .choices(&[2, 4, 8, 16])
+        .labels(&[(2, "±2 g"), (4, "±4 g"), (8, "±8 g"), (16, "±16 g")])
+        .source("ST ISM330DHCX datasheet DS13012 Rev 7 p.49 Table 42 (FS_XL); sensitivity Table 2")
+        .help("Largest acceleration the IMU can read. Higher range, coarser steps."),
+    Field::new(16, "imu_gyro_fs_dps", "IMU", "Gyro range", Ty::U16, 4000, "dps")
+        .choices(&[125, 250, 500, 1000, 2000, 4000])
+        .labels(&[(125, "±125 dps"), (250, "±250 dps"), (500, "±500 dps"), (1000, "±1000 dps"), (2000, "±2000 dps"), (4000, "±4000 dps")])
+        .source("ST ISM330DHCX datasheet DS13012 Rev 7 p.50 Table 45 (FS_G, FS_125, FS_4000); sensitivity Table 2")
+        .help("Largest rotation rate the IMU can read. Higher range, coarser steps."),
+    // ---- high-g accelerometer (H3LIS100DL)
+    Field::new(17, "highg_odr_hz", "High-g", "Output data rate", Ty::U16, 400, "Hz")
+        .choices(&[50, 100, 400])
+        .source("ST H3LIS100DL datasheet DocID027504 Rev 2 p.26, CTRL_REG1 DR bits: normal mode 50/100/400 Hz (DR=11 not allowed)")
+        .help("High-g accelerometer sample rate."),
+    // ---- barometer (MS5611)
+    Field::new(18, "baro_osr", "Barometer", "Oversampling", Ty::U16, 4096, "")
+        .choices(&[256, 512, 1024, 2048, 4096])
+        .labels(&[(256, "256 (0.6 ms)"), (512, "512 (1.2 ms)"), (1024, "1024 (2.3 ms)"), (2048, "2048 (4.5 ms)"), (4096, "4096 (9.0 ms)")])
+        .source("TE MS5611-01BA03 datasheet p.3 (max conversion time per OSR)")
+        .help("Barometer oversampling. Higher is less noise but slower."),
+    // ---- what this board is
+    Field::new(19, "role", "Board", "Role", Ty::U8, 0, "")
+        .choices(&[0, 1])
+        .labels(&[(0, "Transmitter (flight computer)"), (1, "Receiver (ground station)")])
+        .source("firmware src/app/fc_config.h FC_ROLE_*: read at boot")
+        .help("What this board runs. Save, then reboot the board for a change to take effect."),
+];
 
 pub const GROUPS: [&str; 6] = ["Radio", "GNSS", "IMU", "High-g", "Barometer", "Board"];
 
@@ -407,10 +255,6 @@ pub fn by_key(key: &str) -> &'static Field {
     &fields()[index(key)]
 }
 
-pub fn by_id(id: u16) -> Option<&'static Field> {
-    fields().iter().find(|f| f.id == id)
-}
-
 /// One value per field, in `fields()` order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Values(pub [i64; N]);
@@ -425,6 +269,13 @@ impl Index<&str> for Values {
 impl IndexMut<&str> for Values {
     fn index_mut(&mut self, key: &str) -> &mut i64 {
         &mut self.0[index(key)]
+    }
+}
+
+impl Default for Values {
+    /// The firmware's defaults.
+    fn default() -> Self {
+        defaults()
     }
 }
 
@@ -454,11 +305,6 @@ impl Values {
 
 pub fn defaults() -> Values {
     Values(core::array::from_fn(|i| fields()[i].default))
-}
-
-/// IEEE CRC-32, the one the eMMC log uses (emmc_log_crc32).
-pub fn crc32(data: &[u8]) -> u32 {
-    crc32fast::hash(data)
 }
 
 /// The blob. Values that do not fit their field's type are an error: they would

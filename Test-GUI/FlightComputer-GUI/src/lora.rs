@@ -22,7 +22,6 @@ pub struct LinkFigures {
     pub time_on_air_ms: f64,
     pub bitrate_bps: f64,
     pub sensitivity_dbm: f64,
-    pub max_packets_per_s: f64,
 }
 
 fn symbol_ms(sf: i64, bw_hz: i64) -> f64 {
@@ -50,14 +49,12 @@ pub fn time_on_air_ms(sf: i64, bw_hz: i64, cr: i64, preamble: i64, payload: i64)
 
 pub fn figures(sf: i64, bw_hz: i64, cr: i64, preamble: i64, payload: i64) -> LinkFigures {
     let tsym = symbol_ms(sf, bw_hz);
-    let toa = time_on_air_ms(sf, bw_hz, cr, preamble, payload);
     LinkFigures {
         symbol_ms: tsym,
         ldro: tsym >= LDRO_SYMBOL_MS,
-        time_on_air_ms: toa,
+        time_on_air_ms: time_on_air_ms(sf, bw_hz, cr, preamble, payload),
         bitrate_bps: sf as f64 * (4.0 / cr as f64) * bw_hz as f64 / (1u64 << sf) as f64,
         sensitivity_dbm: -174.0 + 10.0 * (bw_hz as f64).log10() + NOISE_FIGURE_DB + snr_limit_db(sf),
-        max_packets_per_s: 1000.0 / toa,
     }
 }
 

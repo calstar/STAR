@@ -252,7 +252,8 @@ impl BlockWriter {
         Self { epoch, blocks: Vec::new(), session: 0, buf: Vec::new() }
     }
 
-    fn seal(&mut self) {
+    /// Seal the block being filled, if it holds anything.
+    pub fn flush(&mut self) {
         if self.buf.is_empty() {
             return;
         }
@@ -271,21 +272,17 @@ impl BlockWriter {
     }
 
     pub fn start_session(&mut self, session: u32) {
-        self.seal();
+        self.flush();
         self.session = session;
     }
 
     pub fn append(&mut self, t: u8, t_ms: u32, d: &[u8]) {
         if self.buf.len() + RECORD_HEADER + d.len() > PAYLOAD {
-            self.seal();
+            self.flush();
         }
         self.buf.extend([t, d.len() as u8]);
         self.buf.extend_from_slice(&t_ms.to_le_bytes());
         self.buf.extend_from_slice(d);
-    }
-
-    pub fn flush(&mut self) {
-        self.seal();
     }
 
     pub fn indexed(&self) -> impl Iterator<Item = (u32, &[u8])> {

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::format::{fmt_bytes, fmt_duration, now_utc_iso, utc, utc_text, Tone};
-use super::{Purpose, Shared};
+use super::{payload_of, Purpose, Shared};
 use crate::config as cfg;
 use crate::emmc::{self, Session};
 use crate::protocol::{self as p, msg, Frame, SessionEntry};
@@ -59,12 +59,12 @@ pub fn flight_title(e: &SessionEntry) -> String {
     format!("{when} flight {}", e.session)
 }
 
-/// session -> folder, for flights already downloaded from this board and card epoch.
 /// The cards a board logs to, by LOG_SELECT number.
 pub const CARDS: [&str; 2] = ["eMMC", "SD NAND"];
 /// The same cards as the CSV `source` column names them.
 pub const CARD_SOURCES: [&str; 2] = ["emmc", "sdnand"];
 
+/// session -> folder, for flights already downloaded from this board and card epoch.
 pub fn find_downloaded(root: &Path, uid: &str, card: u8, epoch: u32) -> HashMap<u32, PathBuf> {
     let mut out = HashMap::new();
     let Ok(dir) = std::fs::read_dir(root) else { return out };
@@ -375,9 +375,7 @@ impl FlightsState {
     pub fn on_reply(&mut self, sh: &mut Shared, purpose: Purpose, res: Result<Frame, String>) {
         match purpose {
             Purpose::LogInfo { gen } if gen == self.gen => {
-                match res
-                    .and_then(|fr| if fr.ty == msg::LOG_INFO_REPLY { p::LogInfo::unpack(&fr.payload) } else { Err(describe_refusal(&fr)) })
-                {
+                match payload_of(res, msg::LOG_INFO_REPLY).and_then(|pl| p::LogInfo::unpack(&pl)) {
                     Ok(li) => {
                         self.log_info = Some(li);
                         self.paging.clear();
@@ -387,7 +385,7 @@ impl FlightsState {
                 }
             }
             Purpose::LogSessions { gen } if gen == self.gen => {
-                match res.and_then(|fr| if fr.ty == msg::SESSIONS { p::unpack_sessions(&fr.payload) } else { Err(describe_refusal(&fr)) }) {
+                match payload_of(res, msg::SESSIONS).and_then(|pl| p::unpack_sessions(&pl)) {
                     Ok((total, got)) => {
                         let more = !got.is_empty();
                         self.paging.extend(got);
@@ -410,27 +408,14 @@ impl FlightsState {
                 }
             }
             Purpose::LogTest => {
-                match res.and_then(
-                    |fr| {
-                        if fr.ty == msg::LOG_TEST_REPLY {
-                            p::LogTest::unpack(&fr.payload)
-                        } else {
-                            Err(describe_refusal(&fr))
-                        }
-                    },
-                ) {
-                    Ok(t) => {
-                        let name = CARDS[self.card as usize];
-                        self.card_check = t.describe().replacen("eMMC", name, 1);
-                        if !t.passed() {
-                            sh.warn(&format!("{name} check"), self.card_check.clone());
-                        }
-                    }
-                    Err(e) => {
-                        let name = CARDS[self.card as usize];
-                        self.card_check = format!("{name} check not run: {e}");
-                        sh.warn(&format!("{name} check"), self.card_check.clone());
-                    }
+                let name = CARDS[self.card as usize];
+                let t = payload_of(res, msg::LOG_TEST_REPLY).and_then(|pl| p::LogTest::unpack(&pl));
+                self.card_check = match &t {
+                    Ok(t) => t.describe().replacen("eMMC", name, 1),
+                    Err(e) => format!("{name} check not run: {e}"),
+                };
+                if !t.is_ok_and(|t| t.passed()) {
+                    sh.warn(&format!("{name} check"), self.card_check.clone());
                 }
             }
             Purpose::LogSelect => {
@@ -445,9 +430,8 @@ impl FlightsState {
                 }
             }
             Purpose::LogAbort => {}
-            Purpose::LogWipe => match res.and_then(|fr| p::Ack::unpack(&fr.payload)) {
-                Ok(a) if a.ok() => self.refresh(sh),
-                Ok(a) => sh.warn("Wipe card", format!("The board did not wipe the card: {}", a.describe())),
+            Purpose::LogWipe => match res.and_then(|fr| p::Ack::unpack(&fr.payload)?.check()) {
+                Ok(()) => self.refresh(sh),
                 Err(e) => sh.warn("Wipe card", format!("The board did not wipe the card: {e}")),
             },
             _ => unreachable!("not a flights purpose"),
@@ -572,7 +556,6 @@ impl FlightsState {
         sh.client.request_with_timeout(msg::LOG_WIPE, &p::WIPE_MAGIC.to_le_bytes(), Purpose::LogWipe, LOG_TIMEOUT);
     }
 
-    /// LOG_TEST: write one chunk to the gap below the log and read it back.
     pub fn select_card(&mut self, sh: &mut Shared, card: u8) {
         if (card as usize) >= CARDS.len() || card == self.card || self.busy() {
             return;
@@ -586,6 +569,7 @@ impl FlightsState {
         }
     }
 
+    /// LOG_TEST: write one chunk to the gap below the log and read it back.
     pub fn check_card(&mut self, sh: &mut Shared) {
         if !sh.client.is_ready() || self.busy() {
             return sh.warn("eMMC check", "Not run: the board is not connected, or a download is running.");
@@ -653,14 +637,6 @@ impl FlightsState {
             cards: CARDS.iter().map(|c| c.to_string()).collect(),
             card_check: self.card_check.clone(),
         }
-    }
-}
-
-fn describe_refusal(fr: &Frame) -> String {
-    if fr.ty == msg::ACK {
-        p::Ack::unpack(&fr.payload).map(|a| a.describe()).unwrap_or_else(|e| e)
-    } else {
-        format!("unexpected reply 0x{:02X}", fr.ty)
     }
 }
 
