@@ -1297,6 +1297,10 @@ export const listRuns = (stand?: { id: string; owner?: string | null } | null) =
 };
 export const getRun = (id: string, owner?: string | null) =>
   json<RunRecord>(`/api/twin/runs/${encodeURIComponent(id)}${owner ? `?${ownerQ(owner)}` : ''}`);
+export const deleteRun = (id: string, owner?: string | null) =>
+  json<{ deleted: string }>(`/api/twin/runs/${encodeURIComponent(id)}${owner ? `?${ownerQ(owner)}` : ''}`, {
+    method: 'DELETE',
+  });
 export const diffRuns = (a: RunSummary, b: RunSummary) =>
   json<RunDiff>(
     `/api/twin/runs/diff?a=${a.id}&b=${b.id}&owner_a=${encodeURIComponent(a.owner)}&owner_b=${encodeURIComponent(b.owner)}`,

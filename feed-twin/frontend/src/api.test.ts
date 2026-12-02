@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { fixed } from './api';
+import { describe, expect, it, vi } from 'vitest';
+import { deleteRun, fixed } from './api';
 
 describe('a number on the screen', () => {
   it('reads with its places and thousands grouped, and a vented zero as 0', () => {
@@ -13,5 +13,15 @@ describe('a number on the screen', () => {
     expect(fixed(NaN, 0)).toBe('–');
     expect(fixed(Infinity, 3)).toBe('–');
     expect(fixed(undefined as unknown as number, 0)).toBe('–');
+  });
+});
+
+describe('deleting a run', () => {
+  it('sends DELETE for that run with its owner encoded', async () => {
+    const f = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ deleted: 'r 1' }) });
+    vi.stubGlobal('fetch', f);
+    await deleteRun('r 1', 'a@b.c');
+    vi.unstubAllGlobals();
+    expect(f).toHaveBeenCalledWith('/api/twin/runs/r%201?owner=a%40b.c', { method: 'DELETE' });
   });
 });
