@@ -54,11 +54,7 @@ struct SwitchCard: View {
                 Text(linkText(stale: stale)).font(.footnote).foregroundStyle(down ? Palette.warn : Palette.dim)
             }
 
-            HStack {
-                pill(s, live: live)
-                Spacer()
-                loadToggle(s)
-            }
+            pill(s, live: live)
 
             verdictBox(s)
 
@@ -104,22 +100,7 @@ struct SwitchCard: View {
             .foregroundStyle(s == nil ? Palette.dim : .white)
     }
 
-    /// Read-only indicator drawn as a toggle: green/right = output live, red/left = not.
-    private func loadToggle(_ s: SwitchStatus?) -> some View {
-        let (text, state) = loadIndicator(s)
-        return HStack(spacing: 10) {
-            Text(text).font(.subheadline)
-            ZStack(alignment: state == .yes ? .trailing : state == .no ? .leading : .center) {
-                Capsule().fill(state == .yes ? Palette.on : state == .no ? Palette.bad : Palette.line)
-                Circle().fill(state == .unknown ? Palette.dim : .white).padding(3)
-            }
-            .frame(width: 50, height: 28)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text)
-    }
-
-    /// Only speaks up for problems; the toggle covers the rest.
+    /// Only speaks up for problems; the ARMED/DISARMED pill covers the rest.
     @ViewBuilder
     private func verdictBox(_ s: SwitchStatus?) -> some View {
         if let err = device.statusError {
