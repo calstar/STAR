@@ -3724,8 +3724,6 @@ async def command_session(
     the setup, or skip a load's chilldown (``skip_chill``)."""
     session = _session(session_id)
     settings = dict(body or {})
-    _remember(session_id, session, {"command": settings})
-
     # Read before anything is done: a command that cannot be read is refused
     # whole, and the stand is as it was.
     asked = (
@@ -3761,6 +3759,60 @@ async def command_session(
         release = "" if wanted in ("", "*") else _operated(session, wanted)
     had = session.setup
 
+    hookup = session.hookup
+    aliases = settings.get("aliases")
+    if isinstance(aliases, Mapping):
+        # Names only: the running stand takes them without reopening.
+        # (A session with no hookup drives the dome the old way; an empty
+        # hookup would stop that, so it has nowhere to keep names.)
+        if hookup is None:
+            raise HTTPException(
+                status_code=409, detail="This stand has no hookup to name things in."
+            )
+        named = Hookup.from_dict({"aliases": aliases}).aliases
+        hookup = replace(hookup, aliases=named)
+    names = settings.get("names")
+    if isinstance(names, Mapping):
+        # The console's names, live: aliases, and the DAQ box when only what
+        # its connectors are called changed. A name a table row goes by is
+        # wiring -- renaming a valve's connector moves it off its row -- so
+        # that needs a fresh stand, and is refused here rather than half done.
+        if hookup is None:
+            raise HTTPException(
+                status_code=409, detail="This stand has no hookup to name things in."
+            )
+        try:
+            fresh = Hookup.from_dict(
+                {
+                    "aliases": names.get("aliases") or {},
+                    "channels": names.get("channels"),
+                }
+            )
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Names without connectors leave the box as it is.
+        channels = fresh.channels if "channels" in names else hookup.channels
+        if channels is not None and hookup.channels is not None:
+            here = {n.id for n in session.model.diagram.nodes}
+            channels = tuple(c for c in channels if c.symbol in here)
+        renamed = replace(
+            hookup,
+            aliases=fresh.aliases,
+            channels=channels if hookup.channels is not None else None,
+        )
+        before = {(c.board, c.slot, c.symbol) for c in hookup.channels or ()}
+        after = {(c.board, c.slot, c.symbol) for c in renamed.channels or ()}
+        rebound = hookup_binding(session.model, session.machine, renamed).to_symbol
+        if before != after or dict(rebound) != dict(session.binding.to_symbol):
+            raise HTTPException(
+                status_code=409,
+                detail="That changes what a state-table row drives; save it to "
+                "restart the stand wired the new way.",
+            )
+        hookup = renamed
+    skip = settings.get("skip_chill")
+    if skip and skip is not True and str(skip) not in session.tanks:
+        raise HTTPException(status_code=404, detail=f"no tank {str(skip)!r}")
     if session.tripped and "state" in settings:
         raise HTTPException(status_code=409, detail=session.tripped)
     if "state" in settings:
@@ -3777,6 +3829,9 @@ async def command_session(
         # regulator-ullage loop is too stiff for real time now simply runs
         # slower than the wall clock, and the panel says by how much; that is
         # honest and it is never a frozen screen.
+    # Everything that can refuse has; only now is the command the stand's.
+    _remember(session_id, session, {"command": settings})
+    session.hookup = hookup
     if turned is not None:
         found, value = turned
         if found.id == DOME:
@@ -3785,56 +3840,6 @@ async def command_session(
             session.setup = _setup({"copv_target": value}, session.setup)
         else:
             session.knobs[found.id] = value
-    aliases = settings.get("aliases")
-    if isinstance(aliases, Mapping):
-        # Names only: the running stand takes them without reopening.
-        # (A session with no hookup drives the dome the old way; an empty
-        # hookup would stop that, so it has nowhere to keep names.)
-        if session.hookup is None:
-            raise HTTPException(
-                status_code=409, detail="This stand has no hookup to name things in."
-            )
-        named = Hookup.from_dict({"aliases": aliases}).aliases
-        session.hookup = replace(session.hookup, aliases=named)
-    names = settings.get("names")
-    if isinstance(names, Mapping):
-        # The console's names, live: aliases, and the DAQ box when only what
-        # its connectors are called changed. A name a table row goes by is
-        # wiring -- renaming a valve's connector moves it off its row -- so
-        # that needs a fresh stand, and is refused here rather than half done.
-        if session.hookup is None:
-            raise HTTPException(
-                status_code=409, detail="This stand has no hookup to name things in."
-            )
-        try:
-            fresh = Hookup.from_dict(
-                {
-                    "aliases": names.get("aliases") or {},
-                    "channels": names.get("channels"),
-                }
-            )
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        # Names without connectors leave the box as it is.
-        channels = fresh.channels if "channels" in names else session.hookup.channels
-        if channels is not None and session.hookup.channels is not None:
-            here = {n.id for n in session.model.diagram.nodes}
-            channels = tuple(c for c in channels if c.symbol in here)
-        renamed = replace(
-            session.hookup,
-            aliases=fresh.aliases,
-            channels=channels if session.hookup.channels is not None else None,
-        )
-        before = {(c.board, c.slot, c.symbol) for c in session.hookup.channels or ()}
-        after = {(c.board, c.slot, c.symbol) for c in renamed.channels or ()}
-        rebound = hookup_binding(session.model, session.machine, renamed).to_symbol
-        if before != after or dict(rebound) != dict(session.binding.to_symbol):
-            raise HTTPException(
-                status_code=409,
-                detail="That changes what a state-table row drives; save it to "
-                "restart the stand wired the new way.",
-            )
-        session.hookup = renamed
     if valve is not None:
         try:
             session.set_valve(valve, bool(settings.get("open")))
@@ -3842,7 +3847,6 @@ async def command_session(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     if release is not None:
         session.release(release)
-    skip = settings.get("skip_chill")
     if skip:
         # True: every vehicle tank still chilling; a tank id: that one.
         try:
