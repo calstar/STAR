@@ -83,17 +83,27 @@ static void ack(uint8_t for_type, uint8_t seq, uint8_t result,
     (void)send(ACK, seq, p, sizeof p, false);
 }
 
-static void put32(uint8_t* p, uint32_t v) {
-    memcpy(p, &v, 4); /* little-endian */
+static void put_u16(uint8_t* p, uint16_t v) {
+    memcpy(p, &v, 2); /* little-endian */
+}
+
+static void put_u32(uint8_t* p, uint32_t v) {
+    memcpy(p, &v, 4);
+}
+
+static uint32_t get_u32(const uint8_t* p) {
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
 }
 
 static void send_info(uint8_t seq) {
     /* protocol 1, config version and size, uptime, UID, fw_git, build 0 */
     uint8_t p[40] = {1, FC_CONFIG_VERSION, FC_CONFIG_SIZE, 0};
-    put32(p + 4, osKernelGetTickCount());
-    put32(p + 8, HAL_GetUIDw0());
-    put32(p + 12, HAL_GetUIDw1());
-    put32(p + 16, HAL_GetUIDw2());
+    put_u32(p + 4, osKernelGetTickCount());
+    put_u32(p + 8, HAL_GetUIDw0());
+    put_u32(p + 12, HAL_GetUIDw1());
+    put_u32(p + 16, HAL_GetUIDw2());
     memcpy(p + 20, "usb-link", 8);
     (void)send(INFO, seq, p, sizeof p, false);
 }
@@ -166,45 +176,27 @@ static void handle_config(uint8_t type, uint8_t seq, const uint8_t* p,
     }
 }
 
-static void put_u32(uint8_t* p, uint32_t v) {
-    memcpy(p, &v, 4); /* little-endian */
-}
-
-static uint32_t get_u32(const uint8_t* p) {
-    uint32_t v;
-    memcpy(&v, p, 4);
-    return v;
-}
-
 /* The flight log, read back (PROTOCOL.md section 6). Not while recording:
- * the reads run in the writer task, between its chunk writes. */
-/* The two flight logs, same API: LOG_SELECT picks the one the other LOG_*
- * commands use (eMMC until told otherwise). */
-typedef struct {
-    emmc_log_t* (*log)(void);
-    emmc_status_t (*open)(void);
-    emmc_status_t (*sessions)(uint32_t start, emmc_log_session_t* out,
-                              uint32_t max, uint32_t* n, uint32_t* total);
-    emmc_status_t (*read)(uint32_t k, uint8_t out[EMMC_BLOCK_SIZE]);
-    emmc_status_t (*wipe)(void);
-    emmc_status_t (*check)(uint32_t seed, emmc_log_check_t* out,
-                           uint32_t* elapsed_ms);
-} store_t;
+ * the reads run in the writer task, between its chunk writes. The two
+ * flight logs, same API: LOG_SELECT picks the one the other LOG_* commands
+ * use (eMMC until told otherwise). */
+static bool on_nand;
 
-static const store_t stores[2] = {
-    {emmc_stm32_log, emmc_stm32_open, emmc_stm32_sessions, emmc_stm32_read,
-     emmc_stm32_wipe, emmc_stm32_check},
-    {nand_stm32_log, nand_stm32_open, nand_stm32_sessions, nand_stm32_read,
-     nand_stm32_wipe, nand_stm32_check},
-};
-static const store_t* store = &stores[0];
+static emmc_writer_t* store(void) {
+    return on_nand ? nand_stm32_writer() : emmc_stm32_writer();
+}
+
+/* The LOG_READ in progress ends: ACK it. */
+static void end_read(uint8_t result, uint16_t detail) {
+    reading.active = false;
+    ack(LOG_READ, reading.seq, result, detail);
+}
 
 static void handle_log(uint8_t type, uint8_t seq, const uint8_t* p,
                        size_t len) {
     if (type == LOG_ABORT) {
         if (reading.active) {
-            reading.active = false;
-            ack(LOG_READ, reading.seq, OK, 1); /* the read ends: aborted */
+            end_read(OK, 1); /* aborted */
         }
         ack(type, seq, OK, 0);
         return;
@@ -223,7 +215,7 @@ static void handle_log(uint8_t type, uint8_t seq, const uint8_t* p,
         } else if (p[0] > 1U) {
             ack(type, seq, BAD_VALUE, p[0]);
         } else {
-            store = &stores[p[0]];
+            on_nand = p[0] == 1U;
             ack(type, seq, OK, 0);
         }
         return;
@@ -232,7 +224,7 @@ static void handle_log(uint8_t type, uint8_t seq, const uint8_t* p,
         emmc_status_t st;
         if (len != 4 || get_u32(p) != WIPE_MAGIC) {
             ack(type, seq, len != 4 ? BAD_FRAME : BAD_MAGIC, 0);
-        } else if ((st = store->wipe()) != EMMC_OK) {
+        } else if ((st = emmc_writer_wipe(store())) != EMMC_OK) {
             ack(type, seq, STORAGE_ERROR, st);
         } else {
             ack(type, seq, OK, 0);
@@ -248,31 +240,28 @@ static void handle_log(uint8_t type, uint8_t seq, const uint8_t* p,
             ack(type, seq, BAD_FRAME, 0);
             return;
         }
-        emmc_status_t st = store->check(get_u32(p), &c, &ms);
+        emmc_status_t st = emmc_writer_check(store(), get_u32(p), &c, &ms);
         uint8_t r[15] = {(uint8_t)st};
         put_u32(r + 1, c.lba);
-        r[5] = (uint8_t)c.blocks;
-        r[6] = (uint8_t)(c.blocks >> 8);
-        r[7] = (uint8_t)c.bad_blocks;
-        r[8] = (uint8_t)(c.bad_blocks >> 8);
-        uint16_t fb = c.first_bad > 0xFFFFU ? 0xFFFFU : (uint16_t)c.first_bad;
-        r[9] = (uint8_t)fb;
-        r[10] = (uint8_t)(fb >> 8);
+        put_u16(r + 5, (uint16_t)c.blocks);
+        put_u16(r + 7, (uint16_t)c.bad_blocks);
+        put_u16(r + 9, c.first_bad > 0xFFFFU ? 0xFFFFU : (uint16_t)c.first_bad);
         put_u32(r + 11, ms);
         (void)send(LOG_TEST_REPLY, seq, r, sizeof r, false);
         return;
     }
-    if (store->open() != EMMC_OK) {
+    emmc_writer_t* w = store();
+    if (emmc_writer_open(w) != EMMC_OK) {
         ack(type, seq, STORAGE_ERROR, 0);
         return;
     }
-    const emmc_log_t* log = store->log();
+    const emmc_log_t* log = w->log;
     static emmc_log_session_t list[SESSIONS_PER_FRAME];
     uint32_t n = 0, total = 0;
     if (type == LOG_INFO) {
         /* disk u8, epoch, data start, capacity, blocks used, sessions u32 */
         uint8_t r[21] = {(uint8_t)log->disk};
-        if (store->sessions(0, list, 0, &n, &total) != EMMC_OK) {
+        if (emmc_writer_sessions(w, 0, list, 0, &n, &total) != EMMC_OK) {
             ack(type, seq, STORAGE_ERROR, 0);
             return;
         }
@@ -288,16 +277,15 @@ static void handle_log(uint8_t type, uint8_t seq, const uint8_t* p,
             return;
         }
         uint16_t start = (uint16_t)(p[0] | p[1] << 8);
-        if (store->sessions(start, list, SESSIONS_PER_FRAME, &n, &total) !=
-            EMMC_OK) {
+        if (emmc_writer_sessions(w, start, list, SESSIONS_PER_FRAME, &n,
+                                 &total) != EMMC_OK) {
             ack(type, seq, STORAGE_ERROR, 0);
             return;
         }
         /* total u16, n u8, n x {session, first block, blocks, duration ms,
          * utc start (0: GNSS time not decoded yet)} u32 */
         static uint8_t r[3 + SESSIONS_PER_FRAME * 20U];
-        r[0] = (uint8_t)total;
-        r[1] = (uint8_t)(total >> 8);
+        put_u16(r, (uint16_t)total);
         r[2] = (uint8_t)n;
         for (uint32_t i = 0; i < n; ++i) {
             uint8_t* e = r + 3 + 20U * i;
@@ -329,14 +317,12 @@ static void read_step(void) {
         return;
     }
     if (reading.next >= reading.end) {
-        reading.active = false;
-        ack(LOG_READ, reading.seq, OK, 0);
+        end_read(OK, 0);
         return;
     }
     put_u32(p, reading.next);
-    if (store->read(reading.next, p + 4) != EMMC_OK) {
-        reading.active = false;
-        ack(LOG_READ, reading.seq, STORAGE_ERROR, 0);
+    if (emmc_writer_read(store(), reading.next, p + 4) != EMMC_OK) {
+        end_read(STORAGE_ERROR, 0);
         return;
     }
     if (send(LOG_BLOCK, reading.seq, p, sizeof p, false)) {

@@ -352,8 +352,8 @@ static emmc_status_t format(emmc_log_t* log) {
 }
 
 /* may_format false (reading back): a card with no valid superblock is left
- * untouched, *found = false, the log stays UNMOUNTED. */
-static emmc_status_t mount(emmc_log_t* log, bool may_format, bool* found) {
+ * untouched and the log stays UNMOUNTED (EMMC_OK). */
+static emmc_status_t mount(emmc_log_t* log, bool may_format) {
     uint32_t capacity = 0;
     emmc_status_t st = log->port.start(log->context, &capacity);
     if (st != EMMC_OK) {
@@ -377,12 +377,10 @@ static emmc_status_t mount(emmc_log_t* log, bool may_format, bool* found) {
         get32(s + 508) == emmc_log_crc32(s, 508U)) {
         log->epoch = get32(s + 8);
     } else if (!may_format) {
-        *found = false;
         return EMMC_OK;
     } else if ((st = format(log)) != EMMC_OK) {
         return st;
     }
-    *found = true;
 
     /* Binary search for the end, then look one chunk past it: a torn
      * multi-block write may leave a hole with valid blocks after it, and
@@ -448,8 +446,7 @@ emmc_status_t emmc_log_service(emmc_log_t* log, uint32_t now_ms) {
         return EMMC_OK;
     }
     if (disk == EMMC_DISK_UNMOUNTED) {
-        bool found = false;
-        emmc_status_t st = mount(log, true, &found);
+        emmc_status_t st = mount(log, true);
         if (st != EMMC_OK) {
             stop(log, EMMC_DISK_FAULT);
             release_write_chunk(log, false);
@@ -520,8 +517,7 @@ emmc_status_t emmc_log_open(emmc_log_t* log) {
     if (disk != EMMC_DISK_UNMOUNTED) {
         return EMMC_ERR_NOT_READY; /* FAULT */
     }
-    bool found = false;
-    return mount(log, false, &found);
+    return mount(log, false);
 }
 
 uint32_t emmc_log_used(const emmc_log_t* log) {

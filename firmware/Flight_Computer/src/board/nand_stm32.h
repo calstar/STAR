@@ -10,10 +10,7 @@
  * both. API mirrors emmc_stm32.h.
  */
 
-#include <stdbool.h>
-#include <stdint.h>
-
-#include "emmc_log.h"
+#include "emmc_stm32.h" /* emmc_writer_t */
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,14 +21,9 @@ emmc_status_t nand_stm32_init(void);
 
 emmc_log_t* nand_stm32_log(void);
 
-/* Card read-back, wipe and check (USB), run in the writer task. */
-emmc_status_t nand_stm32_open(void);
-emmc_status_t nand_stm32_sessions(uint32_t start, emmc_log_session_t* out,
-                                  uint32_t max, uint32_t* n, uint32_t* total);
-emmc_status_t nand_stm32_read(uint32_t k, uint8_t out[EMMC_BLOCK_SIZE]);
-emmc_status_t nand_stm32_wipe(void);
-emmc_status_t nand_stm32_check(uint32_t seed, emmc_log_check_t* out,
-                               uint32_t* elapsed_ms);
+/* Its writer, for card read-back, wipe and check (USB): emmc_writer_*().
+ * Calls wait up to 4 s. */
+emmc_writer_t* nand_stm32_writer(void);
 
 /* The writer: loops emmc_log_service() on the NAND log. Low priority. */
 void nand_stm32_writer_task(void* argument);
