@@ -3,6 +3,8 @@
 // snake_case strings). Nothing here is computed: the window renders these.
 
 export type Tone = "neutral" | "good" | "warn" | "bad" | "info";
+/** A word and the tone it is shown in. */
+export type Toned = [string, Tone];
 
 export interface Notice {
   title: string;
@@ -41,7 +43,7 @@ export interface PlotSpec {
 
 export interface LiveView {
   rate: number;
-  rates: { value: number; label: string }[];
+  rates: Opt[];
   mask: number;
   sensors: [number, string][];
   error: string | null;
@@ -102,7 +104,7 @@ export interface FlightsView {
   progress: { fraction: number; text: string } | null;
   wipe_warning: string;
   wipe_word: string;
-  shown: { plot_id: number; detail: string; warnings: [string, Tone][]; folder: string } | null;
+  shown: { plot_id: number; detail: string; warnings: Toned[]; folder: string } | null;
   root: string;
   can_check: boolean;
   card: number;
@@ -114,7 +116,7 @@ export interface View {
   ports: { dev: string; label: string }[];
   port: string;
   link: { open: boolean; ready: boolean; text: string; heartbeat_lost: boolean };
-  state: [string, Tone] | null;
+  state: Toned | null;
   notices: Notice[];
   status: StatusView;
   stages: Stage[];
@@ -187,17 +189,17 @@ export interface Reading {
   stale: boolean;
 }
 
-/** A flight stage on the Live tab's side panel (see stages.rs). */
 /** One Idle heartbeat on the Live tab (see heartbeats.rs). */
 export interface HeartbeatRow {
   n: number;
   uptime: string;
   battery: string;
-  battery_state: [string, Tone] | null;
+  battery_state: Toned | null;
   chips: string;
-  radio: [string, Tone] | null;
+  radio: Toned | null;
 }
 
+/** A flight stage on the Live tab's side panel (see stages.rs). */
 export interface Stage {
   name: string;
   does: string;
@@ -208,13 +210,13 @@ export interface Stage {
 /** The Ground tab: a receiver board's view of the rocket (see ground.rs). */
 export interface GroundView {
   show: boolean;
-  rocket: [string, Tone] | null;
+  rocket: Toned | null;
   heard: string;
   heard_stale: boolean;
   signal: string;
   battery: string;
   adc: { name: string; counts: number; pin_v: string; value: string }[];
-  chips: { name: string; result: [string, Tone]; value: string; expected: string; words: string; when: string }[];
+  chips: { name: string; result: Toned; value: string; expected: string; words: string; when: string }[];
   telemetry: string;
   place: string;
   where_note: string;
@@ -229,7 +231,7 @@ export interface GroundView {
  * successive fixes; tilt is from the accelerometer; there is no compass heading. */
 export interface GpsView {
   has_fix: boolean;
-  fix: [string, Tone];
+  fix: Toned;
   sats: string;
   lat: string;
   lon: string;
