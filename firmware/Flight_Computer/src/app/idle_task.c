@@ -1,7 +1,11 @@
 #include "idle_task.h"
 
+#include "FreeRTOS.h"
 #include "board.h"
+#include "board_adc.h"
 #include "board_bringup.h"
+#include "board_chips.h"
+#include "board_config.h"
 #include "board_sleep.h"
 #include "bringup_task.h"
 #include "cmsis_os2.h"
@@ -9,14 +13,16 @@
 #include "main.h"
 #include "mode.h"
 #include "radio_task.h"
+#include "task.h"
 
 #define EV_MODE (1U << 0)
 #define EV_CMD (1U << 1)
 #define FRAME_HEARTBEAT 0x01U /* src/radio/frame.h FrameType::Heartbeat */
+#define FRAME_STATUS 0x03U    /* FrameType::Status (status_report.h) */
 
 /* Aaron's proposals (src/app/IDLE.md); the budget covers one SF9 TxDone
  * (2 x 165 ms time on air + 50 ms, sx1262_setup.cpp). */
-static const idle_config_t config = {
+static idle_config_t config = {
     .heartbeat_interval_ms = 10000,
     .wake_tolerance_ms = 500,
     .callback_budget_ms = 500,
@@ -41,6 +47,38 @@ static bool on_usb(void* ctx) {
     return board_bringup_on_usb();
 }
 
+_Static_assert(BOARD_ADC_COUNT == STATUS_ADC_COUNT, "status_report adc[]");
+
+static status_report_t last_status;
+
+/* The Idle report: every ADC input and each chip, read now (board_chips.h). */
+static void send_status(const idle_heartbeat_t* hb) {
+    static status_report_t r; /* static: off the task stack */
+    board_adc_snapshot_t adc;
+    board_adc_snapshot(&adc, 10);
+    r.state = FLIGHT_IDLE;
+    r.uptime_ms = hb->uptime_ms;
+    r.sequence = hb->sequence;
+    for (int i = 0; i < STATUS_ADC_COUNT; ++i) {
+        r.adc[i] = adc.valid[i] ? adc.counts[i] : 0U;
+    }
+    r.battery_mv = hb->supply_mv;
+    r.flags = board_bringup_on_usb() ? STATUS_ON_USB : 0U;
+    board_chips_check(&r);
+    uint8_t p[STATUS_REPORT_LEN];
+    status_report_pack(&r, p);
+    (void)radio_task_send_frame(FRAME_STATUS, p, sizeof p);
+    taskENTER_CRITICAL();
+    last_status = r;
+    taskEXIT_CRITICAL();
+}
+
+void idle_task_last_status(status_report_t* out) {
+    taskENTER_CRITICAL();
+    *out = last_status;
+    taskEXIT_CRITICAL();
+}
+
 static self_test_reply_t send_heartbeat(void* ctx, const idle_heartbeat_t* hb,
                                         uint32_t budget_ms) {
     (void)ctx;
@@ -53,7 +91,11 @@ static self_test_reply_t send_heartbeat(void* ctx, const idle_heartbeat_t* hb,
                                 (uint8_t)(mv >> 8),   (uint8_t)up_s,
                                 (uint8_t)(up_s >> 8), (uint8_t)(up_s >> 16),
                                 (uint8_t)(up_s >> 24)};
-    switch (radio_task_send_frame(FRAME_HEARTBEAT, payload, sizeof payload)) {
+    radio_send_result_t sent =
+        radio_task_send_frame(FRAME_HEARTBEAT, payload, sizeof payload);
+    send_status(
+        hb); /* same wake, right after: the heartbeat's own result counts */
+    switch (sent) {
         case RADIO_SEND_OK:
             return (self_test_reply_t){SELF_TEST_PASS, 0};
         case RADIO_SEND_TIMEOUT:
@@ -77,16 +119,12 @@ static bool work_waiting(void) {
     return osMessageQueueGetCount(commands) > 0U || !want_active;
 }
 
-static void led1(bool on) { /* active low */
-    HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin,
-                      on ? GPIO_PIN_RESET : GPIO_PIN_SET);
-}
-
 static void idle_task(void* argument) {
     (void)argument;
     static const idle_port_t port = {read_battery, on_usb, send_heartbeat,
                                      poll_command};
     (void)board_sleep_init();
+    config.heartbeat_interval_ms = board_config_get().hb_idle_ms;
     (void)idle_init(&idle, &config, &port, NULL);
     for (;;) {
         if (!want_active) {
@@ -95,13 +133,22 @@ static void idle_task(void* argument) {
         }
         (void)idle_enter(&idle, osKernelGetTickCount());
         while (want_active) {
-            led1(true);
+            bool pending = radio_task_arm_pending();
+            bringup_leds_note_awake(!pending);
+            bringup_leds_refresh();
             idle_result_t r = idle_on_wake(&idle, osKernelGetTickCount());
-            led1(false);
             if (r.event == IDLE_EVENT_ARM_REQUESTED) {
                 app_set_state(flight_state_next(FLIGHT_IDLE, FLIGHT_EV_ARM));
                 break;
             }
+            if (radio_task_arm_pending()) {
+                /* Stay awake so the yellow double-blink is not frozen in Stop.
+                 * The confirm window is 2 s (arm_gate.h). */
+                (void)osDelay(50);
+                continue;
+            }
+            bringup_leds_note_awake(false);
+            bringup_leds_refresh();
             uint32_t ms =
                 r.event == IDLE_EVENT_SLEEP ? r.sleep_s * 1000U : 1000U;
             if (ms > HEALTH_MAX_SLEEP_MS) {
@@ -136,6 +183,10 @@ bool idle_task_start(void) {
     commands = osMessageQueueNew(4, sizeof(uint8_t), NULL);
     thread = commands ? osThreadNew(idle_task, NULL, &attr) : NULL;
     return thread != NULL;
+}
+
+void idle_task_set_interval(uint32_t ms) {
+    idle.config.heartbeat_interval_ms = ms; /* from the next heartbeat */
 }
 
 void idle_task_set_active(bool on) {
