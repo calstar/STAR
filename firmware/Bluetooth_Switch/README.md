@@ -74,19 +74,21 @@ A hash that isn't in the registry is a local or PR build.
 
 ## Status LED (SK6805, GPIO5)
 
-Pure red, green or blue only. The SK6805 mixes colours badly (amber reads as red
-and green at once), so states differ by pattern.
+Pure red, green or blue only: the SK6805 mixes colours badly (amber reads as red
+and green at once). The **colour** says which state the switch is in; the **number of
+blinks** at the start of each 2 s frame says which variant of it.
 
-| State | LED |
-|---|---|
-| Disarmed, **no battery** on J1-3 (below 2.5 V) | one long (400 ms) dim blue pulse every 3 s |
-| Disarmed | one dim green blip every 3 s |
-| **Armed**, output live | red blink, 1 Hz |
-| Armed, restored after an MCU reset | red blink plus a short red blip between, until the next arm/disarm |
-| **Fault**: armed but VOUT not live, or disarmed but live | red flicker, 5 Hz |
-| INA260 missing | blue double blip every 3 s, on top of the above |
-| Phone connects | one blue blip |
-| Arm / disarm command | one bright flash, red for armed, green for disarmed |
+| Colour | State | LED |
+|---|---|---|
+| Green | Disarmed, battery present (ready to arm) | 1 dim blink every 2 s |
+| Blue | Disarmed, **no battery** on J1-3 (below 2.5 V) | 1 dim blink every 2 s |
+| Red | **Armed**, output live | 1 blink every 2 s |
+| Red | Armed, restored after an MCU reset | 2 blinks every 2 s, until the next arm/disarm |
+| Red | **Fault**: armed but VOUT not live, or disarmed but live | fast flicker, 5 Hz |
+| Blue | INA260 missing | 2 short blips late in each frame, on top of the above |
+
+Events override the frame for 250 ms: a bright blue flash when a phone connects, and a
+bright red (arm) or green (disarm) flash on a command.
 
 The pattern is a pure function in `include/led_pattern.h`, tested on the host:
 

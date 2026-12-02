@@ -1,20 +1,23 @@
 #pragma once
 
 // What the SK6805 shows, as a pure function of the switch's state and time, so
-// the pattern can be tested on the host (test/led_pattern_test.cpp).
+// the pattern can be tested on the host (test/host/led_pattern_test.cpp).
 //
 // Pure red, green and blue only: the SK6805 mixes poorly, so amber reads as
-// red-and-green. States differ by pattern instead of colour.
+// red-and-green. The colour says which state the switch is in, and the number
+// of blinks at the start of each 2 s frame says which variant of it:
 //
-//   disarmed, no battery        one long dim blue pulse every 3 s
-//   disarmed                    one dim green blip every 3 s
-//   ARMED, output live          red blink, 1 Hz
-//   ARMED, restored after reset red blink plus a short red blip between
-//   FAULT                       red flicker, 5 Hz
-//                               (armed but VOUT not live, or disarmed but live)
-//   INA260 missing              blue double blip once per 3 s, on top of the above
-//   phone connected             one blue blip
-//   arm / disarm command        one bright flash, red for armed, green for disarmed
+//   GREEN  disarmed, battery present (ready to arm)   1 dim blink
+//   BLUE   disarmed, no battery on J1-3               1 dim blink
+//   RED    ARMED, output live                         1 blink
+//   RED    ARMED, restored after an MCU reset         2 blinks
+//   RED    FAULT: armed but VOUT not live,            fast flicker, 5 Hz
+//          or disarmed but live (stuck on)
+//   BLUE   INA260 missing                             2 short blips late in the frame,
+//                                                     on top of the above
+//   events (one 250 ms flash, override the frame):
+//          phone connected                            bright blue
+//          arm / disarm command                       bright red / bright green
 
 #include <stdint.h>
 
@@ -59,29 +62,36 @@ inline Mode mode(const Inputs &in) {
     return Mode::Disarmed;  // continuity can't see through the bridge board, so it isn't shown
 }
 
+// Counted blinks: blink k (0-based) is on for BLINK_ON_MS starting at
+// k * BLINK_PERIOD_MS into the frame. Three fit before the INA260 blips.
+constexpr uint32_t FRAME_MS = 2000;
+constexpr uint32_t BLINK_ON_MS = 150;
+constexpr uint32_t BLINK_PERIOD_MS = 400;
+
+inline bool blinkOn(uint32_t tf, uint32_t count) {
+    return tf < count * BLINK_PERIOD_MS && tf % BLINK_PERIOD_MS < BLINK_ON_MS;
+}
+
 inline Rgb color(const Inputs &in, uint32_t nowMs) {
     if (in.sinceCommandMs < EVENT_MS) return in.armed ? FLASH_RED : FLASH_GREEN;
     if (in.sinceConnectMs < EVENT_MS) return BLUE;
 
-    const uint32_t t1 = nowMs % 1000;
-    const uint32_t t3 = nowMs % 3000;
+    const uint32_t tf = nowMs % FRAME_MS;
     const Mode m = mode(in);
 
     if (m == Mode::Fault) return (nowMs / 100) % 2 ? OFF : RED;
 
-    // INA260 missing: two blue blips in the off half of the armed blink, clear
-    // of the disarmed green blips at the start of the period.
-    if (!in.inaOk && ((t3 >= 2550 && t3 < 2610) || (t3 >= 2850 && t3 < 2910))) return BLUE;
+    // INA260 missing: two short blue blips in the quiet end of the frame, so they
+    // never merge with the counted blinks.
+    if (!in.inaOk && ((tf >= 1500 && tf < 1560) || (tf >= 1750 && tf < 1810))) return BLUE;
 
     switch (m) {
         case Mode::Armed:
-            if (t1 < 500) return RED;
-            if (in.restored && t1 >= 700 && t1 < 800) return RED;
-            return OFF;
+            return blinkOn(tf, in.restored ? 2 : 1) ? RED : OFF;
         case Mode::DisarmedNoBattery:
-            return t3 < 400 ? DIM_BLUE : OFF;
+            return blinkOn(tf, 1) ? DIM_BLUE : OFF;
         case Mode::Disarmed:
-            return t3 < 60 ? DIM_GREEN : OFF;
+            return blinkOn(tf, 1) ? DIM_GREEN : OFF;
         default:
             return OFF;  // settling: say nothing rather than guess
     }
