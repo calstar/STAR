@@ -149,3 +149,31 @@ def test_a_repeat_import_with_no_summary_keeps_the_one_it_has(
     )
     assert existed is True
     assert second.summary == first.summary
+
+
+def test_threads_adding_and_removing_leave_a_readable_manifest(
+    library: Library,
+) -> None:
+    """Writers shared one temp file and no lock: the manifest came out as two
+    documents glued together and the whole library was unreadable."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def work(worker: int) -> list[str]:
+        ids = []
+        for n in range(40):
+            art, _ = library.add(
+                f"{worker}-{n}".encode(),
+                kind="diagram",
+                name="x",
+                source="upload",
+                suffix=".json",
+            )
+            ids.append(art.id)
+            if n % 4 == 0:
+                library.remove(art.id)
+                ids.pop()
+        return ids
+
+    with ThreadPoolExecutor(4) as pool:
+        kept = {i for ids in pool.map(work, range(4)) for i in ids}
+    assert {a.id for a in library.list()} == kept
