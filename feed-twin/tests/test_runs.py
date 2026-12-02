@@ -78,6 +78,13 @@ def test_a_saved_record_is_valid_json_when_a_number_is_not_finite() -> None:
     assert parsed["outcome"]["thrust"] is None
 
 
+def test_explain_refuses_a_body_whose_owner_is_not_a_name() -> None:
+    response = TestClient(main.app).post(
+        "/api/twin/runs/explain", json={"a": [1], "b": 2, "owner_a": 5}
+    )
+    assert response.status_code == 422, response.text
+
+
 # ------------------------------------------------------------------- diffing
 
 

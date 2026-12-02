@@ -5671,6 +5671,10 @@ async def explain_runs(
     """Re-run both runs from T-0, then the first with one input group at a time
     taken from the second; the answer is each group's share of the change, and
     the interaction the single swaps leave unexplained."""
+    if any(
+        not isinstance(body.get(k), (str, type(None))) for k in ("owner_a", "owner_b")
+    ):
+        raise HTTPException(status_code=422, detail="owner_a and owner_b are names")
     first = _run_for(request, str(body.get("a") or ""), body.get("owner_a"))
     second = _run_for(request, str(body.get("b") or ""), body.get("owner_b"))
     longest = max(
