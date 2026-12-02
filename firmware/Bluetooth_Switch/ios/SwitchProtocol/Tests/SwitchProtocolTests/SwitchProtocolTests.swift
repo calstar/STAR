@@ -106,8 +106,7 @@ final class SwitchProtocolTests: XCTestCase {
             ci.range(of: "board: \(registryBoard),\\s+project: Bluetooth_Switch", options: .regularExpression))
     }
 
-    func testLoadIndicatorAndUptime() {
-        XCTAssertEqual(loadIndicator(nil).state, .unknown)
+    func testUptime() {
         XCTAssertEqual(formatUptime(42), "42s")
         XCTAssertEqual(formatUptime(125), "2m 5s")
         XCTAssertEqual(formatUptime(3725), "1h 2m")

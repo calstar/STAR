@@ -99,16 +99,6 @@ public func senseVerdict(_ s: SwitchStatus) -> Verdict {
     return Verdict(level: .bad, text: "Disarmed, but the output still has power. The switch may be stuck on.")
 }
 
-public enum LoadState { case yes, no, unknown }
-
-/// Label and state for the read-only "is the output live" toggle.
-public func loadIndicator(_ s: SwitchStatus?) -> (text: String, state: LoadState) {
-    guard let s, s.sense != Sense.unknown.rawValue else { return ("Load —", .unknown) }
-    if s.output { return s.isLive ? ("Output live", .yes) : ("Output not live", .no) }
-    if !s.isLive { return ("Output off", .no) }
-    return ("Load —", .unknown)  // disarmed but live: the verdict says why
-}
-
 // esp_reset_reason_t
 private let resetReasons = [
     "unknown", "power-on", "external pin", "software", "panic", "interrupt watchdog",
