@@ -1133,19 +1133,8 @@ async def list_artifacts(
     return [_out(a) for a in await _visible(request, listed)]
 
 
-@app.post("/api/library/diagrams")
-async def import_diagram(request: Request, file: UploadFile) -> ImportResult:
-    """Import a P&ID saved out of pid-designer. An upload is everyone's: one
-    that is a drawing pulled here before publishes that one (:func:`_publish`)."""
-    data = await file.read()
-    try:
-        payload = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=f"that file is not a P&ID: expected JSON with 'nodes' and "
-            f"'edges' ({exc})",
-        ) from exc
+def _require_drawing(payload: Any, name: str) -> None:
+    """Refuse JSON that is not a drawing the twin could open."""
     if not isinstance(payload, dict) or "nodes" not in payload:
         raise HTTPException(
             status_code=422,
@@ -1168,11 +1157,27 @@ async def import_diagram(request: Request, file: UploadFile) -> ImportResult:
             detail="that is not a P&ID: every node and edge is an object.",
         )
     try:
-        read_diagram(payload, name=file.filename or "diagram")
+        read_diagram(payload, name=name)
     except (ValueError, TypeError) as exc:
         raise HTTPException(
             status_code=422, detail=f"that P&ID cannot be read: {exc}"
         ) from exc
+
+
+@app.post("/api/library/diagrams")
+async def import_diagram(request: Request, file: UploadFile) -> ImportResult:
+    """Import a P&ID saved out of pid-designer. An upload is everyone's: one
+    that is a drawing pulled here before publishes that one (:func:`_publish`)."""
+    data = await file.read()
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"that file is not a P&ID: expected JSON with 'nodes' and "
+            f"'edges' ({exc})",
+        ) from exc
+    _require_drawing(payload, file.filename or "diagram")
     # The same drawing saved with other formatting is the drawing already
     # here, not a second copy under another name (D-52).
     same = _same_drawing(payload)
@@ -1354,6 +1359,7 @@ async def import_stand_bundle(
             status_code=422,
             detail=f"That bundle's drawing is not readable JSON ({exc}).",
         ) from exc
+    _require_drawing(payload, str(carried.get("name") or "drawing"))
     same = _same_drawing(payload)
     if same is not None:
         drawing_art = same
