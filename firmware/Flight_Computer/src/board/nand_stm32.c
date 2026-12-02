@@ -17,16 +17,12 @@
  */
 #include "nand_stm32.h"
 
-#include <string.h>
-
-#include "FreeRTOS.h"
 #include "board.h"
 #include "board_spi.h"
 #include "board_time.h"
 #include "cmsis_os2.h"
 #include "main.h"
 #include "sd_spi.h"
-#include "task.h"
 
 extern SPI_HandleTypeDef hspi4;
 
@@ -46,12 +42,7 @@ static uint8_t read_buf[EMMC_BLOCK_SIZE] BOARD_DMA_BUFFER;
 static emmc_log_t flight_log;
 static osMutexId_t queue_mutex;
 static bool block_addressed; /* SDHC (OCR CCS): LBA, else byte address */
-static osMutexId_t call_lock;
-static osSemaphoreId_t call_done;
-static void (*volatile call_fn)(void* ctx);
-static void* volatile call_ctx;
-static osThreadId_t writer;
-#define EV_CALL 1U
+static emmc_writer_t writer = {&flight_log, read_buf, 4000U}; /* 4 s calls */
 
 /* ---- SPI4 clock ---------------------------------------------------------- */
 
@@ -311,9 +302,7 @@ static const emmc_port_t port = {port_start, port_read, port_write, port_lock,
 
 emmc_status_t nand_stm32_init(void) {
     queue_mutex = osMutexNew(NULL);
-    call_lock = osMutexNew(NULL);
-    call_done = osSemaphoreNew(1U, 0U, NULL);
-    if (!queue_mutex || !call_lock || !call_done) {
+    if (!queue_mutex || !emmc_writer_init(&writer)) {
         return EMMC_ERR_NOT_READY;
     }
     emmc_log_config_t config = emmc_log_default_config();
@@ -326,120 +315,11 @@ emmc_log_t* nand_stm32_log(void) {
     return &flight_log;
 }
 
-/* Run fn in the writer task between transfers (as emmc_stm32_call). */
-static bool call(void (*fn)(void* ctx), void* ctx) {
-    if (!writer || !call_lock) {
-        return false;
-    }
-    (void)osMutexAcquire(call_lock, osWaitForever);
-    (void)osSemaphoreAcquire(call_done, 0U);
-    call_ctx = ctx;
-    call_fn = fn;
-    (void)osThreadFlagsSet(writer, EV_CALL);
-    bool ok = osSemaphoreAcquire(call_done, 4000U) == osOK;
-    if (!ok) {
-        taskENTER_CRITICAL();
-        ok = call_fn == NULL;
-        call_fn = NULL;
-        taskEXIT_CRITICAL();
-    }
-    (void)osMutexRelease(call_lock);
-    return ok;
-}
-
-static struct {
-    emmc_status_t st;
-    uint32_t start, max, k;
-    uint32_t *n, *total;
-    emmc_log_session_t* out;
-    uint8_t* block;
-    uint32_t seed, elapsed_ms;
-    emmc_log_check_t check;
-} req;
-
-static void do_open(void* ctx) {
-    (void)ctx;
-    req.st = emmc_log_open(&flight_log);
-}
-
-static void do_sessions(void* ctx) {
-    (void)ctx;
-    req.st = emmc_log_sessions(&flight_log, req.start, req.out, req.max, req.n,
-                               req.total);
-}
-
-static void do_read(void* ctx) {
-    (void)ctx;
-    req.st = emmc_log_read(&flight_log, req.k, read_buf);
-    if (req.st == EMMC_OK) {
-        memcpy(req.block, read_buf, EMMC_BLOCK_SIZE);
-    }
-}
-
-static void do_wipe(void* ctx) {
-    (void)ctx;
-    req.st = emmc_log_wipe(&flight_log);
-}
-
-static void do_check(void* ctx) {
-    (void)ctx;
-    uint32_t t0 = osKernelGetTickCount();
-    req.st = emmc_log_check(&flight_log, req.seed, &req.check);
-    req.elapsed_ms = osKernelGetTickCount() - t0;
-}
-
-static emmc_status_t run(void (*fn)(void* ctx)) {
-    req.st = EMMC_ERR_TIMEOUT;
-    return call(fn, NULL) ? req.st : EMMC_ERR_TIMEOUT;
-}
-
-emmc_status_t nand_stm32_open(void) {
-    return run(do_open);
-}
-
-emmc_status_t nand_stm32_sessions(uint32_t start, emmc_log_session_t* out,
-                                  uint32_t max, uint32_t* n, uint32_t* total) {
-    req.start = start;
-    req.out = out;
-    req.max = max;
-    req.n = n;
-    req.total = total;
-    return run(do_sessions);
-}
-
-emmc_status_t nand_stm32_read(uint32_t k, uint8_t out[EMMC_BLOCK_SIZE]) {
-    req.k = k;
-    req.block = out;
-    return run(do_read);
-}
-
-emmc_status_t nand_stm32_wipe(void) {
-    return run(do_wipe);
-}
-
-emmc_status_t nand_stm32_check(uint32_t seed, emmc_log_check_t* out,
-                               uint32_t* elapsed_ms) {
-    req.seed = seed;
-    req.elapsed_ms = 0;
-    emmc_status_t st = run(do_check);
-    *out = req.check;
-    *elapsed_ms = req.elapsed_ms;
-    return st;
+emmc_writer_t* nand_stm32_writer(void) {
+    return &writer;
 }
 
 void nand_stm32_writer_task(void* argument) {
     (void)argument;
-    writer = osThreadGetId();
-    for (;;) {
-        (void)emmc_log_service(&flight_log, osKernelGetTickCount());
-        void (*fn)(void* ctx) = call_fn;
-        if (fn) {
-            fn(call_ctx);
-            call_fn = NULL;
-            (void)osSemaphoreRelease(call_done);
-        }
-        if (emmc_log_backlog(&flight_log) == 0U) {
-            (void)osThreadFlagsWait(EV_CALL, osFlagsWaitAny, 10U);
-        }
-    }
+    emmc_writer_run(&writer, false); /* HEALTH_LOG watches the eMMC */
 }

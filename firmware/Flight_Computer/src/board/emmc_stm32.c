@@ -59,12 +59,7 @@ static volatile bool transfer_ok;
 static emmc_card_info_t card;
 static uint32_t card_issues;
 static bool card_known;
-static osMutexId_t call_lock;
-static osSemaphoreId_t call_done;
-static void (*volatile call_fn)(void* ctx);
-static void* volatile call_ctx;
-static osThreadId_t writer;
-#define EV_CALL 1U
+static emmc_writer_t writer = {&flight_log, read_buf, 2000U}; /* 2 s calls */
 
 /* ---- helpers ---------------------------------------------------------- */
 
@@ -252,9 +247,7 @@ void HAL_MMC_ErrorCallback(MMC_HandleTypeDef* hmmc) {
 emmc_status_t emmc_stm32_init(void) {
     queue_mutex = osMutexNew(NULL);
     transfer_done = osSemaphoreNew(1U, 0U, NULL);
-    call_lock = osMutexNew(NULL);
-    call_done = osSemaphoreNew(1U, 0U, NULL);
-    if (!queue_mutex || !transfer_done || !call_lock || !call_done) {
+    if (!queue_mutex || !transfer_done || !emmc_writer_init(&writer)) {
         return EMMC_ERR_NOT_READY;
     }
     emmc_log_config_t config = emmc_log_default_config();
@@ -276,122 +269,141 @@ const emmc_card_info_t* emmc_stm32_card(uint32_t* issues) {
     return &card;
 }
 
-bool emmc_stm32_call(void (*fn)(void* ctx), void* ctx) {
-    if (!writer || !call_lock) {
+/* ---- the writer and its calls (nand_stm32.c's too) -------------------- */
+
+#define EV_CALL 1U
+
+bool emmc_writer_init(emmc_writer_t* w) {
+    w->lock = osMutexNew(NULL);
+    w->done = osSemaphoreNew(1U, 0U, NULL);
+    return w->lock && w->done;
+}
+
+bool emmc_writer_call(emmc_writer_t* w, void (*fn)(void* ctx), void* ctx) {
+    if (!w->task || !w->lock) {
         return false;
     }
-    (void)osMutexAcquire(call_lock, osWaitForever);
-    (void)osSemaphoreAcquire(call_done, 0U); /* drop a stale release */
-    call_ctx = ctx;
-    call_fn = fn;
-    (void)osThreadFlagsSet(writer, EV_CALL);
-    bool ok = osSemaphoreAcquire(call_done, 2000U) == osOK;
+    (void)osMutexAcquire(w->lock, osWaitForever);
+    (void)osSemaphoreAcquire(w->done, 0U); /* drop a stale release */
+    w->ctx = ctx;
+    w->fn = fn;
+    (void)osThreadFlagsSet(w->task, EV_CALL);
+    bool ok = osSemaphoreAcquire(w->done, w->wait_ms) == osOK;
     if (!ok) {
         taskENTER_CRITICAL();
-        ok = call_fn == NULL; /* it ran just as the wait ended */
-        call_fn = NULL;
+        ok = w->fn == NULL; /* it ran just as the wait ended */
+        w->fn = NULL;
         taskEXIT_CRITICAL();
     }
-    (void)osMutexRelease(call_lock);
+    (void)osMutexRelease(w->lock);
     return ok;
 }
 
-/* One read-back request at a time (emmc_stm32_call serializes callers). */
-static struct {
-    emmc_status_t st;
-    uint32_t start, max, k;
-    uint32_t *n, *total;
-    emmc_log_session_t* out;
-    uint8_t* block;
-    uint32_t seed, elapsed_ms;
-    emmc_log_check_t check;
-} req;
-
-static void do_open(void* ctx) {
-    (void)ctx;
-    req.st = emmc_log_open(&flight_log);
-}
-
-static void do_sessions(void* ctx) {
-    (void)ctx;
-    req.st = emmc_log_sessions(&flight_log, req.start, req.out, req.max, req.n,
-                               req.total);
-}
-
-static void do_read(void* ctx) {
-    (void)ctx;
-    req.st = emmc_log_read(&flight_log, req.k, read_buf);
-    if (req.st == EMMC_OK) {
-        memcpy(req.block, read_buf, EMMC_BLOCK_SIZE);
-    }
-}
-
-static void do_wipe(void* ctx) {
-    (void)ctx;
-    req.st = emmc_log_wipe(&flight_log);
-}
-
-static void do_check(void* ctx) {
-    (void)ctx;
-    uint32_t t0 = osKernelGetTickCount();
-    req.st = emmc_log_check(&flight_log, req.seed, &req.check);
-    req.elapsed_ms = osKernelGetTickCount() - t0;
-}
-
-static emmc_status_t run(void (*fn)(void* ctx)) {
-    req.st = EMMC_ERR_TIMEOUT;
-    return emmc_stm32_call(fn, NULL) ? req.st : EMMC_ERR_TIMEOUT;
-}
-
-emmc_status_t emmc_stm32_open(void) {
-    return run(do_open);
-}
-
-emmc_status_t emmc_stm32_sessions(uint32_t start, emmc_log_session_t* out,
-                                  uint32_t max, uint32_t* n, uint32_t* total) {
-    req.start = start;
-    req.out = out;
-    req.max = max;
-    req.n = n;
-    req.total = total;
-    return run(do_sessions);
-}
-
-emmc_status_t emmc_stm32_read(uint32_t k, uint8_t out[EMMC_BLOCK_SIZE]) {
-    req.k = k;
-    req.block = out;
-    return run(do_read);
-}
-
-emmc_status_t emmc_stm32_wipe(void) {
-    return run(do_wipe);
-}
-
-emmc_status_t emmc_stm32_check(uint32_t seed, emmc_log_check_t* out,
-                               uint32_t* elapsed_ms) {
-    req.seed = seed;
-    req.elapsed_ms = 0;
-    emmc_status_t st = run(do_check);
-    *out = req.check;
-    *elapsed_ms = req.elapsed_ms;
-    return st;
-}
-
-void emmc_stm32_writer_task(void* argument) {
-    (void)argument;
-    writer = osThreadGetId();
+void emmc_writer_run(emmc_writer_t* w, bool beat) {
+    w->task = osThreadGetId();
     for (;;) {
-        (void)emmc_log_service(&flight_log, osKernelGetTickCount());
-        void (*fn)(void* ctx) = call_fn;
+        (void)emmc_log_service(w->log, osKernelGetTickCount());
+        void (*fn)(void* ctx) = w->fn;
         if (fn) { /* between transfers: nothing else is on the card */
-            fn(call_ctx);
-            call_fn = NULL;
-            (void)osSemaphoreRelease(call_done);
+            fn(w->ctx);
+            w->fn = NULL;
+            (void)osSemaphoreRelease(w->done);
         }
-        health_task_beat(HEALTH_LOG);
-        if (emmc_log_backlog(&flight_log) == 0U) {
+        if (beat) {
+            health_task_beat(HEALTH_LOG);
+        }
+        if (emmc_log_backlog(w->log) == 0U) {
             /* nothing sealed: check again in 10 ms, or at once for a call */
             (void)osThreadFlagsWait(EV_CALL, osFlagsWaitAny, 10U);
         }
     }
+}
+
+/* The read-back calls: ctx is the writer, w->req the request (one at a
+ * time: emmc_writer_call serializes callers). */
+static void do_open(void* ctx) {
+    emmc_writer_t* w = ctx;
+    w->req.st = emmc_log_open(w->log);
+}
+
+static void do_sessions(void* ctx) {
+    emmc_writer_t* w = ctx;
+    w->req.st = emmc_log_sessions(w->log, w->req.start, w->req.out, w->req.max,
+                                  w->req.n, w->req.total);
+}
+
+static void do_read(void* ctx) {
+    emmc_writer_t* w = ctx;
+    w->req.st = emmc_log_read(w->log, w->req.k, w->read_buf);
+    if (w->req.st == EMMC_OK) {
+        memcpy(w->req.block, w->read_buf, EMMC_BLOCK_SIZE);
+    }
+}
+
+static void do_wipe(void* ctx) {
+    emmc_writer_t* w = ctx;
+    w->req.st = emmc_log_wipe(w->log);
+}
+
+static void do_check(void* ctx) {
+    emmc_writer_t* w = ctx;
+    uint32_t t0 = osKernelGetTickCount();
+    w->req.st = emmc_log_check(w->log, w->req.seed, &w->req.check);
+    w->req.elapsed_ms = osKernelGetTickCount() - t0;
+}
+
+static emmc_status_t run(emmc_writer_t* w, void (*fn)(void* ctx)) {
+    w->req.st = EMMC_ERR_TIMEOUT;
+    return emmc_writer_call(w, fn, w) ? w->req.st : EMMC_ERR_TIMEOUT;
+}
+
+emmc_status_t emmc_writer_open(emmc_writer_t* w) {
+    return run(w, do_open);
+}
+
+emmc_status_t emmc_writer_sessions(emmc_writer_t* w, uint32_t start,
+                                   emmc_log_session_t* out, uint32_t max,
+                                   uint32_t* n, uint32_t* total) {
+    w->req.start = start;
+    w->req.out = out;
+    w->req.max = max;
+    w->req.n = n;
+    w->req.total = total;
+    return run(w, do_sessions);
+}
+
+emmc_status_t emmc_writer_read(emmc_writer_t* w, uint32_t k,
+                               uint8_t out[EMMC_BLOCK_SIZE]) {
+    w->req.k = k;
+    w->req.block = out;
+    return run(w, do_read);
+}
+
+emmc_status_t emmc_writer_wipe(emmc_writer_t* w) {
+    return run(w, do_wipe);
+}
+
+emmc_status_t emmc_writer_check(emmc_writer_t* w, uint32_t seed,
+                                emmc_log_check_t* out, uint32_t* elapsed_ms) {
+    w->req.seed = seed;
+    w->req.elapsed_ms = 0;
+    emmc_status_t st = run(w, do_check);
+    *out = w->req.check;
+    *elapsed_ms = w->req.elapsed_ms;
+    return st;
+}
+
+/* ---- this card's writer ------------------------------------------------- */
+
+emmc_writer_t* emmc_stm32_writer(void) {
+    return &writer;
+}
+
+bool emmc_stm32_call(void (*fn)(void* ctx), void* ctx) {
+    return emmc_writer_call(&writer, fn, ctx);
+}
+
+void emmc_stm32_writer_task(void* argument) {
+    (void)argument;
+    emmc_writer_run(&writer, true);
 }
