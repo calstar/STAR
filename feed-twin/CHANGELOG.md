@@ -11,6 +11,16 @@ changes are logged in `lib/feedtwin/CHANGELOG.md`; this file is the app.
   (`DELETE /api/twin/runs/{id}`) existed; nothing in the UI called it. A run that
   is not yours answers 403 in the error line.
 
+### Changed
+- **A stand belongs to whoever opened it.** Every `/api/session/{id}/...` route,
+  repro and history included, answers 403 to anyone else, and opening a stand
+  with `replaces` cannot close someone else's. Without a sign-in (dev, one
+  user) everyone is `local`, so nothing changes there.
+- **Only whoever added a library artifact may delete it** (an upload, a bundle,
+  a pull). Others get 403. One nobody is recorded as adding (shipped, the
+  sample, anything added before this) is an admin's to delete; in dev that
+  means `STAR_ADMINS=local`.
+
 ### Fixed
 - A session command refused for a later part (`skip_chill` on a tank that is not
   there, names that rewire) had already moved the state, and went into the repro

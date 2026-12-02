@@ -108,8 +108,11 @@ def test_the_sample_is_featured_under_any_name(lib: Library) -> None:
 # -------------------------------------------------------------- tombstones
 
 
-def test_a_removed_shipped_drawing_stays_removed(lib: Library) -> None:
+def test_a_removed_shipped_drawing_stays_removed(
+    lib: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """D-78: every restart put the removed shipped drawings back."""
+    monkeypatch.setenv("STAR_ADMINS", "local")  # shipped ones have no adder
     main._seed(revive=True)
     stand = next(a for a in lib.list("diagram") if a.name == "Ethalox Stand")
     assert client.delete(f"/api/library/{stand.id}").status_code == 200
@@ -119,7 +122,10 @@ def test_a_removed_shipped_drawing_stays_removed(lib: Library) -> None:
     assert "Ethalox Stand" in {a.name for a in lib.list("diagram")}
 
 
-def test_a_removed_sample_is_not_seeded_again_until_asked(lib: Library) -> None:
+def test_a_removed_sample_is_not_seeded_again_until_asked(
+    lib: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STAR_ADMINS", "local")  # shipped ones have no adder
     client.post("/api/library/sample")
     for artifact in lib.list():
         client.delete(f"/api/library/{artifact.id}")

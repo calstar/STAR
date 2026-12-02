@@ -126,6 +126,7 @@ from feedtwin.session.burn import (
     regulator_lockup,
     run_burn,
 )
+from stardesign import admins
 from stardesign.userdata import slug_user
 from feedtwin.pid.roles import ground_ids, vent_branches
 from feedtwin.session.hookup import (
@@ -764,6 +765,16 @@ def _pulled_by(artifact: Artifact, viewer: str) -> None:
         library.put_record(ACCESS, artifact.id, record)
 
 
+def _added(artifact: Artifact, existed: bool, by: str) -> None:
+    """Remember who put a new artifact in the library: only they may delete it.
+    Not a read gate: :func:`_gates` and :func:`_may_read` never look at it."""
+    if existed:
+        return
+    record = _access(artifact.id)
+    record.pop("key", None)
+    library.put_record(ACCESS, artifact.id, {**record, "added_by": by})
+
+
 def _publish(artifact: Artifact, by: str) -> None:
     """``artifact`` reached this library by an upload or a bundle as well:
     the bytes were the uploader's to give, so it is everyone's now."""
@@ -1205,6 +1216,7 @@ async def import_diagram(request: Request, file: UploadFile) -> ImportResult:
         suffix=".json",
         summary=diagram_summary(payload),
     )
+    _added(artifact, existed, _who(request))
     return ImportResult(artifact=_out(artifact), already_present=existed)
 
 
@@ -1227,6 +1239,7 @@ async def import_engine(request: Request, file: UploadFile) -> ImportResult:
         suffix=".yaml",
         summary=engine_summary(design),
     )
+    _added(artifact, existed, _who(request))
     _publish(artifact, _who(request))
     problem = ""
     if not _card_info(artifact):
@@ -1386,7 +1399,7 @@ async def import_stand_bundle(
             request.headers,
         )
         notes.extend(said)
-        drawing_art, _ = library.add(
+        drawing_art, drawing_existed = library.add(
             carried["text"].encode("utf-8"),
             kind="diagram",
             name=str(carried.get("name") or raw.get("name") or "imported drawing"),
@@ -1395,6 +1408,7 @@ async def import_stand_bundle(
             summary=diagram_summary(payload),
             notes=" ".join(said),
         )
+        _added(drawing_art, drawing_existed, _who(request))
 
     engine_art: Artifact | None = None
     carried_engine = raw.get("engine")
@@ -1421,6 +1435,7 @@ async def import_stand_bundle(
             summary=engine_summary(design),
             notes=" ".join(said),
         )
+        _added(engine_art, existed, _who(request))
         if existed and (engine_art.name, engine_art.source) != (name, source):
             # The same bytes are the same artifact, whatever the stand called
             # it: said, or the header names an engine the stand never did.
@@ -1664,6 +1679,7 @@ async def import_from_source(
     )
     # The same bytes pulled from another document are this artifact too, and
     # whoever may open that document may read it (:func:`_may_read`).
+    _added(artifact, existed, _who(request))
     _alias(artifact, provenance)
     _pulled_by(artifact, _who(request))
     if tool.kind == "engine":
@@ -1807,6 +1823,7 @@ async def refresh_artifact(request: Request, artifact_id: str) -> ImportResult:
         suffix=tool.suffix,
         summary=summary,
     )
+    _added(fresh, existed, _who(request))
     _alias(fresh, provenance)
     _pulled_by(fresh, _who(request))
     if tool.kind == "engine":
@@ -1849,7 +1866,7 @@ def _references(artifact_id: str) -> list[str]:
 
 
 @app.delete("/api/library/{artifact_id}", dependencies=READABLE)
-def remove_artifact(artifact_id: str) -> dict[str, str]:
+def remove_artifact(artifact_id: str, request: Request) -> dict[str, str]:
     """Remove an artifact. Removed means removed: a shipped drawing or the
     sample is not put back on the next restart (D-78).
 
@@ -1859,6 +1876,21 @@ def remove_artifact(artifact_id: str) -> dict[str, str]:
     ``def``: it reads every stand and run summary off the disk."""
     try:
         artifact = library.get(artifact_id)
+        record = _access(artifact_id)
+        owners = [*(record.get("pulled_by") or []), record.get("added_by")]
+        if any(owners):
+            allowed = _who(request) in owners
+        else:  # added before owners were recorded, shipped, or sample
+            allowed = admins.is_admin(request, userdata.store)
+        if not allowed:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Only whoever added this can delete it"
+                    if any(owners)
+                    else "Only an admin can delete this: nobody is recorded as having added it."
+                ),
+            )
         identity = _identity(artifact)
         named = _references(artifact_id)
         if named:
