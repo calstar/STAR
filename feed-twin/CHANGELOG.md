@@ -4,6 +4,25 @@ The stand app. Versioned in `backend/version.py`; `/api/version` reports it with
 the library version and the commit (and whether the tree was dirty). Physics
 changes are logged in `lib/feedtwin/CHANGELOG.md`; this file is the app.
 
+## Unreleased — 2026-12-01: an audit pass
+
+### Added
+- **Runs → ×** on each row deletes that run record, after a confirm. The route
+  (`DELETE /api/twin/runs/{id}`) existed; nothing in the UI called it. A run that
+  is not yours answers 403 in the error line.
+
+### Fixed
+- A session command refused for a later part (`skip_chill` on a tank that is not
+  there, names that rewire) had already moved the state, and went into the repro
+  and the run's sequence. It now changes nothing and is not remembered.
+- A stand bundle whose drawing is not a P&ID is refused with the 422 a direct
+  import gives; `[]` was a 500 and `{"foo":1}` was stored and never opened.
+- The library manifest is written under one lock: a delete during an import
+  could leave it unreadable, and with it the whole library.
+- A run record writes NaN and infinity as `null`; they were bare tokens no other
+  JSON reader accepts. Records already saved still load.
+- Run explain answers 422, not 500, for an owner that is not a name.
+
 ## Unreleased — 2026-10-11: the watcher and the repro
 
 ### Added
