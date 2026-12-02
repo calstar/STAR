@@ -28,10 +28,12 @@
 
 #include <string.h>
 
+#include "FreeRTOS.h"
 #include "board.h"
 #include "cmsis_os2.h"
 #include "health_task.h"
 #include "main.h"
+#include "task.h"
 
 extern MMC_HandleTypeDef hmmc1;
 
@@ -47,6 +49,7 @@ extern MMC_HandleTypeDef hmmc1;
  * written. */
 static emmc_log_chunk_t chunks[LOG_CHUNKS] BOARD_DMA_BUFFER;
 static uint8_t scratch[EMMC_BLOCK_SIZE] BOARD_DMA_BUFFER;
+static uint8_t read_buf[EMMC_BLOCK_SIZE] BOARD_DMA_BUFFER; /* USB reads */
 static uint32_t ext_csd[EMMC_BLOCK_SIZE / 4U] BOARD_DMA_BUFFER;
 
 static emmc_log_t flight_log;
@@ -56,6 +59,12 @@ static volatile bool transfer_ok;
 static emmc_card_info_t card;
 static uint32_t card_issues;
 static bool card_known;
+static osMutexId_t call_lock;
+static osSemaphoreId_t call_done;
+static void (*volatile call_fn)(void* ctx);
+static void* volatile call_ctx;
+static osThreadId_t writer;
+#define EV_CALL 1U
 
 /* ---- helpers ---------------------------------------------------------- */
 
@@ -145,8 +154,15 @@ static emmc_status_t port_start(void* context, uint32_t* block_count) {
      * HWFC_EN. */
     SET_BIT(hmmc1.Instance->CLKCR, SDMMC_CLKCR_HWFC_EN);
 
-    /* Polling read of EXT_CSD: once, before any DMA, at bring-up. */
-    if (HAL_MMC_GetCardExtCSD(&hmmc1, ext_csd, 100U) != HAL_OK) {
+    /* Polling read of EXT_CSD: once, before any DMA, at bring-up. It runs
+     * when the rocket arms, just as the sensors (realtime) and GPS start: a
+     * preempted poll stops draining the FIFO, flow control holds the clock,
+     * and the 100 ms timeout fires (seen on the bench: 128 of 512 bytes,
+     * disk FAULT). No task switch for these few ms; interrupts still run. */
+    vTaskSuspendAll();
+    HAL_StatusTypeDef ext = HAL_MMC_GetCardExtCSD(&hmmc1, ext_csd, 100U);
+    (void)xTaskResumeAll();
+    if (ext != HAL_OK) {
         return EMMC_ERR_IO;
     }
     emmc_card_parse(hmmc1.CID, (const uint8_t*)ext_csd, &card);
@@ -236,7 +252,9 @@ void HAL_MMC_ErrorCallback(MMC_HandleTypeDef* hmmc) {
 emmc_status_t emmc_stm32_init(void) {
     queue_mutex = osMutexNew(NULL);
     transfer_done = osSemaphoreNew(1U, 0U, NULL);
-    if (!queue_mutex || !transfer_done) {
+    call_lock = osMutexNew(NULL);
+    call_done = osSemaphoreNew(1U, 0U, NULL);
+    if (!queue_mutex || !transfer_done || !call_lock || !call_done) {
         return EMMC_ERR_NOT_READY;
     }
     emmc_log_config_t config = emmc_log_default_config();
@@ -258,13 +276,122 @@ const emmc_card_info_t* emmc_stm32_card(uint32_t* issues) {
     return &card;
 }
 
+bool emmc_stm32_call(void (*fn)(void* ctx), void* ctx) {
+    if (!writer || !call_lock) {
+        return false;
+    }
+    (void)osMutexAcquire(call_lock, osWaitForever);
+    (void)osSemaphoreAcquire(call_done, 0U); /* drop a stale release */
+    call_ctx = ctx;
+    call_fn = fn;
+    (void)osThreadFlagsSet(writer, EV_CALL);
+    bool ok = osSemaphoreAcquire(call_done, 2000U) == osOK;
+    if (!ok) {
+        taskENTER_CRITICAL();
+        ok = call_fn == NULL; /* it ran just as the wait ended */
+        call_fn = NULL;
+        taskEXIT_CRITICAL();
+    }
+    (void)osMutexRelease(call_lock);
+    return ok;
+}
+
+/* One read-back request at a time (emmc_stm32_call serializes callers). */
+static struct {
+    emmc_status_t st;
+    uint32_t start, max, k;
+    uint32_t *n, *total;
+    emmc_log_session_t* out;
+    uint8_t* block;
+    uint32_t seed, elapsed_ms;
+    emmc_log_check_t check;
+} req;
+
+static void do_open(void* ctx) {
+    (void)ctx;
+    req.st = emmc_log_open(&flight_log);
+}
+
+static void do_sessions(void* ctx) {
+    (void)ctx;
+    req.st = emmc_log_sessions(&flight_log, req.start, req.out, req.max, req.n,
+                               req.total);
+}
+
+static void do_read(void* ctx) {
+    (void)ctx;
+    req.st = emmc_log_read(&flight_log, req.k, read_buf);
+    if (req.st == EMMC_OK) {
+        memcpy(req.block, read_buf, EMMC_BLOCK_SIZE);
+    }
+}
+
+static void do_wipe(void* ctx) {
+    (void)ctx;
+    req.st = emmc_log_wipe(&flight_log);
+}
+
+static void do_check(void* ctx) {
+    (void)ctx;
+    uint32_t t0 = osKernelGetTickCount();
+    req.st = emmc_log_check(&flight_log, req.seed, &req.check);
+    req.elapsed_ms = osKernelGetTickCount() - t0;
+}
+
+static emmc_status_t run(void (*fn)(void* ctx)) {
+    req.st = EMMC_ERR_TIMEOUT;
+    return emmc_stm32_call(fn, NULL) ? req.st : EMMC_ERR_TIMEOUT;
+}
+
+emmc_status_t emmc_stm32_open(void) {
+    return run(do_open);
+}
+
+emmc_status_t emmc_stm32_sessions(uint32_t start, emmc_log_session_t* out,
+                                  uint32_t max, uint32_t* n, uint32_t* total) {
+    req.start = start;
+    req.out = out;
+    req.max = max;
+    req.n = n;
+    req.total = total;
+    return run(do_sessions);
+}
+
+emmc_status_t emmc_stm32_read(uint32_t k, uint8_t out[EMMC_BLOCK_SIZE]) {
+    req.k = k;
+    req.block = out;
+    return run(do_read);
+}
+
+emmc_status_t emmc_stm32_wipe(void) {
+    return run(do_wipe);
+}
+
+emmc_status_t emmc_stm32_check(uint32_t seed, emmc_log_check_t* out,
+                               uint32_t* elapsed_ms) {
+    req.seed = seed;
+    req.elapsed_ms = 0;
+    emmc_status_t st = run(do_check);
+    *out = req.check;
+    *elapsed_ms = req.elapsed_ms;
+    return st;
+}
+
 void emmc_stm32_writer_task(void* argument) {
     (void)argument;
+    writer = osThreadGetId();
     for (;;) {
         (void)emmc_log_service(&flight_log, osKernelGetTickCount());
+        void (*fn)(void* ctx) = call_fn;
+        if (fn) { /* between transfers: nothing else is on the card */
+            fn(call_ctx);
+            call_fn = NULL;
+            (void)osSemaphoreRelease(call_done);
+        }
         health_task_beat(HEALTH_LOG);
         if (emmc_log_backlog(&flight_log) == 0U) {
-            osDelay(10U); /* nothing sealed: check again in 10 ms */
+            /* nothing sealed: check again in 10 ms, or at once for a call */
+            (void)osThreadFlagsWait(EV_CALL, osFlagsWaitAny, 10U);
         }
     }
 }
