@@ -36,10 +36,8 @@
   --marker: #808080;
   --accent: #606060;
   --accent-text: #ffffff;
-  --accent-soft: #e0e0e0;
   --hover: #c0c0c0;
   --ring: #606060;
-  --focus: #606060;
 
   --good: #2c6b45;
   --warn: #8a5800;
@@ -68,13 +66,10 @@
     --text: #d9d9d9;
     --muted: #808080;
     --grid: #2a2a2a;
-    --marker: #808080;
     --accent: #a0a0a0;
     --accent-text: #1a1a1a;
-    --accent-soft: #303030;
-    --hover: #404040;
+      --hover: #404040;
     --ring: #a0a0a0;
-    --focus: #a0a0a0;
 
     --good: #8fbfa4;
     --warn: #d4b483;
@@ -140,12 +135,16 @@ pre,
   display: none !important;
 }
 
-h2 {
+h2,
+.side-title,
+.reading-label {
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
+}
+h2 {
   margin: 0 0 10px;
 }
 
@@ -219,11 +218,6 @@ button.primary {
   color: var(--accent-text);
   box-shadow: none;
 }
-button.primary:hover:not(:disabled) {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--bg);
-}
 button.ghost {
   background: transparent;
   border-color: transparent;
@@ -237,7 +231,6 @@ button.ghost:hover:not(:disabled) {
 button.danger {
   color: var(--bad);
   border-color: color-mix(in srgb, var(--bad) 55%, var(--border));
-  background: var(--surface);
 }
 .dialog button.danger:not(:disabled) {
   background: var(--bad);
@@ -245,7 +238,12 @@ button.danger {
   color: #ffffff;
   box-shadow: none;
 }
-button[aria-pressed="true"] {
+/* Inverted plate: pressed, checked, the current stage, Arm, a hovered primary. */
+button.primary:hover:not(:disabled),
+button[aria-pressed="true"],
+.toggle:has(input:checked),
+.stage.current,
+.ground-actions .arm {
   background: var(--text);
   border-color: var(--text);
   color: var(--bg);
@@ -267,7 +265,8 @@ input:not([type="checkbox"]) {
 select:disabled {
   opacity: 0.6;
 }
-:is(button, select, input):focus-visible {
+:is(button, select, input):focus-visible,
+.num:focus-within {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
   border-color: var(--ring);
@@ -286,9 +285,6 @@ input[type="checkbox"] {
   color: var(--muted);
   font-size: 13px;
 }
-.field-inline select {
-  color: var(--text);
-}
 .stack {
   display: flex;
   flex-direction: column;
@@ -297,6 +293,17 @@ input[type="checkbox"] {
   color: var(--muted);
 }
 
+/* Bordered plates on the page background. */
+.toggle,
+.chip,
+.stage,
+.num,
+.progress,
+.gps-track {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
 .toggles,
 .mask {
   display: inline-flex;
@@ -309,24 +316,29 @@ input[type="checkbox"] {
   gap: 6px;
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
   color: var(--text);
   font-size: 12px;
   letter-spacing: 0.01em;
   cursor: pointer;
   user-select: none;
 }
-.toggle:has(input:checked) {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--bg);
-}
 
 /* ---------------------------------------------------------------- tones */
 /* Squared status marks. The word carries the state; the swatch is a tick,
    not a pastel pill. */
+
+.tone-good {
+  --tone: var(--good);
+}
+.tone-warn {
+  --tone: var(--warn);
+}
+.tone-bad {
+  --tone: var(--bad);
+}
+.tone-info {
+  --tone: var(--info);
+}
 
 .chip {
   display: inline-flex;
@@ -334,9 +346,6 @@ input[type="checkbox"] {
   gap: 6px;
   height: 22px;
   padding: 0 7px 0 6px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--bg);
   color: var(--text);
   font-size: 12px;
   font-weight: 500;
@@ -351,35 +360,23 @@ input[type="checkbox"] {
   border-radius: 1px;
   background: currentColor;
 }
-.chip.tone-good {
-  color: var(--good);
-  border-color: color-mix(in srgb, var(--good) 50%, var(--border));
+.chip:is(.tone-good, .tone-warn, .tone-bad, .tone-info) {
+  color: var(--tone);
 }
-.chip.tone-warn {
-  color: var(--warn);
-  border-color: color-mix(in srgb, var(--warn) 50%, var(--border));
+.chip:is(.tone-good, .tone-warn) {
+  border-color: color-mix(in srgb, var(--tone) 50%, var(--border));
 }
 .chip.tone-bad {
-  color: var(--bad);
   border-color: color-mix(in srgb, var(--bad) 55%, var(--border));
-}
-.chip.tone-info {
-  color: var(--info);
-  border-color: var(--border);
 }
 button.selftest {
   height: 28px;
   padding: 0 10px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
   background: var(--surface-2);
-  color: var(--text);
   font: inherit;
   font-size: 12px;
   font-weight: 500;
-  cursor: pointer;
 }
-button.selftest:disabled { opacity: 0.45; cursor: default; }
 button.selftest.tone-good {
   background: var(--good);
   color: var(--bg);
@@ -412,14 +409,10 @@ button.selftest.tone-warn {
   color: var(--text);
   margin: 0 0 12px;
 }
-.banner.tone-good {
-  border-left-color: var(--good);
-}
-.banner.tone-warn {
-  border-left-color: var(--warn);
+.banner:is(.tone-good, .tone-warn, .tone-bad) {
+  border-left-color: var(--tone);
 }
 .banner.tone-bad {
-  border-left-color: var(--bad);
   color: var(--bad);
   font-weight: 500;
 }
@@ -490,7 +483,6 @@ button.selftest.tone-warn {
 
 .tabs {
   display: flex;
-  gap: 0;
   padding: 0 10px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -498,14 +490,12 @@ button.selftest.tone-warn {
 .tabs button {
   height: 36px;
   margin-bottom: -1px;
-  padding: 0 12px;
   border: none;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
   color: var(--muted);
-  font-weight: 500;
 }
 .tabs button:hover:not(:disabled) {
   color: var(--text);
@@ -541,11 +531,15 @@ main {
   margin-bottom: 12px;
 }
 
-.card {
+.card,
+.chart-card,
+.reading {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+}
+.card {
   padding: 12px 14px;
   margin-bottom: 12px;
 }
@@ -603,7 +597,10 @@ main {
 .selftest li:first-child {
   border-top: none;
 }
-.selftest li.failed {
+.selftest li.failed,
+.rocket-facts .stale,
+.gps-head .stale,
+.gps-station .stale {
   color: var(--bad);
   font-weight: 600;
 }
@@ -646,11 +643,6 @@ main {
 }
 .side-title {
   margin: 2px 2px 0;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
 }
 .stages {
   list-style: none;
@@ -662,20 +654,12 @@ main {
   flex: none;
 }
 .stage {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
   padding: 2px 7px;
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
-}
-.stage.current {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--bg);
 }
 .stage.next {
   border-style: dashed;
@@ -688,9 +672,6 @@ main {
 }
 .reading {
   background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
   padding: 7px 10px 8px;
   flex: none;
   transition: opacity 0.2s;
@@ -700,10 +681,6 @@ main {
 }
 .reading-label {
   font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
   margin-bottom: 3px;
   white-space: nowrap;
   overflow: hidden;
@@ -737,10 +714,6 @@ main {
 .reading-values .unit {
   font-family: var(--font);
   font-size: 11px;
-  color: var(--muted);
-}
-.live-charts[hidden] {
-  display: none;
 }
 .heartbeats {
   flex: 1;
@@ -753,11 +726,6 @@ main {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-}
-.heartbeats td {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 .live-charts {
   flex: 1;
@@ -776,10 +744,6 @@ main {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
   padding: 8px 10px 4px;
 }
 .chart-card header {
@@ -842,6 +806,20 @@ td {
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
+/* Numbers in tables: small mono, digits lined up. */
+.heartbeats td,
+.settings .board,
+.flights td:nth-child(2),
+.flights td:nth-child(3),
+.flights td:nth-child(4),
+.ground-log td:nth-child(1),
+.ground-log td:nth-child(3),
+.ground-log td:nth-child(4),
+.ground-table td.muted {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .settings td:first-child {
   width: 34%;
 }
@@ -850,9 +828,6 @@ td {
 }
 .settings .board {
   color: var(--muted);
-  font-family: var(--mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 .settings tr.differs .board {
   color: var(--text);
@@ -872,7 +847,6 @@ td {
   padding: 1px 5px;
   border-radius: var(--radius);
   border: 1px solid var(--warn);
-  background: transparent;
   color: var(--warn);
   margin-left: 6px;
   vertical-align: 1px;
@@ -903,11 +877,9 @@ td {
   color: var(--bg);
   font-size: 12px;
   line-height: 1.4;
-  box-shadow: none;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.12s;
-  white-space: normal;
 }
 .tooltip.show {
   opacity: 1;
@@ -916,16 +888,8 @@ td {
 .num {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
   max-width: 240px;
   width: 100%;
-}
-.num:focus-within {
-  border-color: var(--ring);
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
 }
 .num input {
   border: none !important;
@@ -970,13 +934,6 @@ td {
 .flights tbody tr.selected {
   background: var(--hover);
 }
-.flights td:nth-child(2),
-.flights td:nth-child(3),
-.flights td:nth-child(4) {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
 .flights tr.empty td {
   color: var(--muted);
   cursor: default;
@@ -984,15 +941,9 @@ td {
   padding: 18px;
   font-family: var(--font);
 }
-.flights th {
-  padding: 8px 10px;
-}
 .progress {
   position: relative;
   height: 22px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--bg);
   overflow: hidden;
   margin-bottom: 12px;
 }
@@ -1115,8 +1066,6 @@ button.small {
   margin-top: 12px;
 }
 .ground-table {
-  width: 100%;
-  font-size: 13px;
   margin-top: 8px;
 }
 .rocket-state {
@@ -1126,20 +1075,8 @@ button.small {
   line-height: 1.2;
   margin: 0 0 10px;
 }
-.rocket-state.tone-good {
-  color: var(--good);
-}
-.rocket-state.tone-warn {
-  color: var(--warn);
-}
-.rocket-state.tone-bad {
-  color: var(--bad);
-}
-.rocket-state.tone-info {
-  color: var(--info);
-}
-.rocket-state.tone-neutral {
-  color: var(--text);
+.rocket-state:is(.tone-good, .tone-warn, .tone-bad, .tone-info) {
+  color: var(--tone);
 }
 .rocket-facts {
   font-size: 15px;
@@ -1148,10 +1085,6 @@ button.small {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: 14px;
-}
-.rocket-facts .stale {
-  color: var(--bad);
-  font-weight: 600;
 }
 .arm-progress {
   margin-top: 12px;
@@ -1170,11 +1103,6 @@ button.small {
   align-items: center;
   font-size: 14px;
   flex-wrap: wrap;
-}
-.gps-head .stale,
-.gps-station .stale {
-  color: var(--bad);
-  font-weight: 600;
 }
 .gps-coords {
   display: flex;
@@ -1223,10 +1151,14 @@ button.small {
   fill: var(--bg);
   stroke: var(--border);
 }
-.gps-compass line {
+.gps-compass line,
+.gps-tilt .tick,
+.gps-tilt .vertical {
   stroke: var(--marker);
 }
-.gps-compass line.major {
+.gps-compass line.major,
+.gps-compass .bearing line,
+.gps-track path {
   stroke: var(--text);
   stroke-width: 1.5;
 }
@@ -1247,19 +1179,19 @@ button.small {
   stroke: var(--bad);
   stroke-width: 3;
 }
-.gps-compass .course polygon {
+.gps-compass .course polygon,
+.gps-track .rocket {
   fill: var(--bad);
 }
 .gps-compass .bearing line {
-  stroke: var(--text);
-  stroke-width: 1.5;
   stroke-dasharray: 3 3;
 }
-.gps-compass .bearing polygon {
+.gps-compass .bearing polygon,
+.gps-compass circle.hub,
+.gps-track .pad {
   fill: var(--text);
 }
 .gps-compass circle.hub {
-  fill: var(--text);
   stroke: none;
 }
 .gps-tilt .arc {
@@ -1267,11 +1199,7 @@ button.small {
   stroke: var(--border);
   stroke-width: 6;
 }
-.gps-tilt .tick {
-  stroke: var(--marker);
-}
 .gps-tilt .vertical {
-  stroke: var(--marker);
   stroke-dasharray: 4 3;
 }
 .gps-tilt .ground-line {
@@ -1289,9 +1217,6 @@ button.small {
   max-width: 260px;
   aspect-ratio: 1;
   margin: 10px auto 0;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 .gps-track.empty {
   display: flex;
@@ -1301,12 +1226,12 @@ button.small {
   font-size: 13px;
   padding: 12px;
 }
-.gps-track .ring {
-  fill: none;
-  stroke: var(--grid);
-}
+.gps-track .ring,
 .gps-track .axis {
   stroke: var(--grid);
+}
+.gps-track .ring {
+  fill: none;
 }
 .gps-track text.scale {
   text-anchor: end;
@@ -1314,11 +1239,6 @@ button.small {
 }
 .gps-track path {
   fill: none;
-  stroke: var(--text);
-  stroke-width: 1.5;
-}
-.gps-track .pad {
-  fill: var(--text);
 }
 .gps-track .station {
   fill: var(--good);
@@ -1326,9 +1246,6 @@ button.small {
 .gps-track .heading {
   stroke: var(--bad);
   stroke-width: 2;
-}
-.gps-track .rocket {
-  fill: var(--bad);
 }
 .gps-station {
   margin-top: 12px;
@@ -1358,12 +1275,6 @@ button.small {
   padding: 0 16px;
   font-size: 14px;
 }
-.ground-actions .arm {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--bg);
-  box-shadow: none;
-}
 .ground-actions .arm:hover:not(:disabled) {
   background: var(--accent);
   border-color: var(--accent);
@@ -1373,17 +1284,9 @@ button.small {
   max-height: 70vh;
   overflow-y: auto;
 }
-.ground-log td:nth-child(1),
-.ground-log td:nth-child(3),
-.ground-log td:nth-child(4),
-.ground-table td.muted {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
 
 /* Flight data recording strip (Live and Ground tabs). */
-.recording { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 10px; border: 1px solid var(--border, #ccc); border-radius: 8px; flex-wrap: wrap; }
+.recording { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 8px; flex-wrap: wrap; }
 .recording.rec-recording { border-color: #d33; }
 .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #d33; animation: rec-blink 1s steps(2) infinite; }
 @keyframes rec-blink { 50% { opacity: 0.2; } }

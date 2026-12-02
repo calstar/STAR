@@ -188,10 +188,6 @@ export class LivePlots {
     }
     this.dirty = true;
   }
-
-  points(): number {
-    return this.charts.reduce((n, c) => n + c.x.length, 0);
-  }
 }
 
 /** A downloaded flight: charts that zoom together, with event markers. */

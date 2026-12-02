@@ -7,7 +7,7 @@
 import { html, nothing, render, type TemplateResult } from "lit-html";
 import { connect, type Api } from "./api";
 import { FlightPlots, LivePlots } from "./plots";
-import type { Command, Reading, ConfigView, FieldView, FlightsView, GroundView, GpsView, HeartbeatRow, Pick, Row, StatusView, Tone, View } from "./types";
+import type { Command, Reading, ConfigView, FieldView, FlightsView, GroundView, GpsView, HeartbeatRow, Pick, Row, StatusView, Tone, Toned, View } from "./types";
 import "./style.css";
 import logoBlue from "./assets/star-logo-blue.png";
 import logoWhite from "./assets/star-logo-white.png";
@@ -52,6 +52,8 @@ function set(patch: Partial<typeof ui>) {
 // ---------------------------------------------------------------- pieces
 
 const chip = (text: string, tone: Tone | null) => html`<span class="chip tone-${tone ?? "neutral"}">${text}</span>`;
+/** A backend [text, tone] pair as a chip; nothing when absent. */
+const toned = (x: Toned | null) => (x ? chip(x[0], x[1]) : nothing);
 
 function rows(list: Row[]) {
   return html`<dl class="rows">
@@ -62,8 +64,8 @@ function rows(list: Row[]) {
   </dl>`;
 }
 
-function card(title: string, body: unknown, cls = "") {
-  return html`<section class="card ${cls}">
+function card(title: string, body: unknown) {
+  return html`<section class="card">
     <h2>${title}</h2>
     ${body}
   </section>`;
@@ -116,7 +118,7 @@ function topbar(v: View) {
     <button class=${open ? "" : "primary"} @click=${() => send({ cmd: open ? "disconnect" : "connect" })}>
       ${open ? "Disconnect" : "Connect"}
     </button>
-    ${v.state ? chip(v.state[0], v.state[1]) : nothing}
+    ${toned(v.state)}
     ${selfTestButton(v)}
     <span class="link-text ${v.link.heartbeat_lost ? "tone-text-bad" : ""}" role="status">${v.link.text}</span>
   </header>`;
@@ -151,14 +153,13 @@ function statusTab(s: StatusView) {
 // ---------------------------------------------------------------- live
 
 function heartbeatTable(rows: HeartbeatRow[]) {
-  const c = (x: [string, Tone] | null) => (x ? chip(x[0], x[1]) : nothing);
   return html`<section class="chart-card heartbeats" data-testid="heartbeats">
     <header><h3>Idle heartbeats <span class="unit">newest first</span></h3></header>
     ${rows.length
       ? html`<div class="heartbeat-scroll"><table>
           <thead><tr><th>#</th><th>Uptime</th><th>Battery</th><th></th><th>Self-test</th><th>Radio, last send</th></tr></thead>
           <tbody>${rows.map(
-            (r) => html`<tr><td>${r.n}</td><td>${r.uptime}</td><td>${r.battery}</td><td>${c(r.battery_state)}</td><td>${r.chips}</td><td>${c(r.radio)}</td></tr>`,
+            (r) => html`<tr><td>${r.n}</td><td>${r.uptime}</td><td>${r.battery}</td><td>${toned(r.battery_state)}</td><td>${r.chips}</td><td>${toned(r.radio)}</td></tr>`,
           )}</tbody>
         </table></div>`
       : html`<p class="muted">Waiting for the first heartbeat (about every 10 s in Idle).</p>`}
@@ -269,37 +270,11 @@ function editor(f: FieldView) {
 function configTab(c: ConfigView) {
   return html`<div class="toolbar">
       <button ?disabled=${!c.can_read} @click=${() => send({ cmd: "config_read" })}>Read from board</button>
-      <button
-        class="primary"
-        ?disabled=${!c.can_write}
-        data-tip="Use these settings now. Lost on reboot."
-        @click=${() => send({ cmd: "config_apply" })}
-      >
-        Apply to board
-      </button>
-      <button
-        class="primary"
-        ?disabled=${!c.can_write}
-        data-tip="Apply, and keep them across reboots."
-        @click=${() => send({ cmd: "config_save" })}
-      >
-        Save to flash
-      </button>
-      <button
-        ?disabled=${!c.can_revert}
-        data-tip="Go back to the board's saved settings."
-        @click=${() => send({ cmd: "config_revert" })}
-      >
-        Revert board to saved
-      </button>
+      <button class="primary" ?disabled=${!c.can_write} data-tip="Use these settings now. Lost on reboot." @click=${() => send({ cmd: "config_apply" })}>Apply to board</button>
+      <button class="primary" ?disabled=${!c.can_write} data-tip="Apply, and keep them across reboots." @click=${() => send({ cmd: "config_save" })}>Save to flash</button>
+      <button ?disabled=${!c.can_revert} data-tip="Go back to the board's saved settings." @click=${() => send({ cmd: "config_revert" })}>Revert board to saved</button>
       <span class="spacer"></span>
-      <button
-        class="ghost"
-        data-tip="Fill in the firmware defaults. Nothing is sent."
-        @click=${() => send({ cmd: "config_defaults" })}
-      >
-        Load defaults
-      </button>
+      <button class="ghost" data-tip="Fill in the firmware defaults. Nothing is sent." @click=${() => send({ cmd: "config_defaults" })}>Load defaults</button>
       <button class="ghost" @click=${() => pick("config_import")}>Import…</button>
       <button class="ghost" @click=${() => pick("config_export")}>Export…</button>
     </div>
@@ -310,13 +285,7 @@ function configTab(c: ConfigView) {
           (g) => html`<section class="card">
             <h2>${g.title}</h2>
             <table class="settings">
-              <thead>
-                <tr>
-                  <th>Setting</th>
-                  <th>New value</th>
-                  <th>On the board</th>
-                </tr>
-              </thead>
+              <thead><tr><th>Setting</th><th>New value</th><th>On the board</th></tr></thead>
               <tbody>
                 ${g.fields.map(
                   (f) => html`<tr class=${f.differs ? "differs" : ""}>
@@ -353,8 +322,6 @@ function configTab(c: ConfigView) {
     </div>`;
 }
 
-// ---------------------------------------------------------------- flights
-
 // ---------------------------------------------------------------- ground
 
 /** Compass rose: course over ground (solid arrow) and the bearing from the ground station to the rocket (dashed). */
@@ -375,10 +342,9 @@ function compass(g: GpsView) {
     const [x, y] = at(deg, 52);
     const [lx, ly] = at(deg - 160, 10);
     const [rx, ry] = at(deg + 160, 10);
-    const [hx, hy] = [x, y];
     return html`<g class=${cls}>
-      <line x1=${c} y1=${c} x2=${hx} y2=${hy}></line>
-      <polygon points="${hx},${hy} ${hx + lx - c},${hy + ly - c} ${hx + rx - c},${hy + ry - c}"></polygon>
+      <line x1=${c} y1=${c} x2=${x} y2=${y}></line>
+      <polygon points="${x},${y} ${x + lx - c},${y + ly - c} ${x + rx - c},${y + ry - c}"></polygon>
     </g>`;
   };
   return html`<svg class="gps-compass" viewBox="0 0 140 140" role="img" aria-label="Course over ground ${g.course}">
@@ -459,7 +425,7 @@ function gpsCard(g: GroundView) {
   return card(
     "GPS & direction",
     html`<div class="gps-head">
-        ${chip(s.fix[0], s.fix[1])}
+        ${toned(s.fix)}
         <span>${s.sats} sats</span>
         <span class=${s.age_stale ? "stale" : "muted"}>${s.age}</span>
       </div>
@@ -510,12 +476,12 @@ function gpsCard(g: GroundView) {
 }
 
 function groundTab(g: GroundView, v: View) {
-  const state = g.rocket ? html`<div class="rocket-state tone-${g.rocket[1]}">${g.rocket[0]}</div>` : html`<div class="rocket-state tone-neutral">No rocket yet</div>`;
+  const [said, tone] = g.rocket ?? ["No rocket yet", "neutral"];
   return html`<div class="ground" data-testid="ground">
     <div class="col">
       ${card(
         "Rocket",
-        html`${state}
+        html`<div class="rocket-state tone-${tone}">${said}</div>
           <dl class="rows rocket-facts">
             <dt>Last heard</dt><dd class=${g.heard_stale ? "stale" : ""}>${g.heard}</dd>
             <dt>Signal</dt><dd>${g.signal}</dd>
@@ -545,7 +511,7 @@ function groundTab(g: GroundView, v: View) {
           ? html`<table class="ground-table">
                 <thead><tr><th>Chip</th><th>Result</th><th>What was read</th><th>When</th></tr></thead>
                 <tbody>${g.chips.map(
-                  (r) => html`<tr><td>${r.name}</td><td>${chip(r.result[0], r.result[1])}</td><td>${r.words}</td><td>${r.when === "boot" ? "boot only" : "live"}</td></tr>`,
+                  (r) => html`<tr><td>${r.name}</td><td>${toned(r.result)}</td><td>${r.words}</td><td>${r.when === "boot" ? "boot only" : "live"}</td></tr>`,
                 )}</tbody>
               </table>
               <table class="ground-table">
@@ -571,6 +537,8 @@ function groundTab(g: GroundView, v: View) {
   </div>`;
 }
 
+// ---------------------------------------------------------------- flights
+
 function flightsTab(f: FlightsView) {
   const sel = f.entries.find((e) => e.session === ui.selected) ?? null;
   const openRow = (s: number, downloaded: boolean) =>
@@ -587,11 +555,7 @@ function flightsTab(f: FlightsView) {
         </select>
       </label>
       <button ?disabled=${!f.can_refresh} @click=${() => send({ cmd: "flights_refresh" })}>Refresh</button>
-      <button
-        class="primary"
-        ?disabled=${!f.can_download || !sel}
-        @click=${() => sel && send({ cmd: "flight_download", session: sel.session })}
-      >
+      <button class="primary" ?disabled=${!f.can_download || !sel} @click=${() => sel && send({ cmd: "flight_download", session: sel.session })}>
         ${sel?.downloaded ? "Download again" : "Download"}
       </button>
       ${f.busy ? html`<button @click=${() => send({ cmd: "flight_cancel" })}>Cancel</button>` : nothing}
@@ -616,16 +580,7 @@ function flightsTab(f: FlightsView) {
       : nothing}
     <section class="card flush">
       <table class="flights">
-        <thead>
-          <tr>
-            <th>Flight</th>
-            <th>Started (UTC)</th>
-            <th>Length</th>
-            <th>Size</th>
-            <th>On this computer</th>
-            <th></th>
-          </tr>
-        </thead>
+        <thead><tr><th>Flight</th><th>Started (UTC)</th><th>Length</th><th>Size</th><th>On this computer</th><th></th></tr></thead>
         <tbody>
           ${f.entries.length
             ? f.entries.map(
@@ -635,27 +590,17 @@ function flightsTab(f: FlightsView) {
                   @click=${() => set({ selected: e.session })}
                   @dblclick=${() => openRow(e.session, e.downloaded)}
                 >
-                  <td><b>${e.name}</b></td>
-                  <td>${e.started}</td>
-                  <td>${e.length}</td>
-                  <td>${e.size}</td>
+                  <td><b>${e.name}</b></td><td>${e.started}</td><td>${e.length}</td><td>${e.size}</td>
                   <td>${e.downloaded ? chip("downloaded", "good") : nothing}</td>
                   <td class="row-action">
                     ${e.downloaded
-                      ? html`<button
-                          class="small"
-                          aria-label=${`View ${e.name}`}
-                          @click=${(ev: Event) => (ev.stopPropagation(), set({ selected: e.session }), send({ cmd: "flight_open", session: e.session }))}
-                        >
-                          View
-                        </button>`
+                      ? html`<button class="small" aria-label=${`View ${e.name}`}
+                          @click=${(ev: Event) => (ev.stopPropagation(), set({ selected: e.session }), send({ cmd: "flight_open", session: e.session }))}>View</button>`
                       : nothing}
                   </td>
                 </tr>`,
               )
-            : html`<tr class="empty">
-                <td colspan="6">No flights listed.</td>
-              </tr>`}
+            : html`<tr class="empty"><td colspan="6">No flights listed.</td></tr>`}
         </tbody>
       </table>
     </section>
@@ -685,24 +630,11 @@ function wipeDialog(f: FlightsView) {
       <p>${f.wipe_warning}</p>
       <label class="stack">
         <span>Type ${f.wipe_word} to confirm</span>
-        <input
-          autofocus
-          .value=${ui.wipeText}
-          @input=${(e: Event) => set({ wipeText: (e.target as HTMLInputElement).value })}
-        />
+        <input autofocus .value=${ui.wipeText} @input=${(e: Event) => set({ wipeText: (e.target as HTMLInputElement).value })} />
       </label>
       <div class="actions">
         <button @click=${() => set({ wipeOpen: false })}>Cancel</button>
-        <button
-          class="danger"
-          ?disabled=${!ok}
-          @click=${() => {
-            send({ cmd: "flight_wipe", confirm: ui.wipeText });
-            set({ wipeOpen: false, selected: null });
-          }}
-        >
-          Wipe
-        </button>
+        <button class="danger" ?disabled=${!ok} @click=${() => (send({ cmd: "flight_wipe", confirm: ui.wipeText }), set({ wipeOpen: false, selected: null }))}>Wipe</button>
       </div>
     </div>
   </div>`;
