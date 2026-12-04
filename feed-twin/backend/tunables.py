@@ -494,6 +494,18 @@ TUNABLES: tuple[Tunable, ...] = (
         step=1.0,
     ),
     Tunable(
+        "engine_ambient",
+        "engine_ambient",
+        "Engine's ambient",
+        "",
+        GROUPS[2],
+        "The stand's air is the ambient the engine states (its card's site, "
+        "94.07 kPa at 627 m): vent ends, open vessels and the unlit chamber sit "
+        "there. Off, they sit at the standard atmosphere. Readings stay gauged "
+        "from the standard atmosphere, as the DAQ's are.",
+        kind="flag",
+    ),
+    Tunable(
         "line_walls",
         "line_walls",
         "Line walls",

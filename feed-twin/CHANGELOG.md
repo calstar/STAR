@@ -4,6 +4,16 @@ The stand app. Versioned in `backend/version.py`; `/api/version` reports it with
 the library version and the commit (and whether the tree was dirty). Physics
 changes are logged in `lib/feedtwin/CHANGELOG.md`; this file is the app.
 
+## Unreleased — 2026-12-02: the engine's ambient
+
+### Changed
+- **Configuration → Engine's ambient** (on): the stand's air is the ambient the
+  engine states, so vented tanks and the idle chamber read the same pressure
+  (13.64 psia on the sample stand, both). Off is the standard atmosphere, as before.
+  The physics is in `lib/feedtwin/CHANGELOG.md`. A run record or repro from before
+  the row existed replays at the standard atmosphere (`_replay_plan`,
+  `scripts/replay_repro.py`); a new one records what it ran at.
+
 ## Unreleased — 2026-12-01: an audit pass
 
 ### Added

@@ -96,6 +96,10 @@ def main() -> int:
     body = {k: v for k, v in (opened.get("body") or {}).items() if k != "stand"}
     if repro.get("hookup"):
         body["hookup"] = repro["hookup"]
+    # A repro from before the stand took its engine's ambient ran at the
+    # standard atmosphere; a newer one says what it ran at.
+    ran = (repro.get("end") or {}).get("setup") or {}
+    body.setdefault("engine_ambient", bool(ran.get("engine_ambient", False)))
     session = ok(
         client.post(
             "/api/session",

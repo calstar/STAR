@@ -269,3 +269,47 @@ def test_the_session_ambient_reaches_the_tanks_it_builds() -> None:
     )
     assert all(b.ambient == site for b in session.bottles.values())
     assert session.ambient == site != AMBIENT
+
+
+def _session_at(site: float | None, **setup: object) -> "object":
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from feedtwin.session import Session, Setup
+    from feedtwin.session.hookup import binding as hookup_binding
+
+    model = assemble_model(
+        read_diagram(json.loads(DRAWING.read_text()), name="ambient"),
+        diagram_id="ambient",
+    )
+    if site is not None:
+        # Only what the session asks an engine for its air.
+        model = replace(model, chamber=SimpleNamespace(ambient_pressure=site))
+    machine = load_machine(tables=TABLES)
+    return Session(
+        model, machine, hookup_binding(model, machine, None), setup=Setup(**setup)
+    )
+
+
+def test_the_stand_sits_in_its_engines_air() -> None:
+    """An engine that states its site's ambient puts the vent ends and the
+    open vessels there (the team, 2026-12-02); the idle chamber sat at 13.64
+    psia beside tanks vented to 14.70."""
+    site = 94_069.7
+    session = _session_at(site)
+    assert session.ambient == site
+    pinned = [n.pressure for n in session.model.built.network.nodes.values()]
+    assert site in pinned and AMBIENT not in pinned
+    assert any(
+        s.pressure == pytest.approx(site, rel=1e-6) for s in session.tanks.values()
+    )
+
+
+def test_the_engines_air_changes_nothing_it_has_nothing_to_say_about() -> None:
+    """Off, the stand is at the standard atmosphere whatever the engine says;
+    on, a drawing with no engine (or one at sea level) is too."""
+    assert _session_at(94_069.7, engine_ambient=False).ambient == AMBIENT
+    assert _session_at(None).ambient == AMBIENT
+    assert _session_at(AMBIENT).ambient == AMBIENT
+    off = _session_at(94_069.7, engine_ambient=False)
+    assert AMBIENT in [n.pressure for n in off.model.built.network.nodes.values()]

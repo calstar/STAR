@@ -58,6 +58,8 @@ def burn_setup(**changes: Any) -> Setup:
         # benchmark (docs/PHYSICS-BENCHMARK.md 2.x) is the scheme it was stated
         # at. A study case asks for line walls itself.
         "line_walls": False,
+        # The stand in its engine's air (2026-12-02): the same again.
+        "engine_ambient": False,
         # The ullage against its dry wall only (2026-10-06): on in the library
         # and the cockpit, off here for the same reason as line walls.
         "ullage_wall_by_level": False,

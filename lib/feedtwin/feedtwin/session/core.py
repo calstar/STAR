@@ -85,6 +85,7 @@ from feedtwin.vessels.tank import Tank, TankRates, TankState
 from feedtwin.vessels.volume import GRAVITY, GasVolume, VesselState
 
 from feedtwin.pid.document import BOUNDARY_TYPES, INLINE_TYPES, SOURCE_TYPES, PidNode
+from feedtwin.pid.network import AMBIENT as NET_AMBIENT
 from feedtwin.pid.network import DOME_HANDLE, DomeLine, DomeLoader, propellant_side
 from feedtwin.session.gauge import ATMOSPHERE, PSI, from_psig, psig, say
 from feedtwin.session.diagnostics import SolverRecord, boundary_nodes, crossing
@@ -754,6 +755,17 @@ class Setup:
     of boil-off, a psi every few seconds with the vent shut. The LOX tank on
     the stand wears an inch of fiberglass (operator). An estimate either way:
     the RTD on the tank and the vent's hiss say what it really is."""
+
+    engine_ambient: bool = True
+    """The stand sits in the air its engine does.
+
+    An engine states the ambient it was sampled at (a card's site, Layer X's
+    elevation): 94.07 kPa at 627 m. With this on (the team, 2026-12-02) that is
+    the pressure of every vent end, open vessel and the unlit chamber; before,
+    the chamber idled at the site's 13.64 psia beside tanks vented to 14.70. Off,
+    or with an engine that states none, the stand's air is the standard
+    atmosphere. The gauge zero is the standard atmosphere either way, as the
+    DAQ's is (ADR 0004)."""
 
     line_walls: bool = True
     """Heat a line's own metal gives the gas flowing through it.
@@ -2289,13 +2301,23 @@ class Session:
         state: str = "Idle",
         setup: Setup | None = None,
         hookup: Hookup | None = None,
-        ambient: float = ATMOSPHERE,
+        ambient: float | None = None,
     ) -> None:
         self.id = uuid.uuid4().hex[:12]
         #: The air the stand sits in [Pa absolute]: what an open vessel, a vent
         #: end and an unlit chamber sit at. Not the gauge zero (``ATMOSPHERE``),
         #: which stays the standard atmosphere for every drawn/wire conversion.
+        site = getattr(model.chamber, "ambient_pressure", None)
+        if ambient is None:
+            follows = (setup or Setup()).engine_ambient
+            ambient = float(site) if follows and site is not None else ATMOSPHERE
         self.ambient = float(ambient)
+        if self.ambient != NET_AMBIENT:
+            # The drawing's vent ends were pinned at the standard atmosphere
+            # when the network was built, before anyone knew the site.
+            for node in model.built.network.nodes.values():
+                if node.pressure is not None and abs(node.pressure - NET_AMBIENT) < 1.0:
+                    node.pressure = self.ambient
         self.model = model
         self.machine = machine
         self.binding = binding

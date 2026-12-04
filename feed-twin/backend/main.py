@@ -5372,7 +5372,10 @@ def _session_from_inputs(
     run's own (``Setup.pressurant``). A gas swap, not a cold flow: the engine
     still burns on its card.
     """
-    setup = replace(parse_setup(dict(inputs.get("setup") or {})), auto_vent=False)
+    # A record from before the stand took its engine's ambient ran at the
+    # standard atmosphere, and replays there.
+    asked = {"engine_ambient": False, **dict(inputs.get("setup") or {})}
+    setup = replace(parse_setup(asked), auto_vent=False)
     if pressurant:
         setup = replace(setup, pressurant=pressurant)
     stand = _stand(

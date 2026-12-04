@@ -401,6 +401,8 @@ export interface StandSetup {
   chilldown: number;
   /** Heat the lines' own metal gives the gas. */
   line_walls: boolean;
+  /** The stand's air is the ambient the engine states, not the standard atmosphere. */
+  engine_ambient: boolean;
   /** Air film on the outside of the tanks [W/(m^2.K)]; zero is a tank with
    *  no outside. In series with the insulation the drawing declares. */
   ambient_leak: number;
