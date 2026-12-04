@@ -106,6 +106,29 @@ def test_the_repro_carries_the_drawing_the_setup_and_every_command() -> None:
     assert solver["flags"] == repro["end"]["flags"]
 
 
+def test_a_refused_command_changes_nothing_and_is_not_remembered() -> None:
+    """A command with a bad later part moved the state and was still written
+    into the repro."""
+    upload = client.post(
+        "/api/library/diagrams",
+        files={"file": ("repro LE4.json", DRAWING.read_bytes(), "application/json")},
+    )
+    diagram = upload.json()["artifact"]["id"]
+    UPLOADED.append(diagram)
+    sid = client.post(
+        "/api/session",
+        params={"diagram": diagram},
+        json={"state": "Idle", "ignore_gse": True},
+    ).json()["id"]
+    refused = client.post(
+        f"/api/session/{sid}/command", json={"state": "Armed", "skip_chill": "NOPE"}
+    )
+    assert refused.status_code == 404
+    tick = client.post(f"/api/session/{sid}/tick", json={"dt": 0.01})
+    assert tick.json()["state"] == "Idle"
+    assert client.get(f"/api/session/{sid}/repro").json()["events"] == []
+
+
 def test_the_repro_carries_the_drawing_tabs_overrides() -> None:
     """The other machine's override store has none of this one's: a stand
     built on an override replayed there as drawn."""

@@ -126,6 +126,7 @@ from feedtwin.session.burn import (
     regulator_lockup,
     run_burn,
 )
+from stardesign import admins
 from stardesign.userdata import slug_user
 from feedtwin.pid.roles import ground_ids, vent_branches
 from feedtwin.session.hookup import (
@@ -178,7 +179,20 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="feed-twin API", version=feedtwin.__version__, lifespan=_lifespan)
+def _own_session(request: Request) -> None:
+    """A session is its opener's: any ``/api/session/{session_id}/...`` route
+    refuses another caller. One with no record stays as it was (the route's 404)."""
+    opened = _OPENED.get(request.path_params.get("session_id", ""))
+    if opened is not None and opened.user != _who(request):
+        raise HTTPException(status_code=403, detail="That stand is another user's.")
+
+
+app = FastAPI(
+    title="feed-twin API",
+    version=feedtwin.__version__,
+    lifespan=_lifespan,
+    dependencies=[Depends(_own_session)],
+)
 # Every refusal is {"detail": "<one plain sentence>"}, validation lists and
 # unexpected errors included (backend.errors).
 errors.install(app)
@@ -751,6 +765,16 @@ def _pulled_by(artifact: Artifact, viewer: str) -> None:
         library.put_record(ACCESS, artifact.id, record)
 
 
+def _added(artifact: Artifact, existed: bool, by: str) -> None:
+    """Remember who put a new artifact in the library: only they may delete it.
+    Not a read gate: :func:`_gates` and :func:`_may_read` never look at it."""
+    if existed:
+        return
+    record = _access(artifact.id)
+    record.pop("key", None)
+    library.put_record(ACCESS, artifact.id, {**record, "added_by": by})
+
+
 def _publish(artifact: Artifact, by: str) -> None:
     """``artifact`` reached this library by an upload or a bundle as well:
     the bytes were the uploader's to give, so it is everyone's now."""
@@ -1133,19 +1157,8 @@ async def list_artifacts(
     return [_out(a) for a in await _visible(request, listed)]
 
 
-@app.post("/api/library/diagrams")
-async def import_diagram(request: Request, file: UploadFile) -> ImportResult:
-    """Import a P&ID saved out of pid-designer. An upload is everyone's: one
-    that is a drawing pulled here before publishes that one (:func:`_publish`)."""
-    data = await file.read()
-    try:
-        payload = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=f"that file is not a P&ID: expected JSON with 'nodes' and "
-            f"'edges' ({exc})",
-        ) from exc
+def _require_drawing(payload: Any, name: str) -> None:
+    """Refuse JSON that is not a drawing the twin could open."""
     if not isinstance(payload, dict) or "nodes" not in payload:
         raise HTTPException(
             status_code=422,
@@ -1168,11 +1181,27 @@ async def import_diagram(request: Request, file: UploadFile) -> ImportResult:
             detail="that is not a P&ID: every node and edge is an object.",
         )
     try:
-        read_diagram(payload, name=file.filename or "diagram")
+        read_diagram(payload, name=name)
     except (ValueError, TypeError) as exc:
         raise HTTPException(
             status_code=422, detail=f"that P&ID cannot be read: {exc}"
         ) from exc
+
+
+@app.post("/api/library/diagrams")
+async def import_diagram(request: Request, file: UploadFile) -> ImportResult:
+    """Import a P&ID saved out of pid-designer. An upload is everyone's: one
+    that is a drawing pulled here before publishes that one (:func:`_publish`)."""
+    data = await file.read()
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"that file is not a P&ID: expected JSON with 'nodes' and "
+            f"'edges' ({exc})",
+        ) from exc
+    _require_drawing(payload, file.filename or "diagram")
     # The same drawing saved with other formatting is the drawing already
     # here, not a second copy under another name (D-52).
     same = _same_drawing(payload)
@@ -1187,6 +1216,7 @@ async def import_diagram(request: Request, file: UploadFile) -> ImportResult:
         suffix=".json",
         summary=diagram_summary(payload),
     )
+    _added(artifact, existed, _who(request))
     return ImportResult(artifact=_out(artifact), already_present=existed)
 
 
@@ -1209,6 +1239,7 @@ async def import_engine(request: Request, file: UploadFile) -> ImportResult:
         suffix=".yaml",
         summary=engine_summary(design),
     )
+    _added(artifact, existed, _who(request))
     _publish(artifact, _who(request))
     problem = ""
     if not _card_info(artifact):
@@ -1354,6 +1385,7 @@ async def import_stand_bundle(
             status_code=422,
             detail=f"That bundle's drawing is not readable JSON ({exc}).",
         ) from exc
+    _require_drawing(payload, str(carried.get("name") or "drawing"))
     same = _same_drawing(payload)
     if same is not None:
         drawing_art = same
@@ -1367,7 +1399,7 @@ async def import_stand_bundle(
             request.headers,
         )
         notes.extend(said)
-        drawing_art, _ = library.add(
+        drawing_art, drawing_existed = library.add(
             carried["text"].encode("utf-8"),
             kind="diagram",
             name=str(carried.get("name") or raw.get("name") or "imported drawing"),
@@ -1376,6 +1408,7 @@ async def import_stand_bundle(
             summary=diagram_summary(payload),
             notes=" ".join(said),
         )
+        _added(drawing_art, drawing_existed, _who(request))
 
     engine_art: Artifact | None = None
     carried_engine = raw.get("engine")
@@ -1402,6 +1435,7 @@ async def import_stand_bundle(
             summary=engine_summary(design),
             notes=" ".join(said),
         )
+        _added(engine_art, existed, _who(request))
         if existed and (engine_art.name, engine_art.source) != (name, source):
             # The same bytes are the same artifact, whatever the stand called
             # it: said, or the header names an engine the stand never did.
@@ -1645,6 +1679,7 @@ async def import_from_source(
     )
     # The same bytes pulled from another document are this artifact too, and
     # whoever may open that document may read it (:func:`_may_read`).
+    _added(artifact, existed, _who(request))
     _alias(artifact, provenance)
     _pulled_by(artifact, _who(request))
     if tool.kind == "engine":
@@ -1788,6 +1823,7 @@ async def refresh_artifact(request: Request, artifact_id: str) -> ImportResult:
         suffix=tool.suffix,
         summary=summary,
     )
+    _added(fresh, existed, _who(request))
     _alias(fresh, provenance)
     _pulled_by(fresh, _who(request))
     if tool.kind == "engine":
@@ -1830,7 +1866,7 @@ def _references(artifact_id: str) -> list[str]:
 
 
 @app.delete("/api/library/{artifact_id}", dependencies=READABLE)
-def remove_artifact(artifact_id: str) -> dict[str, str]:
+def remove_artifact(artifact_id: str, request: Request) -> dict[str, str]:
     """Remove an artifact. Removed means removed: a shipped drawing or the
     sample is not put back on the next restart (D-78).
 
@@ -1840,6 +1876,21 @@ def remove_artifact(artifact_id: str) -> dict[str, str]:
     ``def``: it reads every stand and run summary off the disk."""
     try:
         artifact = library.get(artifact_id)
+        record = _access(artifact_id)
+        owners = [*(record.get("pulled_by") or []), record.get("added_by")]
+        if any(owners):
+            allowed = _who(request) in owners
+        else:  # added before owners were recorded, shipped, or sample
+            allowed = admins.is_admin(request, userdata.store)
+        if not allowed:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Only whoever added this can delete it"
+                    if any(owners)
+                    else "Only an admin can delete this: nobody is recorded as having added it."
+                ),
+            )
         identity = _identity(artifact)
         named = _references(artifact_id)
         if named:
@@ -3123,6 +3174,8 @@ async def open_session(
     # left holding a seat until the server is full.
     replaces = str(settings.pop("replaces", "") or "")
     closed = _CLOSED.get(replaces, "")
+    if (taken := _OPENED.get(replaces)) is not None and taken.user != _who(request):
+        raise HTTPException(status_code=403, detail="That stand is another user's.")
     if replaces in _SESSIONS:
         _close_session(
             replaces,
@@ -3724,8 +3777,6 @@ async def command_session(
     the setup, or skip a load's chilldown (``skip_chill``)."""
     session = _session(session_id)
     settings = dict(body or {})
-    _remember(session_id, session, {"command": settings})
-
     # Read before anything is done: a command that cannot be read is refused
     # whole, and the stand is as it was.
     asked = (
@@ -3761,6 +3812,60 @@ async def command_session(
         release = "" if wanted in ("", "*") else _operated(session, wanted)
     had = session.setup
 
+    hookup = session.hookup
+    aliases = settings.get("aliases")
+    if isinstance(aliases, Mapping):
+        # Names only: the running stand takes them without reopening.
+        # (A session with no hookup drives the dome the old way; an empty
+        # hookup would stop that, so it has nowhere to keep names.)
+        if hookup is None:
+            raise HTTPException(
+                status_code=409, detail="This stand has no hookup to name things in."
+            )
+        named = Hookup.from_dict({"aliases": aliases}).aliases
+        hookup = replace(hookup, aliases=named)
+    names = settings.get("names")
+    if isinstance(names, Mapping):
+        # The console's names, live: aliases, and the DAQ box when only what
+        # its connectors are called changed. A name a table row goes by is
+        # wiring -- renaming a valve's connector moves it off its row -- so
+        # that needs a fresh stand, and is refused here rather than half done.
+        if hookup is None:
+            raise HTTPException(
+                status_code=409, detail="This stand has no hookup to name things in."
+            )
+        try:
+            fresh = Hookup.from_dict(
+                {
+                    "aliases": names.get("aliases") or {},
+                    "channels": names.get("channels"),
+                }
+            )
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Names without connectors leave the box as it is.
+        channels = fresh.channels if "channels" in names else hookup.channels
+        if channels is not None and hookup.channels is not None:
+            here = {n.id for n in session.model.diagram.nodes}
+            channels = tuple(c for c in channels if c.symbol in here)
+        renamed = replace(
+            hookup,
+            aliases=fresh.aliases,
+            channels=channels if hookup.channels is not None else None,
+        )
+        before = {(c.board, c.slot, c.symbol) for c in hookup.channels or ()}
+        after = {(c.board, c.slot, c.symbol) for c in renamed.channels or ()}
+        rebound = hookup_binding(session.model, session.machine, renamed).to_symbol
+        if before != after or dict(rebound) != dict(session.binding.to_symbol):
+            raise HTTPException(
+                status_code=409,
+                detail="That changes what a state-table row drives; save it to "
+                "restart the stand wired the new way.",
+            )
+        hookup = renamed
+    skip = settings.get("skip_chill")
+    if skip and skip is not True and str(skip) not in session.tanks:
+        raise HTTPException(status_code=404, detail=f"no tank {str(skip)!r}")
     if session.tripped and "state" in settings:
         raise HTTPException(status_code=409, detail=session.tripped)
     if "state" in settings:
@@ -3777,6 +3882,9 @@ async def command_session(
         # regulator-ullage loop is too stiff for real time now simply runs
         # slower than the wall clock, and the panel says by how much; that is
         # honest and it is never a frozen screen.
+    # Everything that can refuse has; only now is the command the stand's.
+    _remember(session_id, session, {"command": settings})
+    session.hookup = hookup
     if turned is not None:
         found, value = turned
         if found.id == DOME:
@@ -3785,56 +3893,6 @@ async def command_session(
             session.setup = _setup({"copv_target": value}, session.setup)
         else:
             session.knobs[found.id] = value
-    aliases = settings.get("aliases")
-    if isinstance(aliases, Mapping):
-        # Names only: the running stand takes them without reopening.
-        # (A session with no hookup drives the dome the old way; an empty
-        # hookup would stop that, so it has nowhere to keep names.)
-        if session.hookup is None:
-            raise HTTPException(
-                status_code=409, detail="This stand has no hookup to name things in."
-            )
-        named = Hookup.from_dict({"aliases": aliases}).aliases
-        session.hookup = replace(session.hookup, aliases=named)
-    names = settings.get("names")
-    if isinstance(names, Mapping):
-        # The console's names, live: aliases, and the DAQ box when only what
-        # its connectors are called changed. A name a table row goes by is
-        # wiring -- renaming a valve's connector moves it off its row -- so
-        # that needs a fresh stand, and is refused here rather than half done.
-        if session.hookup is None:
-            raise HTTPException(
-                status_code=409, detail="This stand has no hookup to name things in."
-            )
-        try:
-            fresh = Hookup.from_dict(
-                {
-                    "aliases": names.get("aliases") or {},
-                    "channels": names.get("channels"),
-                }
-            )
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        # Names without connectors leave the box as it is.
-        channels = fresh.channels if "channels" in names else session.hookup.channels
-        if channels is not None and session.hookup.channels is not None:
-            here = {n.id for n in session.model.diagram.nodes}
-            channels = tuple(c for c in channels if c.symbol in here)
-        renamed = replace(
-            session.hookup,
-            aliases=fresh.aliases,
-            channels=channels if session.hookup.channels is not None else None,
-        )
-        before = {(c.board, c.slot, c.symbol) for c in session.hookup.channels or ()}
-        after = {(c.board, c.slot, c.symbol) for c in renamed.channels or ()}
-        rebound = hookup_binding(session.model, session.machine, renamed).to_symbol
-        if before != after or dict(rebound) != dict(session.binding.to_symbol):
-            raise HTTPException(
-                status_code=409,
-                detail="That changes what a state-table row drives; save it to "
-                "restart the stand wired the new way.",
-            )
-        session.hookup = renamed
     if valve is not None:
         try:
             session.set_valve(valve, bool(settings.get("open")))
@@ -3842,7 +3900,6 @@ async def command_session(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     if release is not None:
         session.release(release)
-    skip = settings.get("skip_chill")
     if skip:
         # True: every vehicle tank still chilling; a tank id: that one.
         try:
@@ -5315,7 +5372,10 @@ def _session_from_inputs(
     run's own (``Setup.pressurant``). A gas swap, not a cold flow: the engine
     still burns on its card.
     """
-    setup = replace(parse_setup(dict(inputs.get("setup") or {})), auto_vent=False)
+    # A record from before the stand took its engine's ambient ran at the
+    # standard atmosphere, and replays there.
+    asked = {"engine_ambient": False, **dict(inputs.get("setup") or {})}
+    setup = replace(parse_setup(asked), auto_vent=False)
     if pressurant:
         setup = replace(setup, pressurant=pressurant)
     stand = _stand(
@@ -5661,6 +5721,10 @@ async def explain_runs(
     """Re-run both runs from T-0, then the first with one input group at a time
     taken from the second; the answer is each group's share of the change, and
     the interaction the single swaps leave unexplained."""
+    if any(
+        not isinstance(body.get(k), (str, type(None))) for k in ("owner_a", "owner_b")
+    ):
+        raise HTTPException(status_code=422, detail="owner_a and owner_b are names")
     first = _run_for(request, str(body.get("a") or ""), body.get("owner_a"))
     second = _run_for(request, str(body.get("b") or ""), body.get("owner_b"))
     longest = max(

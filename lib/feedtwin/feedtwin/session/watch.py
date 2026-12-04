@@ -211,20 +211,20 @@ class Watcher:
         for sim in session.tanks.values():
             for node, side in ((sim.ullage_node, "gas"), (sim.outlet_node, "liquid")):
                 pressure = net.nodes[node].pressure
-                if pressure is None or abs(pressure - ATMOSPHERE) <= HELD_DP:
+                if pressure is None or abs(pressure - session.ambient) <= HELD_DP:
                     continue
                 if side == "liquid" and sim.state.liquid_mass <= 1e-3:
                     continue
-                drawn = _path_to_air(net, node, shut_by_valve, vessels)
+                drawn = _path_to_air(net, node, shut_by_valve, vessels, session.ambient)
                 if drawn is None:
                     continue
                 gas_in, gas_out = session._split_at(node, flows)
                 if gas_in + gas_out > STILL_FLOW:
                     continue
-                solved = _path_to_air(net, node, isolated, vessels)
+                solved = _path_to_air(net, node, isolated, vessels, session.ambient)
                 cut = [b for b in drawn if b in isolated]
                 detail = (
-                    f"{say(pressure, 1)} ({(pressure - ATMOSPHERE) / PSI:+.1f} psi "
+                    f"{say(pressure, 1)} ({(pressure - session.ambient) / PSI:+.1f} psi "
                     f"off atmosphere) at the {side} side, "
                     f"open to the air through {', '.join(name(b) for b in drawn[:6])}"
                 )
@@ -285,7 +285,11 @@ class Watcher:
 
 
 def _path_to_air(
-    net: object, start: str, shut: frozenset[str], vessels: set[str]
+    net: object,
+    start: str,
+    shut: frozenset[str],
+    vessels: set[str],
+    ambient: float = ATMOSPHERE,
 ) -> list[str] | None:
     """The branches of a path from ``start`` to the air (a fixed node at
     atmosphere that is not a vessel), avoiding ``shut`` -- or None."""
@@ -307,7 +311,7 @@ def _path_to_air(
             came[there] = (here, branch_id)
             node = net.nodes[there]  # type: ignore[attr-defined]
             if node.pressure is not None:
-                if abs(node.pressure - ATMOSPHERE) <= AIR_BAND:
+                if abs(node.pressure - ambient) <= AIR_BAND:
                     path = []
                     at = there
                     while at != start:

@@ -334,6 +334,7 @@ export function StandProvider({ children }: { children: ReactNode }) {
     ullage_vapour: true,
     chilldown: 100,
     line_walls: true,
+    engine_ambient: true,
     ambient_leak: 8,
     // What this browser last ran with: a backend restart and a reload used to
     // reopen the stand on these defaults, silently -- Ignore the drawn GSE and
