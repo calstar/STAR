@@ -1199,6 +1199,9 @@ class TankSim:
     node: object = None
     #: Maximum allowable working pressure [Pa], 0 if the drawing gives none.
     mawp: float = 0.0
+    #: The air this tank vents to and sits in when open [Pa absolute]; the
+    #: session's (:attr:`Session.ambient`), not the gauge zero.
+    ambient: float = ATMOSPHERE
     #: Dials the session copies in each tick (see feed-twin backend/tunables.py).
     full_fraction: float = FULL_FRACTION
     #: What a load stops at [kg]: the engine's fire load for this tank
@@ -1365,7 +1368,7 @@ class TankSim:
         state = self.state
         if state.liquid_temperature >= CRYOGENIC_K:
             return False
-        target = self._chill_target(min(self.pressure, AMBIENT))
+        target = self._chill_target(min(self.pressure, self.ambient))
         walls = [state.ullage.wall_temperature]
         if state.wetted_wall_temperature is not None:
             walls.append(state.wetted_wall_temperature)
@@ -1762,7 +1765,7 @@ class TankSim:
             # dT ~ (dU/dt) / (m . cv), estimated from the enthalpy crossing the
             # boundary. Only a scale -- the retry below is what guarantees it.
             gas_T = self.tank.gas_temperature(self.state)
-            cv = max(self.tank.gas.get("cv", p=AMBIENT, T=gas_T), 1.0)
+            cv = max(self.tank.gas.get("cv", p=self.ambient, T=gas_T), 1.0)
             d_temperature = abs(net_gas * enthalpy) * dt / (self.state.ullage.mass * cv)
             by_temperature = d_temperature / (gas_T * MAX_TEMPERATURE_FRACTION)
             steps = min(int(max(by_mass, by_temperature)) + 1, MAX_VESSEL_STEPS)
@@ -1841,7 +1844,7 @@ class TankSim:
         # fully vented tank ends up anyway.
         volume = max(self.tank.ullage_volume(self.state), 1e-9)
         wall = self.state.ullage.wall_temperature
-        mass = self.tank.gas.get("rho", p=AMBIENT, T=wall) * volume
+        mass = self.tank.gas.get("rho", p=self.ambient, T=wall) * volume
         start = self.state
         left = dt - done * dt / (1 << halvings)
         # `replace`, not a fresh TankState: rebuilding field by field drops
@@ -1851,7 +1854,7 @@ class TankSim:
             self.state,
             ullage=VesselState(
                 mass=mass,
-                energy=self.tank.gas.get("u", p=AMBIENT, T=wall) * mass,
+                energy=self.tank.gas.get("u", p=self.ambient, T=wall) * mass,
                 wall_temperature=wall,
             ),
             # The ullage was rebuilt from atmosphere, so any vapour that was in
@@ -1897,7 +1900,7 @@ class TankSim:
             if wall_temperature is None
             else wall_temperature
         )
-        return float(self.tank.gas.get("rho", p=AMBIENT, T=wall)) * volume
+        return float(self.tank.gas.get("rho", p=self.ambient, T=wall)) * volume
 
     def _specific_energy_at(self, mass: float, temperature: float) -> float:
         """The pressurant's specific internal energy [J/kg] as ``mass`` of it
@@ -1917,7 +1920,7 @@ class TankSim:
                 return float(self.tank.gas.get("u", rho=mass / volume, T=temperature))
             except (ValueError, PropertyError):
                 pass
-        return float(self.tank.gas.get("u", p=AMBIENT, T=temperature))
+        return float(self.tank.gas.get("u", p=self.ambient, T=temperature))
 
     def _gas_temperature_of(self, ullage: VesselState) -> float:
         """The pressurant's own temperature in ``ullage`` [K]; the wall's when
@@ -1953,7 +1956,7 @@ class TankSim:
             vapour = self.tank.vapour_pressure(self.state)
         except (ValueError, PropertyError):
             vapour = 0.0
-        partial = AMBIENT - vapour
+        partial = self.ambient - vapour
         if partial <= 0.0:
             return 0.0
         temperature = self._gas_temperature_of(held)
@@ -2010,7 +2013,7 @@ class TankSim:
             floor = min(floor, self.state.ullage.mass)
             restate_at = self._gas_temperature_of(ullage)
             try:
-                below = self.tank.pressure(self.state) < AMBIENT
+                below = self.tank.pressure(self.state) < self.ambient
             except (ValueError, PropertyError):
                 below = False
             if below:
@@ -2026,7 +2029,7 @@ class TankSim:
             floor = min(floor, self.state.ullage.mass)
         elif self.state.vapour_mass > 0.0:
             try:
-                above = self.tank.pressure(self.state) > AMBIENT
+                above = self.tank.pressure(self.state) > self.ambient
             except (ValueError, PropertyError):
                 above = False
             if above:
@@ -2077,6 +2080,8 @@ class BottleSim:
     venting: bool = False
     target: float = from_psig(4500.0)
     fill_seconds: float = 9.7
+    #: The air this bottle vents to [Pa absolute]; the session's.
+    ambient: float = ATMOSPHERE
     #: Temperature of the cart's gas [K]; the session copies it in each tick.
     fill_supply_T: float = FILL_SUPPLY_T
     charged: bool = False
@@ -2117,7 +2122,7 @@ class BottleSim:
         """``mdot_in`` is gas the drawing itself delivers (a cart drawn on the
         GSE page, charging through its own valves); zero for a bottle whose
         GSE is not drawn, which is charged by ``filling`` instead."""
-        if self.pressure > 2.0 * AMBIENT:
+        if self.pressure > 2.0 * self.ambient:
             self.charged = True
         # The most it has held since the charge it is on: a charge starts what
         # a later "down to" is down from. Kept from a charge before a dump, a
@@ -2200,7 +2205,7 @@ class BottleSim:
             )
         except (ValueError, PropertyError):
             gas_T = state.wall_temperature
-        return self.volume.initial_state(pressure=AMBIENT, temperature=gas_T)
+        return self.volume.initial_state(pressure=self.ambient, temperature=gas_T)
 
     def _at_atmosphere(self, stepped: VesselState) -> VesselState:
         """``stepped``, or an atmosphere at the gas's own temperature if it went
@@ -2284,8 +2289,13 @@ class Session:
         state: str = "Idle",
         setup: Setup | None = None,
         hookup: Hookup | None = None,
+        ambient: float = ATMOSPHERE,
     ) -> None:
         self.id = uuid.uuid4().hex[:12]
+        #: The air the stand sits in [Pa absolute]: what an open vessel, a vent
+        #: end and an unlit chamber sit at. Not the gauge zero (``ATMOSPHERE``),
+        #: which stays the standard atmosphere for every drawn/wire conversion.
+        self.ambient = float(ambient)
         self.model = model
         self.machine = machine
         self.binding = binding
@@ -2380,7 +2390,7 @@ class Session:
         #: Each ullage's stiffest reachable regulator slope, per shut set and
         #: boundaries (_regulator_slopes).
         self._regulator_memo: tuple[object, dict[str, float]] = (None, {})
-        self._chamber_guess = AMBIENT
+        self._chamber_guess = self.ambient
         self._last_chamber: ChamberResult | None = None
         # A cold chamber is open to atmosphere through its own nozzle, so pin
         # the boundary there before the first solve rather than leaving the
@@ -2403,7 +2413,7 @@ class Session:
         # the drawing at build time.
         self._build_line_walls()
         self._chamber_node = ""
-        self._design_chamber = AMBIENT
+        self._design_chamber = self.ambient
         net_nodes = self.model.built.network.nodes
         # With an engine attached the chamber is a node the engine built
         # (`ENG.chamber`); without one it is the ENGINE symbol's own node. The
@@ -2418,8 +2428,8 @@ class Session:
         for anchor in candidates:
             if anchor and anchor in net_nodes:
                 self._chamber_node = anchor
-                self._design_chamber = net_nodes[anchor].pressure or AMBIENT
-                net_nodes[anchor].pressure = AMBIENT
+                self._design_chamber = net_nodes[anchor].pressure or self.ambient
+                net_nodes[anchor].pressure = self.ambient
                 break
         # Pressure held in a section that is shut off at both ends. The solver
         # reports such a node as its live neighbour's pressure and says so via
@@ -2792,7 +2802,7 @@ class Session:
             label = node.label or drawing_id
             try:
                 start = tank.initial_state(
-                    pressure=AMBIENT,
+                    pressure=self.ambient,
                     liquid_mass=0.0,
                     liquid_temperature=temperature,
                     gas_temperature=293.15,
@@ -2817,6 +2827,7 @@ class Session:
                 ullage_node=ports.ullage,
                 outlet_node=ports.outlet,
                 full_fraction=self.setup.full_fraction,
+                ambient=self.ambient,
             )
             if drawing_id in self.ground:
                 # A cart tank arrives filled -- a fuel transfer tank is loaded
@@ -2829,7 +2840,7 @@ class Session:
                 # filled in the shop and pressed on the pad.
                 dewar = getattr(node, "drawn_as", "") == "DEWAR"
                 drawn = node.params.get("pressure")
-                held = drawn.si if (dewar and drawn is not None) else AMBIENT
+                held = drawn.si if (dewar and drawn is not None) else self.ambient
                 sim.state = tank.initial_state(
                     pressure=held,
                     liquid_mass=loaded,
@@ -2907,7 +2918,7 @@ class Session:
                 label=node.label or node.id,
                 volume=gas,
                 state=gas.initial_state(
-                    pressure=rated if delivered else AMBIENT,
+                    pressure=rated if delivered else self.ambient,
                     temperature=ambient_T,
                 ),
                 node=node.id,
@@ -2921,6 +2932,7 @@ class Session:
                 ),
                 fill_seconds=self.setup.copv_fill_s,
                 charged=delivered,
+                ambient=self.ambient,
                 mawp=_trip_limit(
                     node, self.setup.burst_safety_factor, self.assumptions
                 ),
@@ -3394,9 +3406,9 @@ class Session:
         if line.loader in port_side or self._dome_primed:
             held = live
         elif any(v in port_side and is_open(v) for v in line.vents):
-            held = AMBIENT
+            held = self.ambient
         else:
-            held = self._dome_held.get(line.loaded, AMBIENT)
+            held = self._dome_held.get(line.loaded, self.ambient)
         self._dome_held[line.loaded] = held
         # What the line's transducers read: the dome on its side, the loader's
         # outlet on the loader's side of a shut valve.
@@ -3820,7 +3832,7 @@ class Session:
         # across a regulated supply. A fuel tank draining by gravity at an
         # Engine Abort with the LOX tank empty (its vent open on the manifold)
         # read 0.27 ms and ran the panel 40x slower than real time.
-        if supply - AMBIENT <= band:
+        if supply - self.ambient <= band:
             return float("inf")
         if drained < PRESS_PATH_DRAIN_FRACTION * band:
             return float("inf")
@@ -4381,7 +4393,7 @@ class Session:
         def mismatch(res: SteadyResult, p: float) -> tuple[ChamberResult, float]:
             flows = res.flows if res.converged else self._last_flows
             eq = equilibrium(flows)
-            return eq, max(eq.pressure, AMBIENT) - p
+            return eq, max(eq.pressure, self.ambient) - p
 
         def solve_at(p: float) -> SteadyResult:
             net.nodes[node].pressure = p
@@ -4390,16 +4402,16 @@ class Session:
             self._accept(res)
             return res
 
-        p = max(self._chamber_guess, AMBIENT)
+        p = max(self._chamber_guess, self.ambient)
         eq, g = mismatch(result, p)
         tolerance = self.setup.chamber_tolerance_psi * PSI
         if abs(g) > tolerance:
             feed = max(
-                [sim.outlet_pressure for sim in self.tanks.values()] + [p, AMBIENT]
+                [sim.outlet_pressure for sim in self.tanks.values()] + [p, self.ambient]
             )
-            lo, g_lo = (p, g) if g > 0.0 else (AMBIENT, None)
+            lo, g_lo = (p, g) if g > 0.0 else (self.ambient, None)
             hi, g_hi = (p, g) if g < 0.0 else (feed, None)
-            p_next = min(max(p + g, AMBIENT), feed)
+            p_next = min(max(p + g, self.ambient), feed)
             for _ in range(CHAMBER_ITERATIONS):
                 result = solve_at(p_next)
                 p = p_next
@@ -5208,7 +5220,7 @@ class Session:
         solved = self._held(result)
         pressures = dict(solved)
         for node in held:
-            pressures[node] = self._trapped.get(node, AMBIENT)
+            pressures[node] = self._trapped.get(node, self.ambient)
         pressures.update(self._dome_readings)
         for node, value in solved.items():
             if node not in held:
@@ -5321,7 +5333,7 @@ class Session:
             return float(arrived)
         return float(
             bottle.volume.fluid.get(
-                "h", p=max(bottle.pressure, AMBIENT), T=self.setup.fill_supply_T
+                "h", p=max(bottle.pressure, self.ambient), T=self.setup.fill_supply_T
             )
         )
 
@@ -5705,7 +5717,7 @@ class Session:
         ]
         lit = arriving > MIN_CHAMBER_FLOW and bool(feeds)
         lit = lit and min(feeds) > self._design_chamber
-        net.nodes[chamber].pressure = self._design_chamber if lit else AMBIENT
+        net.nodes[chamber].pressure = self._design_chamber if lit else self.ambient
 
     def _burnout_check(self) -> None:
         """Burnout: a tank ran dry during Fire, so the sequence goes to Vent.

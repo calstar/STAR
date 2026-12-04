@@ -238,3 +238,34 @@ def test_a_dry_transfer_tank_is_a_tee_the_fill_line_drains_through() -> None:
     assert fuel.pressure < AMBIENT + 0.5 * 6894.76, "and then the fuel tank"
     assert fuel.state.liquid_mass > 5.0, "down to its head, not drained"
     assert not [f for f in session.watcher.flags if f.check == "held_open"]
+
+
+def test_the_session_ambient_reaches_the_tanks_it_builds() -> None:
+    """The stand's air is the session's: a site at altitude starts its open
+    vessels at that pressure, not the standard atmosphere (which stays the
+    gauge zero)."""
+    from feedtwin.session import Session
+    from feedtwin.session.hookup import binding as hookup_binding
+
+    site = 70_000.0
+    model = assemble_model(
+        read_diagram(json.loads(DRAWING.read_text()), name="ambient"),
+        diagram_id="ambient",
+    )
+    machine = load_machine(tables=TABLES)
+    session = Session(
+        model, machine, hookup_binding(model, machine, None), ambient=site
+    )
+    assert session.tanks and all(s.ambient == site for s in session.tanks.values())
+    # The empty vessels start in that air (the pressurised cart tank and charged
+    # bottles start where the drawing puts them).
+    assert any(
+        s.pressure == pytest.approx(site, rel=1e-6) for s in session.tanks.values()
+    )
+    assert any(
+        b.pressure == pytest.approx(site, rel=1e-6)
+        for b in session.bottles.values()
+        if not b.charged
+    )
+    assert all(b.ambient == site for b in session.bottles.values())
+    assert session.ambient == site != AMBIENT
