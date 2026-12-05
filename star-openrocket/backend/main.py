@@ -135,6 +135,7 @@ from .recovery.routers import (  # noqa: E402
     configs_store,
     crosscheck,
     devices,
+    dispersion,
     ejection,
     settings,
     simulate,
@@ -151,6 +152,7 @@ for _recovery_router in (
     climatology,
     settings,
     configs_store,
+    dispersion,
 ):
     app.include_router(_recovery_router.router)
 

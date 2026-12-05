@@ -9,7 +9,6 @@ the window and says how far away in time each one is.
 
 from __future__ import annotations
 
-import os
 import sys
 from datetime import datetime, timedelta, timezone
 
