@@ -59,10 +59,10 @@ Things we also need and have to guess or ask about:
 
 - **Launch site.** I assumed FAR, because it is the only site the code models.
   Please confirm.
-- **Descent mass: now the biggest unknown.** With the chute areas known, the
-  descent rate goes as √(m / CdS), so a 20 % mass error moves descent time, and
-  therefore drift, by about 10 %. Until a number is found, estimate it from
-  airframe size and materials or a similar STAR rocket and sample about ±20 %.
+- **Descent mass: known.** Descent uses the mass after burnout: if the recorded
+  mass was weighed with the motor loaded, subtract the propellant mass from the
+  motor's data sheet. Descent rate goes as √(m / CdS), so a 3 % mass error
+  moves drift by only about 1.5 %.
 - **Stability:** how strongly it weathercocks into the wind on the rail.
 
 Deploying at apogee keeps the rocket under canopy from apogee to the ground,
@@ -145,7 +145,7 @@ Rail tilt φ from vertical moves apogee sideways by roughly the ballistic distan
 x_a \approx 2 h \tan\varphi
 ```
 
-**Worked example.** These inputs are placeholders until we have the real ones: apogee h = 3000 m AGL, descent mass m = 15 kg, drag area CdS = 4 m², air density ρ ≈ 1.0 kg/m³, mean wind W = 5 m/s, rail 85° (φ = 5°). That gives v_t ≈ 8.6 m/s, descent time ≈ 350 s and nominal drift ≈ 1.75 km.
+**Worked example.** These inputs are placeholders until we have the real ones: apogee h = 3000 m AGL, descent mass m = 15 kg (replace with the recorded mass), drag area CdS = 4 m², air density ρ ≈ 1.0 kg/m³, mean wind W = 5 m/s, rail 85° (φ = 5°). That gives v_t ≈ 8.6 m/s, descent time ≈ 350 s and nominal drift ≈ 1.75 km.
 
 | Unknown | Distribution | Where the numbers come from | Landing spread, 1σ (example) |
 | --- | --- | --- | --- |
@@ -155,7 +155,7 @@ x_a \approx 2 h \tan\varphi
 | Weathercocking | Static margin uniform 1–3 calibers | Typical for stable amateur rockets | ~100–300 m; computed by RocketPy runs |
 | Apogee | Normal; σ = 3 % from an altimeter, 10 % from a sim or a guess | Source of the estimate | ~50 m (altimeter) or ~175 m (sim) |
 | Canopy Cd | Uniform 1.3–2.2 (σ ≈ 15 %), or maker's figure ±5 % | Canopy type | ~130 m (~45 m with a maker's figure) |
-| Descent mass | Uniform ±20 % | Airframe size and materials | ~100 m |
+| Descent mass | Normal, σ = 3 % | Recorded mass, minus propellant if weighed loaded | ~25 m |
 | Rail inclination | Normal, σ = 1° | Reading the launcher angle | ~105 m |
 | Launch time | Normal, σ = 15 min | Logbook or memory | Folded into the wind; small unless a front passed |
 | Scenario | Discrete weights | Team judgement | Separate clusters, not a spread |
@@ -327,8 +327,8 @@ fetchers are tested against saved fixture files.
 3. Where the apogee estimate came from (altimeter, sim, or a guess), and how
    confident we are in it.
 4. Parachutes: canopy type or maker of each, so Cd can be pinned down.
-5. Descent mass after burnout: build records, a weigh-in sheet, or a similar
-   rocket to compare? This is now the biggest unknown.
+5. Rocket mass: was it weighed with or without the motor loaded, and which
+   motor (for the propellant mass)?
 6. Was there a tracker? A GPS or radio packet received partway through the
    flight shrinks the search enormously. Also, were there any sightings:
    direction last seen, or "chute seen"?
