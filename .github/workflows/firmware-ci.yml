@@ -45,6 +45,21 @@ jobs:
       - name: Run Idle tests
         run: ctest --test-dir /tmp/star-idle --output-on-failure
 
+  # The Heltec ground station's core (USB protocol, config, arm) on the laptop,
+  # linked against the flight computer's own frame/config/SX1262 sources.
+  ground-station-host:
+    name: Ground station core (host only)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Configure with sanitizers
+        run: cmake -S firmware/Ground_Station/tests -B /tmp/star-ground
+      - name: Build
+        run: cmake --build /tmp/star-ground
+      - name: Run
+        run: ctest --test-dir /tmp/star-ground --output-on-failure
+
   stm32-emmc-host:
     name: STM32 flight state + eMMC log (host only)
     runs-on: ubuntu-latest
@@ -72,6 +87,7 @@ jobs:
           - { board: Actuator_Hotfire,  project: Hotfire_Code/Actuator_Hotfire,  pio_env: adafruit_feather_esp32s3 }
           - { board: BallValve_Hotfire, project: Hotfire_Code/BallValve_Hotfire, pio_env: esp32s3 }
           - { board: Bluetooth_Switch,  project: Bluetooth_Switch,               pio_env: bluetooth_switch }
+          - { board: Ground_Station,    project: Ground_Station,                 pio_env: heltec_v4 }
 
     steps:
       - name: Checkout repository

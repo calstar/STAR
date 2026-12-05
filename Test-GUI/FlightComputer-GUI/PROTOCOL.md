@@ -57,6 +57,7 @@ The board sends its own messages (`VALUE` rows, `SAMPLE`, `TEXT`) with
 | 0x31 | ENTER_DFU | `u32 0x21554644` ("DFU!") | ACK, then the board drops off USB and its ROM bootloader enumerates as USB DFU (0483:df11) for a firmware update (`pio run -e usb -t upload`). SELF_TEST/IDLE only (else WRONG_STATE) |
 | 0x40 | RADIO_ARM | — | receiver only: sends the Arm pair (§8); ACK OK or RADIO_ERROR |
 | 0x41 | RADIO_UNARM | — | receiver only: sends Un-arm twice (§8); ACK OK or RADIO_ERROR |
+| 0x50 | STATION_SET | `u8 antenna` (0 monopole, 1 yagi) | Heltec ground station only (§8.1): ACK, saved. BAD_VALUE for another number. The flight computer answers NOT_IMPLEMENTED |
 
 | type | name (board → host) | payload |
 |---|---|---|
@@ -288,3 +289,31 @@ rocket armed from its Telemetry (state ARMED), and disarmed from its Heartbeat (
 sent on entering Idle). A sniff misses a preamble now and then, and an armed rocket is
 deaf while it sends Telemetry, so **send again until the rocket's own frames show the
 new state** (bench, 2026-11-08: Arm took 1-3 tries, Un-arm 1-3).
+
+### 8.1 The Heltec ground station
+
+The field station is two Heltec WiFi LoRa 32 V4 boards (ESP32-S3 + SX1262), one on a
+yagi and one on a monopole, each on its own USB port (`firmware/Ground_Station`). Each
+speaks this protocol as a receiver: the same framing, INFO, CONFIG_* (the config blob of
+§5; `role` must be 1, BAD_VALUE detail 19 otherwise), RADIO_RX for every frame that
+decodes (a frame that fails is only counted: `frames_bad`, `crc_errors`), and VALUE rows
+once a second and on GET_STATUS. It runs the flight computer's own `usb_frame.c`, `fc_config.c`,
+`frame.cpp` and `sx1262_setup.cpp`, so its radio settings, its checks and the frames it
+decodes cannot drift from the rocket's.
+
+- **Which antenna.** INFO's `fw_git` reads `heltec-v4 yagi` or `heltec-v4 monopole`, and
+  the `antenna` VALUE row says the same (0 monopole, 1 yagi). STATION_SET changes it;
+  holding the board's PRG button 3 s toggles it. Kept in NVS.
+- **Arming is the yagi's.** RADIO_ARM and RADIO_UNARM on the monopole station answer
+  ACK result 0xFE (not the arming station) and send nothing. The yagi sends them at the
+  SX1262's lowest power (-9 dBm at the chip; about +4 dBm out of a V4.3, -9 dBm out of
+  a V4.2), whatever `radio_tx_dbm` says, because the monopole station sits beside it.
+- **Not there:** the LOG_* commands, LOG_SELECT, ENTER_DFU and the self-test answer
+  NOT_IMPLEMENTED (SET_STREAM is accepted; nothing streams); the GUI hides the tabs that
+  need them. Firmware goes on over USB-C with `pio run -e heltec_v4 -t upload`.
+- **VALUE rows:** role, state (IDLE), flags, antenna, uptime, battery (0 when no cell is
+  fitted), frames_heard, frames_bad, crc_errors, last_rssi, last_snr, radio_setups,
+  radio_setup, radio_device_errors, radio_sends, radio_send_errors, stream_rate_hz.
+
+The GUI merges the two stations' RADIO_RX by the radio frame's sequence number, so a
+frame either antenna heard counts once.
