@@ -230,6 +230,14 @@ test("two ground stations: merged, the yagi arms, no Flights tab", async ({ page
   await expect(page.locator(".ground-log tbody tr").first()).toContainText(/Telemetry ×\d+/);
   // The monopole heard the yagi's Arm: logged as ours.
   await expect(page.locator(".ground-log tbody tr", { hasText: "Arm (ours)" }).first()).toBeVisible();
+  // Arming started a recording that is written to a file as it goes: Stop
+  // closes it, and it is saved with no button to press.
+  const rec = page.getByTestId("recording-text");
+  await expect(rec).toHaveText(/^Recording: \d+ samples/);
+  await expect(rec).toHaveAttribute("data-tip", /Flight data \d{4}-\d{2}-\d{2} \d{6}\.csv as it records$/);
+  await page.getByTestId("recording").getByRole("button", { name: "Stop" }).click();
+  await expect(rec).toHaveText(/^Saved \d+ samples, [\d.]+ s$/);
+  await expect(page.getByTestId("recording").getByRole("button", { name: "Save a copy" })).toBeVisible();
 });
 
 test("map: the ground track without a map pack, flat and in 3D", async ({ page }) => {

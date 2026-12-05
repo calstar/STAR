@@ -787,7 +787,10 @@ impl Controller {
         let ground = self.mode() == Mode::Ground;
         self.live.set_radio(ground);
         let st = if ground { self.ground.rocket_state() } else { self.sh.state() };
-        self.live.recorder.on_armed(st.is_some_and(|s| s >= p::state::ARMED));
+        self.live.recorder.on_armed(st.is_some_and(|s| s >= p::state::ARMED), &self.sh.flights_root);
+        if let Some(e) = self.live.recorder.take_error() {
+            self.sh.warn("Flight data not written to disk", format!("{e}. The recording goes on in memory: press Stop, then Save a copy."));
+        }
     }
 
     fn route(&mut self, purpose: Purpose, res: Result<Frame, String>) {

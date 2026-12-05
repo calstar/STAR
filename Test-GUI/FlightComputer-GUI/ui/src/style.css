@@ -1299,6 +1299,7 @@ button.small {
 /* Flight data recording strip (Live and Ground tabs). */
 .recording { display: flex; align-items: center; gap: 8px; padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--radius); white-space: nowrap; }
 .recording.rec-recording { border-color: #d33; }
+.recording.rec-error { border-color: var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
 .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #d33; animation: rec-blink 1s steps(2) infinite; }
 @keyframes rec-blink { 50% { opacity: 0.2; } }
 

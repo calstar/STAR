@@ -110,16 +110,18 @@ function selfTestButton(v: View) {
   >${label}</button>`;
 }
 
-// Starts on arm; Stop ends it, then the data can be saved as one CSV file.
+// Starts on arm and writes its CSV as it goes (no button to forget); Stop
+// closes the file, and Save a copy writes it somewhere else too.
 // In the top bar, so it shows from every tab; nothing while it waits for an arm.
 function recordingBar(v: View) {
   const r = v.recording;
   if (r.phase === "waiting") return nothing;
-  return html`<div class="recording rec-${r.phase}" data-testid="recording">
+  const tip = r.error ?? (r.path ? `Written to ${r.path} as it records` : r.text);
+  return html`<div class="recording rec-${r.phase} ${r.error ? "rec-error" : ""}" data-testid="recording">
     ${r.phase === "recording" ? html`<span class="rec-dot" aria-hidden="true"></span>` : nothing}
-    <span data-tip=${r.text}>${r.text}</span>
+    <span data-tip=${tip} data-testid="recording-text">${r.text}</span>
     ${r.can_stop ? html`<button class="danger small" @click=${() => send({ cmd: "recording_stop" })}>Stop</button>` : nothing}
-    ${r.can_save ? html`<button class="primary small" @click=${() => pick("flight_csv")}>Save CSV</button>` : nothing}
+    ${r.can_save ? html`<button class="small ${r.path ? "" : "primary"}" @click=${() => pick("flight_csv")}>Save a copy</button>` : nothing}
   </div>`;
 }
 
