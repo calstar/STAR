@@ -117,19 +117,50 @@ async fn pick(handle: AppHandle, what: String) -> Result<(), String> {
     Ok(())
 }
 
+/// `--sim-flight`: the simulated yagi and monopole stations, connected, with
+/// their rocket armed, so the window opens on a flight (Ground, Live, Map).
+/// The same commands the window sends, each once the step before has taken.
+fn sim_flight(handle: AppHandle) {
+    std::thread::spawn(move || {
+        let state = handle.state::<App>();
+        let view = || state.with(|b| serde_json::to_value(b.view()).unwrap_or_default()).unwrap_or_default();
+        let wait = |done: &dyn Fn(&serde_json::Value) -> bool| {
+            for _ in 0..100 {
+                if done(&view()) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            false
+        };
+        state.with(|b| {
+            b.send(Command::SelectPort { port: star_fc::fake_station::SIM_YAGI.into() });
+            b.send(Command::Connect);
+        });
+        if !wait(&|v| v["link"]["ready"] == true) {
+            return;
+        }
+        state.with(|b| b.send(Command::StationConnect { port: star_fc::fake_station::SIM_MONOPOLE.into() }));
+        wait(&|v| v["ground"]["second"]["ready"] == true);
+        state.with(|b| b.send(Command::GroundArm));
+    });
+}
+
 fn main() {
     let mut opts = Options::default();
+    let mut flight = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--sim" => opts.connect_sim = true,
+            "--sim-flight" => flight = true,
             "--sim-flash" => {
                 if let Some(f) = args.next() {
                     opts.sim_flash = PathBuf::from(f);
                 }
             }
             "-h" | "--help" => {
-                println!("usage: star-fc-gui [--sim] [--sim-flash FILE]");
+                println!("usage: star-fc-gui [--sim | --sim-flight] [--sim-flash FILE]");
                 return;
             }
             other => {
@@ -143,6 +174,9 @@ fn main() {
         .setup(move |app| {
             let sink = Arc::new(WebviewSink(app.handle().clone()));
             app.manage(App(Mutex::new(Some(Backend::start(opts, sink)))));
+            if flight {
+                sim_flight(app.handle().clone());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![send, view, flight_plot, ground_track, map_packs, map_read, pick])

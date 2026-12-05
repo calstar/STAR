@@ -151,12 +151,57 @@ pub struct PortView {
 pub struct LinkView {
     pub open: bool,
     pub ready: bool,
-    /// "Connected: COM5 · firmware abc123", or why not.
+    /// "Connected: COM5 · firmware abc123", or why not (hover text).
     pub text: String,
+    /// The top bar's few words beside the mode: the firmware once connected
+    /// ("heltec yagi", "firmware usb-link"), else what `text` says.
+    pub short: String,
     pub heartbeat_lost: bool,
     /// The board is a Heltec ground station: it has no flight log, so the
     /// window hides the Flights tab.
     pub station: bool,
+}
+
+/// What the app is connected to. Decided in one place ([`Controller::mode`]);
+/// the tabs, the top bar and every tab's contents follow it.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// Nothing connected (and no replay): the offline tools only.
+    #[default]
+    None,
+    /// The flight computer itself on the bench, over USB (role TRANSMITTER).
+    Bench,
+    /// A ground station (a Heltec, or a flight computer with role RECEIVER),
+    /// or a radio log being replayed: the rocket is heard over the radio.
+    Ground,
+}
+
+/// A tab the window may show, in order.
+pub const TAB_STATUS: &str = "status";
+pub const TAB_LIVE: &str = "live";
+pub const TAB_CONFIG: &str = "config";
+pub const TAB_FLIGHTS: &str = "flights";
+/// Ground mode's one rocket tab: state, Arm, telemetry plots, GPS, stations, log.
+pub const TAB_ROCKET: &str = "rocket";
+pub const TAB_MAP: &str = "map";
+
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+pub struct ModeView {
+    pub mode: Mode,
+    /// The top bar's label: "Bench: flight computer over USB".
+    pub label: String,
+    /// Hover text: what that means here.
+    pub detail: String,
+    /// The tabs to show, in order; the window falls back to the first.
+    pub tabs: Vec<String>,
+    /// The Self-test button (only a flight computer on the bench re-runs its checks).
+    pub self_test: bool,
+    /// Replaying a radio log is allowed now (no board connected).
+    pub can_replay: bool,
+    pub replay_note: String,
+    /// The Map tab's track: "ground" (heard over the radio) or "flight" (downloaded).
+    pub map_track: String,
 }
 
 /// The whole window, worded. Rebuilt and compared every tick; emitted when it changes.
@@ -165,7 +210,9 @@ pub struct View {
     pub ports: Vec<PortView>,
     pub port: String,
     pub link: LinkView,
-    /// The flight state chip in the top bar.
+    pub mode: ModeView,
+    /// The flight state chip in the top bar: the board's on the bench, the
+    /// rocket's (as heard) on the ground.
     pub state: Option<(String, Tone)>,
     pub notices: Vec<Notice>,
     pub status: status::StatusView,
@@ -259,6 +306,8 @@ pub struct Controller {
     /// The second ground station, when one is open.
     pub second: Option<Second>,
     radio_log: Option<RadioLog>,
+    /// Connected, flight list not read yet: read once the mode is known.
+    flights_pending: bool,
     replay: Option<Replay>,
     /// Station names a replay has seen, in order: the first plays as the
     /// first link, the next as the second.
@@ -291,6 +340,7 @@ impl Controller {
             messages: Default::default(),
             second: None,
             radio_log: None,
+            flights_pending: false,
             replay: None,
             replay_names: Vec::new(),
             sky: None,
@@ -429,8 +479,8 @@ impl Controller {
     }
 
     fn start_replay(&mut self, path: &std::path::Path) {
-        if self.sh.client.is_ready() && self.receiver() {
-            return self.sh.warn("Replay", "Disconnect the receiver first: a replay and live frames would mix.");
+        if self.sh.client.is_open() {
+            return self.sh.warn("Replay", REPLAY_BUSY);
         }
         match Replay::new(path) {
             Ok(r) => {
@@ -640,11 +690,14 @@ impl Controller {
             GroundStationFromFix => self.ground.station_from_fix(),
             GroundStationSet { text } => self.ground.station_set(&text),
             GroundStationClear => self.ground.station_clear(),
-            SelfTest => {
-                if ready {
-                    self.sh.client.request(msg::SELF_TEST, &[], Purpose::SelfTest);
-                }
-            }
+            SelfTest => match self.mode() {
+                Mode::Bench => self.sh.client.request(msg::SELF_TEST, &[], Purpose::SelfTest),
+                Mode::Ground if ready => self.sh.warn(
+                    "Self-test not run",
+                    "A ground station does not re-run chip checks. The rocket's own checks arrive in its Status report (Ground tab).",
+                ),
+                _ => {}
+            },
             DismissNotice => {
                 if !self.sh.notices.is_empty() {
                     self.sh.notices.remove(0);
@@ -672,9 +725,9 @@ impl Controller {
                     self.sh.client.request(msg::GET_STATUS, &[], Purpose::Status);
                     self.live.push_stream(&mut self.sh);
                     self.config.read_board(&mut self.sh, true);
-                    if !stations::is_station(Some(&info)) {
-                        self.flights.refresh(&mut self.sh); // a Heltec keeps no flight log
-                    }
+                    // The flight log is read once the board turns out to be on the
+                    // bench: a ground station keeps none (a receiver's card is off).
+                    self.flights_pending = true;
                 }
                 Event::Disconnected(why) => {
                     self.conn = format!("Not connected ({why})");
@@ -709,6 +762,12 @@ impl Controller {
             }
             self.note_armed();
         }
+        if self.flights_pending && self.mode() != Mode::None {
+            self.flights_pending = false;
+            if self.mode() == Mode::Bench {
+                self.flights.refresh(&mut self.sh);
+            }
+        }
         self.tick_second();
         self.tick_replay();
         self.note_armed();
@@ -723,9 +782,11 @@ impl Controller {
         }
     }
 
-    /// Arming (this board, or the rocket heard by a receiver) starts a recording.
+    /// Arming (this board, or the rocket heard by a ground station) starts a recording.
     fn note_armed(&mut self) {
-        let st = if self.receiver() { self.ground.rocket_state() } else { self.sh.state() };
+        let ground = self.mode() == Mode::Ground;
+        self.live.set_radio(ground);
+        let st = if ground { self.ground.rocket_state() } else { self.sh.state() };
         self.live.recorder.on_armed(st.is_some_and(|s| s >= p::state::ARMED));
     }
 
@@ -773,29 +834,115 @@ impl Controller {
         self.sh.client.is_ready() && self.last_heartbeat.elapsed() > HEARTBEAT_LIMIT
     }
 
+    /// What is connected: see [`Mode`]. A board counts once it has sent its
+    /// value table (its role row says transmitter or receiver; a Heltec's INFO
+    /// says so at once).
+    pub fn mode(&self) -> Mode {
+        let info = self.sh.client.info.as_ref();
+        if self.sh.client.is_ready() {
+            if stations::is_station(info) || self.receiver() {
+                Mode::Ground
+            } else if self.sh.values.is_empty() {
+                Mode::None // connecting: the role is not known yet
+            } else {
+                Mode::Bench
+            }
+        } else if self.replay.is_some() {
+            Mode::Ground
+        } else {
+            Mode::None
+        }
+    }
+
+    fn mode_view(&self) -> ModeView {
+        let mode = self.mode();
+        let station = stations::is_station(self.sh.client.info.as_ref());
+        let open = self.sh.client.is_open();
+        let tabs: &[&str] = match mode {
+            Mode::None => &[TAB_STATUS, TAB_FLIGHTS, TAB_MAP],
+            Mode::Bench => &[TAB_STATUS, TAB_LIVE, TAB_CONFIG, TAB_FLIGHTS, TAB_MAP],
+            Mode::Ground if !open => &[TAB_ROCKET, TAB_MAP, TAB_FLIGHTS], // a replay
+            Mode::Ground => &[TAB_ROCKET, TAB_MAP, TAB_CONFIG],
+        };
+        let (label, detail) = match mode {
+            Mode::None if open => ("Connecting…", "Waiting for the board's value table to tell what it is."),
+            Mode::None => ("Not connected", "Pick a port and press Connect. Downloaded flights and radio logs open without a board."),
+            Mode::Bench => (
+                "Bench: flight computer over USB",
+                "The flight computer itself: its own readings, settings, self-test and flight log, over the USB cable.",
+            ),
+            Mode::Ground if !open => ("Replay: radio log", "A radio log played back as a ground station heard it. No board is connected."),
+            Mode::Ground if station => (
+                "Ground station: rocket over radio",
+                "A Heltec ground station. Everything about the rocket was heard over the radio; the board itself only listens and sends Arm / Un-arm.",
+            ),
+            Mode::Ground => (
+                "Ground station: rocket over radio",
+                "A flight computer with role Receiver. Everything about the rocket was heard over the radio; this board runs the radio only.",
+            ),
+        };
+        ModeView {
+            mode,
+            label: label.into(),
+            detail: detail.into(),
+            tabs: tabs.iter().map(|t| t.to_string()).collect(),
+            self_test: mode == Mode::Bench,
+            can_replay: !open,
+            replay_note: if open { REPLAY_BUSY.into() } else { String::new() },
+            map_track: if mode == Mode::Ground { "ground".into() } else { "flight".into() },
+        }
+    }
+
+    /// The link line. A Heltec's INFO names the antenna it booted with; after
+    /// STATION_SET its antenna row is the current one, so the line uses that.
+    fn link_text(&self) -> String {
+        if self.sh.client.is_ready() && stations::is_station(self.sh.client.info.as_ref()) {
+            return format!("Connected: {}  ·  heltec {}", self.port_label(&self.port), self.station_name(Link::Primary));
+        }
+        self.conn.clone()
+    }
+
     pub fn view(&self) -> View {
         let lost = self.heartbeat_lost();
+        let mode = self.mode();
+        let ground = mode == Mode::Ground;
+        let station = stations::is_station(self.sh.client.info.as_ref());
+        let rocket_or_board = if ground { self.ground.rocket_state() } else { self.sh.state() };
         View {
+            mode: self.mode_view(),
             ports: self.ports.iter().map(|(d, _)| PortView { dev: d.clone(), label: self.port_label(d) }).collect(),
             port: self.port.clone(),
             link: LinkView {
                 open: self.sh.client.is_open(),
                 ready: self.sh.client.is_ready(),
-                text: if lost { "No heartbeat from the board for 4 s".into() } else { self.conn.clone() },
+                text: if lost { "No heartbeat from the board for 4 s".into() } else { self.link_text() },
+                short: if lost {
+                    "No heartbeat for 4 s".into()
+                } else {
+                    match (self.sh.client.is_ready(), self.sh.client.info.as_ref()) {
+                        (true, Some(i)) if stations::is_station(Some(i)) => format!("heltec {}", self.station_name(Link::Primary)),
+                        (true, Some(i)) => format!("firmware {}", i.fw_git),
+                        _ => self.conn.clone(),
+                    }
+                },
                 heartbeat_lost: lost,
                 station: stations::is_station(self.sh.client.info.as_ref()),
             },
-            // A Heltec's own state says nothing about the rocket (the Ground tab does).
-            state: if stations::is_station(self.sh.client.info.as_ref()) {
-                None
-            } else {
-                self.sh.value("state").and_then(|v| v.label()).map(|l| (l.replace('_', " "), format::label_tone(l)))
+            // On the ground, the rocket's state as last heard: a ground
+            // station's own state says nothing about the rocket.
+            state: match mode {
+                Mode::Ground => self.ground.rocket_state().map(|s| {
+                    let n = p::state::name(s);
+                    (format!("Rocket {}", n.replace('_', " ")), format::label_tone(&n))
+                }),
+                Mode::Bench => self.sh.value("state").and_then(|v| v.label()).map(|l| (l.replace('_', " "), format::label_tone(l))),
+                Mode::None => None,
             },
             notices: self.sh.notices.clone(),
-            status: status::view(&self.sh, &self.messages),
-            stages: stages::stages(self.sh.state()),
+            status: status::view(&self.sh, &self.messages, ground, station),
+            stages: stages::stages(rocket_or_board),
             live: self.live_view(),
-            config: self.config.view(&self.sh),
+            config: self.config.view(&self.sh, ground, station),
             flights: self.flights.view(&self.sh),
             ground: self.ground_view(),
             recording: self.live.recorder.view(),
@@ -805,8 +952,24 @@ impl Controller {
     /// SELF_TEST and IDLE show the heartbeats; graphs from ARMED on, or
     /// whenever samples arrive (the bench build, the simulated board).
     fn live_view(&self) -> live::LiveView {
-        // A receiver's Live tab is the rocket's telemetry, not its own heartbeats.
-        let quiet = !self.receiver() && self.sh.state().is_some_and(|s| s == p::state::SELF_TEST || s == p::state::IDLE);
+        let mode = self.mode();
+        if mode == Mode::Ground {
+            // The rocket's telemetry, heard over the radio: sent only once armed.
+            let armed = self.ground.rocket_state().is_some_and(|s| s >= p::state::ARMED);
+            let note = match (self.live.has_data(), self.live.receiving(), armed) {
+                (_, true, _) => None,
+                (_, false, true) => Some("Armed: waiting for its telemetry (10 a second at the default settings).".into()),
+                (false, false, false) => Some(
+                    "Telemetry starts when the rocket is armed. Until then it sends only a heartbeat and a status report \
+                     about every 10 s: see the Ground tab."
+                        .into(),
+                ),
+                (true, false, false) => Some("No telemetry now: the rocket is not armed. These are the last values heard.".into()),
+            };
+            return live::LiveView { heartbeats: None, show_graphs: self.live.has_data(), note, ..self.live.view() };
+        }
+        // The bench board's SELF_TEST and IDLE show its heartbeats.
+        let quiet = mode == Mode::Bench && self.sh.state().is_some_and(|s| s == p::state::SELF_TEST || s == p::state::IDLE);
         live::LiveView {
             heartbeats: quiet.then(|| self.heartbeats.rows()),
             show_graphs: !quiet || self.live.receiving(),
@@ -816,14 +979,22 @@ impl Controller {
 
     fn ground_view(&self) -> ground::GroundView {
         let replaying = self.replay.is_some();
-        let mut g = self.ground.view(self.receiver() || replaying);
+        let mut g = self.ground.view(self.mode() == Mode::Ground);
         let arming = self.arming_link();
         let (p1, p2) = if replaying {
             ("replay".to_string(), "replay".to_string())
         } else {
             (self.port.clone(), self.second.as_ref().map_or_else(String::new, |s| s.port.clone()))
         };
-        g.stations = stations::station_views(&self.ground.merge, [&p1, &p2], arming.as_ref().ok().copied());
+        let ids = if replaying {
+            [String::new(), String::new()]
+        } else {
+            [
+                stations::board_id(self.sh.client.info.as_ref()),
+                self.second.as_ref().map_or_else(String::new, |s| stations::board_id(s.client.info.as_ref())),
+            ]
+        };
+        g.stations = stations::station_views(&self.ground.merge, [&p1, &p2], &ids, arming.as_ref().ok().copied());
         g.can_arm = arming.is_ok();
         g.arm_via = match &arming {
             Ok(link) => format!("Arm and Un-arm go out on the {} station", self.station_name(*link)),
@@ -838,7 +1009,12 @@ impl Controller {
                 open: s.client.is_open(),
                 ready: s.client.is_ready(),
                 port: s.port.clone(),
-                text: s.conn.clone(),
+                // A Heltec's antenna can change after its INFO: name it as it is now.
+                text: if s.client.is_ready() && stations::is_station(s.client.info.as_ref()) {
+                    format!("Connected: {}  ·  heltec {}", s.port, s.name())
+                } else {
+                    s.conn.clone()
+                },
                 mismatch,
             };
         }
@@ -866,6 +1042,8 @@ impl Controller {
         }
     }
 }
+
+const REPLAY_BUSY: &str = "Disconnect the board to replay a radio log: its live data and the log's would mix.";
 
 enum Msg {
     Cmd(Command),

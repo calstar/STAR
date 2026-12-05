@@ -312,9 +312,15 @@ decodes cannot drift from the rocket's.
 - **Not there:** the LOG_* commands, LOG_SELECT, ENTER_DFU and the self-test answer
   NOT_IMPLEMENTED (SET_STREAM is accepted; nothing streams); the GUI hides the tabs that
   need them. Firmware goes on over USB-C with `pio run -e heltec_v4 -t upload`.
-- **VALUE rows:** role, state (IDLE), flags, antenna, uptime, battery (0 when no cell is
-  fitted), frames_heard, frames_bad, crc_errors, last_rssi, last_snr, radio_setups,
-  radio_setup, radio_device_errors, radio_sends, radio_send_errors, stream_rate_hz.
+- **VALUE rows:** role, state (IDLE), flags, antenna, front_end (the RF front end found at
+  boot: GC1109 on a V4.2 board, KCT8103L on a V4.3; it is what tells the two apart), uptime,
+  battery (0 when no cell is fitted), frames_heard, frames_bad, crc_errors, last_rssi,
+  last_snr, radio_setups, radio_setup, radio_device_errors, radio_sends,
+  radio_send_errors, stream_rate_hz.
+- **Board ID:** INFO's uid is the ESP32's MAC (6 bytes, as esptool prints it), then zeros.
 
 The GUI merges the two stations' RADIO_RX by the radio frame's sequence number, so a
-frame either antenna heard counts once.
+frame either antenna heard counts once. A station also hears the other one's Arm and
+Un-arm (types 0x10, 0x11) and forwards them like any frame, numbered with the *sending
+station's* sequence, not the rocket's. They never enter the merge or its loss count (they
+would read as hundreds of rocket frames lost); the frame log shows them as "Arm (ours)".

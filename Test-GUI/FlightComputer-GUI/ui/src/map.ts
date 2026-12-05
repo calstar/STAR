@@ -45,6 +45,13 @@ maplibregl.setWorkerUrl(workerUrl);
 const protocol = new Protocol();
 maplibregl.addProtocol("pmtiles", protocol.tile);
 
+/** Launch sites pinned on every map. An HTML marker, not a symbol layer: map
+ * text needs glyph fonts from the web, and the app runs offline. FAR's pad is
+ * the point the simulated stations fly from (src/fake_station.rs PAD). */
+const SITES: { name: string; lon: number; lat: number }[] = [
+  { name: "FAR launch site", lon: -117.8085, lat: 35.3466 },
+];
+
 const TRACK = "#d93a2b";
 const PAD = "#1f6feb";
 const BLANK = "#eef0f2";
@@ -118,6 +125,10 @@ class Track3D implements CustomLayerInterface {
   private curtain = 0;
   private origin: [number, number, number] = [0, 0, 0];
   private map: maplibregl.Map | null = null;
+  /** The newest fix at its height, in mercator units (absolute). */
+  private tipMc: [number, number, number] | null = null;
+  /** Where the tip was drawn in the last frame, CSS px in the map; null when not drawn. */
+  tipPx: [number, number] | null = null;
 
   onAdd(map: maplibregl.Map, gl: WebGL2RenderingContext): void {
     this.map = map;
@@ -151,6 +162,7 @@ class Track3D implements CustomLayerInterface {
     if (!gl || !this.buf) return;
     if (!points.length) {
       this.path = this.curtain = 0;
+      this.tipMc = this.tipPx = null;
       return;
     }
     const mc = (p: TrackPoint, alt: number) => maplibregl.MercatorCoordinate.fromLngLat([p.lon, p.lat], alt - base);
@@ -172,6 +184,9 @@ class Track3D implements CustomLayerInterface {
       v.push(top.x - o.x, top.y - o.y, top.z - o.z, 0.45, foot.x - o.x, foot.y - o.y, foot.z - o.z, 0.1);
       curtain += 2;
     }
+    const last = points[points.length - 1];
+    const tip = mc(last, last.alt);
+    this.tipMc = [tip.x, tip.y, tip.z];
     this.path = points.length;
     this.curtain = curtain;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
@@ -181,9 +196,19 @@ class Track3D implements CustomLayerInterface {
 
   render(gl: WebGL2RenderingContext | WebGLRenderingContext, args: CustomRenderMethodInput): void {
     const g = gl as WebGL2RenderingContext;
+    this.tipPx = null;
     if (!this.prog || !this.path) return;
     // mainMatrix · translate(origin), in double precision, then to float32.
     const m = args.defaultProjectionData.mainMatrix as ArrayLike<number>;
+    if (this.tipMc && this.map) {
+      // The tip through the same matrix as the path: where it is on screen, at its height.
+      const [x, y, z] = this.tipMc;
+      const c = [0, 1, 2, 3].map((i) => m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i]);
+      if (c[3] > 0) {
+        const cv = this.map.getCanvas();
+        this.tipPx = [((c[0] / c[3] + 1) / 2) * cv.clientWidth, ((1 - c[1] / c[3]) / 2) * cv.clientHeight];
+      }
+    }
     const [ox, oy, oz] = this.origin;
     const out = new Float32Array(16);
     for (let i = 0; i < 12; i++) out[i] = m[i];
@@ -210,6 +235,8 @@ export interface MapState {
   points: TrackPoint[];
   threeD: boolean;
   follow: boolean;
+  /** The ground station's position, if set: [lat, lon, alt m or null]. */
+  station: [number, number, number | null] | null;
 }
 
 /** One MapLibre map, kept for the life of the window; `sync` brings it up to date. */
@@ -223,6 +250,10 @@ export class TrackMap {
   private followed: TrackPoint | null = null; // the fix Follow last centred on
   private ready = false;
   private pending: MapState | null = null;
+  /** The newest fix's coordinates, beside the red dot (an HTML marker: no map fonts offline). */
+  private nowLabel: maplibregl.Marker | null = null;
+  private nowPoint: TrackPoint | null = null;
+  private stationPin: maplibregl.Marker | null = null;
 
   constructor(private read: ReadRange) {}
 
@@ -234,6 +265,11 @@ export class TrackMap {
     this.pending = s;
     if (!this.ready) return;
     this.apply();
+  }
+
+  /** The newest fix the map shows (its label's), for the browser tests. */
+  get latest(): TrackPoint | null {
+    return this.nowPoint;
   }
 
   /** The MapLibre map, for the browser tests. */
@@ -259,14 +295,67 @@ export class TrackMap {
       attributionControl: { compact: true },
       fadeDuration: 0,
       centerClampedToGround: false, // Follow sets the centre's height to the rocket's
+      // A sideways drag turns the map the same way wherever it starts. MapLibre's
+      // default ("circular") turns it like a wheel round the centre, so the same
+      // drag goes one way above the centre and the other way below it.
+      dragRotate: { around: "center", movement: "linear" },
     });
     this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
     this.map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+    for (const site of SITES) {
+      const el = document.createElement("div");
+      el.className = "site-pin";
+      el.title = `${site.name} (${site.lat.toFixed(4)}, ${site.lon.toFixed(4)})`;
+      el.innerHTML = `<svg viewBox="0 0 24 32" width="22" height="30" aria-hidden="true"><path d="M12 0C5.4 0 0 5.3 0 11.9 0 20.8 12 32 12 32s12-11.2 12-20.1C24 5.3 18.6 0 12 0z"/><circle cx="12" cy="12" r="4.5"/></svg><span></span>`;
+      el.querySelector("span")!.textContent = site.name;
+      new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([site.lon, site.lat]).addTo(this.map);
+    }
+    const label = document.createElement("div");
+    label.className = "now-label";
+    label.dataset.testid = "now-label";
+    this.nowLabel = new maplibregl.Marker({ element: label, anchor: "left", offset: [12, 0] });
+    const pin = document.createElement("div");
+    pin.className = "site-pin station-pin";
+    pin.innerHTML = `<svg viewBox="0 0 24 32" width="20" height="27" aria-hidden="true"><path d="M12 0C5.4 0 0 5.3 0 11.9 0 20.8 12 32 12 32s12-11.2 12-20.1C24 5.3 18.6 0 12 0z"/><circle cx="12" cy="12" r="4.5"/></svg><span>Ground station</span>`;
+    this.stationPin = new maplibregl.Marker({ element: pin, anchor: "bottom" });
+    // In 3D the label rides at the rocket's height: the path layer projects the
+    // newest fix each frame, and the marker (on the ground point) is offset up to it.
+    this.map.on("render", () => this.placeNowLabel());
     this.map.on("style.load", () => {
       this.addOverlays();
       this.ready = true;
       this.apply(true);
     });
+  }
+
+  /** The newest fix's position and height, as text beside its dot. */
+  private setNowLabel(pts: TrackPoint[]): void {
+    const m = this.nowLabel;
+    if (!m || !this.map) return;
+    const last = pts[pts.length - 1];
+    this.nowPoint = last ?? null;
+    if (!last) {
+      m.remove();
+      return;
+    }
+    const above = last.alt - pts[0].alt;
+    m.getElement().innerHTML = `<b>${last.lat.toFixed(6)}, ${last.lon.toFixed(6)}</b><br>${last.alt.toFixed(1)} m MSL · ${above >= 0 ? "+" : ""}${above.toFixed(1)} m above the first fix`;
+    m.setLngLat([last.lon, last.lat]).addTo(this.map);
+    this.placeNowLabel();
+  }
+
+  private placeNowLabel(): void {
+    const m = this.nowLabel;
+    const p = this.nowPoint;
+    if (!m || !p || !this.map) return;
+    const tip = this.threeD ? this.track3d.tipPx : null;
+    let off: [number, number] = [12, 0];
+    if (tip) {
+      const ground = this.map.project([p.lon, p.lat]);
+      off = [tip[0] - ground.x + 12, tip[1] - ground.y];
+    }
+    const cur = m.getOffset();
+    if (Math.abs(cur.x - off[0]) > 0.5 || Math.abs(cur.y - off[1]) > 0.5) m.setOffset(off);
   }
 
   private addOverlays(): void {
@@ -319,7 +408,13 @@ export class TrackMap {
       }
       src("marks").setData({ type: "FeatureCollection", features: marks });
       this.track3d.set(pts, base(s));
-      src("grid").setData(s.pack ? { type: "FeatureCollection", features: [] } : grid(...(bounds(pts) ?? [-117.82, 35.34, -117.8, 35.36])));
+      this.setNowLabel(pts);
+    }
+    const st = s.station;
+    if (st) this.stationPin?.setLngLat([st[1], st[0]]).addTo(map);
+    else this.stationPin?.remove();
+    if (moved) {
+      (map.getSource("grid") as maplibregl.GeoJSONSource).setData(s.pack ? { type: "FeatureCollection", features: [] } : grid(...(bounds(pts) ?? [-117.82, 35.34, -117.8, 35.36])));
     }
     const turned = force || s.threeD !== this.threeD;
     if (turned) {

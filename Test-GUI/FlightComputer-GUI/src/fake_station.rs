@@ -1,6 +1,7 @@
 //! A pretend Heltec ground station pair and the rocket they both hear.
 //!
-//! [`SimSky`] is the one rocket: Idle heartbeats until it is armed, then
+//! [`SimSky`] is the one rocket: a heartbeat and a Status report every 10 s in
+//! Idle (as the flight computer sends them) until it is armed, then
 //! telemetry every 100 ms, a flight a few seconds after arming (the fake board's
 //! toy profile, drifting east), and recovery. Every frame goes to every
 //! station that is listening, and each drops its own share (the monopole more
@@ -22,11 +23,19 @@ use crate::radio::{self, frame_type as ft};
 pub const SIM_YAGI: &str = "sim://ground-yagi";
 pub const SIM_MONOPOLE: &str = "sim://ground-monopole";
 
+/// ground_core.cpp SETUP: the radio start-up step names.
+const SETUP: &str = "OK,STANDBY,REGULATOR,TCXO,CALIBRATE,RF_SWITCH,PACKET_TYPE,FREQUENCY,IMAGE_CAL,PA_CONFIG,TX_PARAMS,\
+BUFFER_BASE,MODULATION,PACKET_PARAMS,IRQ_MAP,TX_CLAMP,SYNC_WORD,DEVICE_ERRORS,START_RX";
+
 /// The pad: FAR, Mojave (the fake board's GNSS position).
 const PAD: (f64, f64, f64) = (35.3466, -117.8085, 610.0);
 /// Armed this long before the simulated rocket lifts off.
 const HOLD_S: f64 = 5.0;
 const TELEMETRY_S: f64 = 0.1;
+/// The rocket's frame count when the stations start listening.
+pub const ROCKET_SEQ0: u16 = 137;
+/// The rocket's Idle heartbeat period (fc_config hb_idle_ms default).
+pub const HEARTBEAT_S: f64 = 10.0;
 const WIND_E_MS: f64 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +96,8 @@ struct Listener {
     /// Share of frames this station misses.
     loss: f64,
     inbox: Vec<Vec<u8>>,
+    /// This station's own transmit sequence (its Arm / Un-arm frames).
+    tx_seq: u16,
 }
 
 /// The rocket both stations hear.
@@ -105,13 +116,17 @@ pub struct SimSky {
 
 impl SimSky {
     pub fn new(clock: Clock) -> Arc<Mutex<Self>> {
+        // The first heartbeat a second in: after a station's HELLO, so the app hears it.
+        let first_hb = clock() + 1.0;
         Arc::new(Mutex::new(Self {
             clock,
             rng: Rng::new(7),
             state: state::IDLE,
-            seq: 0,
+            // A rocket that has been on a while, as on the bench (seq 137 when
+            // the stations came up), so a station's own low numbers stand apart.
+            seq: ROCKET_SEQ0,
             armed_at: None,
-            next_hb: 0.0,
+            next_hb: first_hb,
             next_tel: 0.0,
             heartbeats: 0,
             arm_tries: 0,
@@ -129,7 +144,7 @@ impl SimSky {
 
     /// A station starts listening; returns its index for [`SimSky::take`].
     fn listen(&mut self, antenna: Antenna, loss: f64) -> usize {
-        self.listeners.push(Listener { antenna, loss, inbox: Vec::new() });
+        self.listeners.push(Listener { antenna, loss, inbox: Vec::new(), tx_seq: 0 });
         self.listeners.len() - 1
     }
 
@@ -137,8 +152,24 @@ impl SimSky {
         std::mem::take(&mut self.listeners[i].inbox)
     }
 
-    /// The yagi sent the Arm pair. A sniffing rocket misses the first.
-    fn arm(&mut self) {
+    /// Station `from` sent an Arm or Un-arm pair: the other stations hear it
+    /// too, at close range, numbered with the sender's own sequence (as the
+    /// real monopole hears the yagi beside it).
+    fn uplink(&mut self, from: usize, ty: u8) {
+        for _ in 0..2 {
+            let seq = self.listeners[from].tx_seq;
+            self.listeners[from].tx_seq = seq.wrapping_add(1);
+            for (i, l) in self.listeners.iter_mut().enumerate() {
+                if i != from {
+                    l.inbox.push(rx_payload(ty, seq, -20.0, 10.0, &[0x53, 0x54, 0x41, 0x52]));
+                }
+            }
+        }
+    }
+
+    /// A station sent the Arm pair. A sniffing rocket misses the first.
+    fn arm(&mut self, from: usize) {
+        self.uplink(from, ft::ARM);
         self.arm_tries += 1;
         if self.arm_tries >= 2 && self.state == state::IDLE {
             self.state = state::ARMED;
@@ -147,7 +178,8 @@ impl SimSky {
         }
     }
 
-    fn unarm(&mut self) {
+    fn unarm(&mut self, from: usize) {
+        self.uplink(from, ft::UNARM);
         if self.state == state::ARMED {
             self.state = state::IDLE;
             self.armed_at = None;
@@ -162,11 +194,12 @@ impl SimSky {
         let mut frames: Vec<(u8, Vec<u8>, f64)> = Vec::new(); // type, payload, range m
         let up_ms = (now * 1000.0) as u32;
         if self.state == state::IDLE && now >= self.next_hb {
-            self.next_hb = now + 1.0;
+            self.next_hb = now + HEARTBEAT_S;
             self.heartbeats += 1;
             let mut hb = vec![self.state, 0, 0];
             hb.extend((up_ms / 1000).to_le_bytes());
             frames.push((ft::HEARTBEAT, hb, 100.0));
+            frames.push((ft::STATUS, crate::fake_board::sim_status(self.state, up_ms, self.heartbeats), 100.0));
         }
         if let Some(t_arm) = self.armed_at {
             while now >= self.next_tel {
@@ -219,6 +252,13 @@ impl SimSky {
     }
 }
 
+/// A made-up Espressif MAC per simulated board (the d4:05:92 OUI), so the two differ.
+fn mac_uid(a: Antenna) -> [u8; 12] {
+    let mut u = [0u8; 12];
+    u[..6].copy_from_slice(&[0xd4, 0x05, 0x92, 0x5a, 0x10, if a == Antenna::Yagi { 0x01 } else { 0x02 }]);
+    u
+}
+
 /// One Heltec, as the app sees it over USB.
 pub struct FakeStation {
     sky: Arc<Mutex<SimSky>>,
@@ -233,6 +273,13 @@ pub struct FakeStation {
     next_values: f64,
     heard: u32,
     sends: u32,
+    /// The last frame's signal, as the SX1262 reported it (x2 dBm, x4 dB).
+    last_rssi_x2: i16,
+    last_snr_x4: i16,
+    /// A config was saved to NVS (a new board runs the built-in defaults).
+    has_saved: bool,
+    /// The ESP32's MAC, then zeros, as main.cpp unique_id() fills it.
+    uid: [u8; 12],
 }
 
 impl FakeStation {
@@ -246,7 +293,24 @@ impl FakeStation {
         c["role"] = 1;
         let mut reader = FrameReader::new();
         reader.mark_synced();
-        Self { sky, me, t0, antenna, dtr: false, active: c, saved: c, reader, out: Vec::new(), next_values: 0.0, heard: 0, sends: 0 }
+        Self {
+            sky,
+            me,
+            t0,
+            antenna,
+            dtr: false,
+            active: c,
+            saved: c,
+            reader,
+            out: Vec::new(),
+            next_values: 0.0,
+            heard: 0,
+            sends: 0,
+            last_rssi_x2: 0,
+            last_snr_x4: 0,
+            has_saved: false,
+            uid: mac_uid(antenna),
+        }
     }
 
     pub fn host_write(&mut self, data: &[u8]) {
@@ -269,20 +333,29 @@ impl FakeStation {
 
     fn values(&self, now: f64) -> Vec<p::Value> {
         use p::value_type::*;
-        let rows: [(&str, u8, u32, &str, &str); 17] = [
+        // ground_core.cpp flags(): on USB; RAM differs from flash; running defaults.
+        let mut flags = p::FLAG_ON_USB_POWER;
+        if !self.has_saved || self.active != self.saved {
+            flags |= p::FLAG_CONFIG_UNSAVED;
+        }
+        if !self.has_saved {
+            flags |= p::FLAG_CONFIG_DEFAULTS;
+        }
+        let rows: [(&str, u8, u32, &str, &str); 18] = [
             ("role", U8, 1, "", "TRANSMITTER,RECEIVER"),
             ("state", U8, state::IDLE as u32, "", "SELF_TEST,IDLE,ARMED,LAUNCHED,RECOVERY"),
-            ("flags", U8, 1, "", ""),
+            ("flags", U8, flags as u32, "", ""),
             ("antenna", U8, self.antenna as u32, "", "MONOPOLE,YAGI"),
+            ("front_end", U8, 2, "", "UNKNOWN,GC1109 (V4.2),KCT8103L (V4.3)"),
             ("uptime", U32, ((now - self.t0) * 1000.0) as u32, "ms", ""),
             ("battery", U16, 0, "mV", ""),
             ("frames_heard", U32, self.heard, "", ""),
             ("frames_bad", U32, 0, "", ""),
             ("crc_errors", U32, 0, "", ""),
-            ("last_rssi", I16, 0, "dBm", ""),
-            ("last_snr", I16, 0, "dB", ""),
+            ("last_rssi", I16, (self.last_rssi_x2 / 2) as i32 as u32, "dBm", ""),
+            ("last_snr", I16, (self.last_snr_x4 / 4) as i32 as u32, "dB", ""),
             ("radio_setups", U32, 1, "", ""),
-            ("radio_setup", U8, 0, "", ""),
+            ("radio_setup", U8, 0, "", SETUP),
             ("radio_device_errors", U16, 0, "", ""),
             ("radio_sends", U32, self.sends, "", ""),
             ("radio_send_errors", U32, 0, "", ""),
@@ -318,7 +391,7 @@ impl FakeStation {
                     config_version: cfg::CONFIG_VERSION,
                     config_size: cfg::SIZE as u16,
                     uptime_ms: ((now - self.t0) * 1000.0) as u32,
-                    uid: [self.antenna as u8; 12],
+                    uid: self.uid,
                     fw_git: format!("heltec {}", self.antenna.name()),
                     build_unix: 0,
                 };
@@ -354,6 +427,7 @@ impl FakeStation {
             },
             msg::CONFIG_SAVE => {
                 self.saved = self.active;
+                self.has_saved = true;
                 self.ack(&fr, result::OK, 0);
             }
             msg::CONFIG_REVERT => {
@@ -364,9 +438,9 @@ impl FakeStation {
                 {
                     let mut sky = self.sky.lock().unwrap();
                     if fr.ty == msg::RADIO_ARM {
-                        sky.arm()
+                        sky.arm(self.me)
                     } else {
-                        sky.unarm()
+                        sky.unarm(self.me)
                     }
                 }
                 self.sends += 2;
@@ -400,6 +474,10 @@ impl FakeStation {
             self.send_values(now);
         }
         for f in heard {
+            if let Ok(rx) = radio::RadioRx::unpack(&f) {
+                self.last_rssi_x2 = (rx.rssi_dbm * 2.0).round() as i16;
+                self.last_snr_x4 = (rx.snr_db * 4.0).round() as i16;
+            }
             self.heard += 1;
             self.send(msg::RADIO_RX, 0, &f);
         }
@@ -435,7 +513,7 @@ mod tests {
         y.dtr = true;
         m.dtr = true;
         let mut seqs = [Vec::new(), Vec::new()];
-        for i in 0..2000 {
+        for i in 0..8000 {
             *t.lock().unwrap() = i as f64 * 0.05;
             for (k, s) in [&mut y, &mut m].into_iter().enumerate() {
                 s.tick();
@@ -446,10 +524,10 @@ mod tests {
                 }
             }
         }
-        // 100 s of Idle: one heartbeat a second.
+        // 400 s of Idle: a heartbeat and a Status every 10 s, 80 frames.
         let (a, b) = (seqs[0].len() as f64, seqs[1].len() as f64);
-        assert!((80.0..=97.0).contains(&a), "yagi heard {a}");
-        assert!((55.0..=85.0).contains(&b), "monopole heard {b}");
+        assert!((62.0..=79.0).contains(&a), "yagi heard {a}");
+        assert!((42.0..=68.0).contains(&b), "monopole heard {b}");
         assert!(seqs[1].iter().any(|s| !seqs[0].contains(s)), "the monopole fills some of the yagi's gaps");
     }
 
@@ -475,6 +553,32 @@ mod tests {
         *t.lock().unwrap() = HOLD_S + 60.0;
         y.tick();
         assert_eq!(sky.lock().unwrap().state(), state::RECOVERY);
+    }
+
+    #[test]
+    fn the_other_station_hears_the_arm_in_its_senders_numbering() {
+        let (_, clock) = manual();
+        let sky = SimSky::new(clock);
+        let (mut y, mut m) = (FakeStation::new(sky.clone(), Antenna::Yagi, 0.0), FakeStation::new(sky.clone(), Antenna::Monopole, 0.0));
+        y.dtr = true;
+        m.dtr = true;
+        ask(&mut y, msg::RADIO_ARM, &[]);
+        m.tick();
+        let heard: Vec<_> = FrameReader::new()
+            .feed(&m.host_read())
+            .into_iter()
+            .filter(|f| f.ty == msg::RADIO_RX)
+            .map(|f| radio::RadioRx::unpack(&f.payload).unwrap())
+            .filter(|rx| rx.ty == ft::ARM)
+            .map(|rx| rx.seq)
+            .collect();
+        assert_eq!(heard, [0, 1], "the yagi's own Arm pair, its own numbers");
+        y.tick();
+        let mine = FrameReader::new().feed(&y.host_read());
+        assert!(
+            !mine.iter().any(|f| f.ty == msg::RADIO_RX && radio::RadioRx::unpack(&f.payload).unwrap().ty == ft::ARM),
+            "a station does not hear itself"
+        );
     }
 
     #[test]

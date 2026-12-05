@@ -67,6 +67,9 @@ struct FakeHost : Host {
         antenna = a;
         return ++antenna_saves > 0;
     }
+    uint8_t front_end() override {
+        return kFemKct8103l;
+    }
     uint16_t battery_mv() override {
         return 0;
     }
@@ -339,13 +342,16 @@ static void test_value_table_once_a_second() {
     core.begin(nullptr, Antenna::Yagi);
     core.tick();
     auto f = drain(h);
-    CHECK(f.size() == 17);
+    CHECK(f.size() == 18);
     // Row 1, "state": IDLE, so the app lets the config be edited.
-    CHECK(f[1].type == kValue && f[1].p[0] == 1 && f[1].p[1] == 17 &&
+    CHECK(f[1].type == kValue && f[1].p[0] == 1 && f[1].p[1] == 18 &&
           f[1].p[3] == 1);
     CHECK(strcmp((const char*)f[1].p.data() + 7, "state") == 0);
     CHECK(strcmp((const char*)f[3].p.data() + 7, "antenna") == 0 &&
           f[3].p[3] == 1);
+    // Row 4, "front_end": the board's revision, as the host detected it.
+    CHECK(strcmp((const char*)f[4].p.data() + 7, "front_end") == 0 &&
+          f[4].p[3] == kFemKct8103l);
     // Flags: on USB, RAM differs from flash, running defaults.
     CHECK(f[2].p[3] == (0x01 | 0x02 | 0x08));
     h.now += 999;
@@ -353,7 +359,7 @@ static void test_value_table_once_a_second() {
     CHECK(drain(h).empty());
     h.now += 1;
     core.tick();
-    CHECK(drain(h).size() == 17);
+    CHECK(drain(h).size() == 18);
 }
 
 static void test_flight_computer_only_requests_are_refused() {

@@ -29,10 +29,17 @@ export interface SelfTestSummary {
 }
 
 export interface StatusView {
-  sections: { title: string; rows: Row[] }[];
+  /** One line per subsystem, first. */
+  health: { name: string; value: string; tone: Tone | null }[];
+  /** Every row as sent, named for people (a closed disclosure). */
+  raw: Row[];
+  /** Firmware, board ID, uptime, USB frames. */
+  board: Row[];
   self_test: Row[];
   self_test_summary: SelfTestSummary;
   messages: string[];
+  /** Ground mode: what was left out of the table, and why. */
+  note: string | null;
 }
 
 export interface PlotSpec {
@@ -52,6 +59,10 @@ export interface LiveView {
   /** SELF_TEST and IDLE: the Idle heartbeats, newest first. */
   heartbeats: HeartbeatRow[] | null;
   show_graphs: boolean;
+  /** Ground mode: the rocket's telemetry over the radio; no stream controls. */
+  radio: boolean;
+  /** Why the charts are empty, when they are. */
+  note: string | null;
 }
 
 export interface Opt {
@@ -78,6 +89,9 @@ export interface ConfigView {
   banner: string;
   banner_tone: Tone | null;
   link: [string, string][];
+  /** Telemetry, Un-arm, Range: the link's verdicts, first. */
+  verdicts: [string, string, Tone][];
+  link_title: string;
   issues: string[];
   notes: string[];
   can_read: boolean;
@@ -112,10 +126,26 @@ export interface FlightsView {
   card_check: string;
 }
 
+export type Tab = "status" | "live" | "config" | "flights" | "rocket" | "map";
+
+/** What is connected (backend `Mode`), and what the window shows for it. */
+export interface ModeView {
+  mode: "none" | "bench" | "ground";
+  label: string;
+  detail: string;
+  /** The tabs to show, in order; the first is the fallback. */
+  tabs: Tab[];
+  self_test: boolean;
+  can_replay: boolean;
+  replay_note: string;
+  map_track: "ground" | "flight";
+}
+
 export interface View {
   ports: { dev: string; label: string }[];
   port: string;
-  link: { open: boolean; ready: boolean; text: string; heartbeat_lost: boolean; station: boolean };
+  link: { open: boolean; ready: boolean; text: string; short: string; heartbeat_lost: boolean; station: boolean };
+  mode: ModeView;
   state: Toned | null;
   notices: Notice[];
   status: StatusView;
@@ -238,7 +268,8 @@ export interface GroundView {
   log_file: string;
   replay: string | null;
   gps: GpsView;
-  log: { t: string; station: string; kind: string; seq: number; rssi: string; summary: string }[];
+  /** Newest first; a run of telemetry in one state is one row (`count` frames, `seq`–`seq_last`), a pause a "Gap" row. */
+  log: { t: string; station: string; kind: string; seq: number; seq_last: number; count: number; rssi: string; summary: string }[];
   command: string;
   busy: boolean;
 }
@@ -254,12 +285,16 @@ export interface StationView {
   last: string;
   stale: boolean;
   arms: boolean;
+  /** Its board ID: a Heltec's MAC. Empty in a replay. */
+  id: string;
 }
 
 /** Every fix of the flight on the Ground tab (ground.rs Track), fetched when `track_rev` changes. */
 export interface Track {
   rev: number;
   points: TrackPoint[];
+  /** The ground station's position as set on the GPS card: [lat, lon, alt m or null]. */
+  station: [number, number, number | null] | null;
 }
 
 /** One GNSS fix: seconds, degrees, metres above sea level, flight state. */

@@ -44,13 +44,74 @@ const CHIPS: [(&str, Option<u8>, &str); 8] = [
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct LogRow {
+    /// "15.3 s", or "15.0–16.0 s" for a run of frames.
     pub t: String,
-    /// The station that heard it first.
+    /// The station that heard it first ("monopole, yagi" over a run).
     pub station: String,
     pub kind: String,
+    /// The first frame's sequence number; `seq_last` the run's newest.
     pub seq: u16,
+    pub seq_last: u16,
+    /// Frames in this row: a run of telemetry in one state is one row.
+    pub count: u32,
     pub rssi: String,
     pub summary: String,
+    /// Seconds since the log began, and the rocket's state in a telemetry frame.
+    #[serde(skip)]
+    at: f64,
+    #[serde(skip)]
+    state: Option<u8>,
+}
+
+/// A pause longer than this between telemetry frames is shown as a gap.
+const GAP_S: f64 = 1.0;
+
+/// The frames heard, newest first, with runs of telemetry in one state folded
+/// into a row ("Telemetry ×87, 15.0–16.0 s") and a pause in them shown as a
+/// gap. Everything else (heartbeats, Status reports, Arm / Un-arm) stays a
+/// row of its own. Every frame is still in the radio log file.
+pub fn collapse(log: &VecDeque<LogRow>) -> Vec<LogRow> {
+    let mut out: Vec<LogRow> = Vec::new();
+    let mut start_of_run: Option<f64> = None; // the run's oldest frame time
+    for r in log {
+        let telemetry = r.kind == "Telemetry" && r.state.is_some();
+        if let Some(prev) = out.last_mut() {
+            let joins =
+                telemetry && prev.kind == "Telemetry" && prev.state == r.state && start_of_run.is_some_and(|oldest| oldest - r.at <= GAP_S);
+            if joins {
+                prev.count += 1;
+                prev.seq = r.seq;
+                start_of_run = Some(r.at);
+                prev.t = format!("{:.1}–{:.1} s", r.at, prev.at);
+                if !prev.station.split(", ").any(|s| s == r.station) {
+                    prev.station = format!("{}, {}", prev.station, r.station);
+                }
+                continue;
+            }
+            // Newest first: `prev` is later. A long pause between telemetry
+            // frames is worth a row of its own.
+            let later = start_of_run.unwrap_or(prev.at);
+            let pause = later - r.at;
+            if telemetry && prev.kind == "Telemetry" && pause > GAP_S {
+                let gap = LogRow {
+                    t: format!("{:.1}–{later:.1} s", r.at),
+                    station: String::new(),
+                    kind: "Gap".into(),
+                    seq: r.seq,
+                    seq_last: r.seq,
+                    count: 0,
+                    rssi: String::new(),
+                    summary: format!("no telemetry heard for {pause:.1} s"),
+                    at: r.at,
+                    state: None,
+                };
+                out.push(gap);
+            }
+        }
+        start_of_run = telemetry.then_some(r.at);
+        out.push(r.clone());
+    }
+    out
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -146,6 +207,8 @@ pub struct TrackPoint {
 pub struct Track {
     pub rev: u64,
     pub points: Vec<TrackPoint>,
+    /// The ground station's position, as set on the GPS card: [lat, lon, alt m or null].
+    pub station: Option<(f64, f64, Option<f64>)>,
 }
 
 /// The GPS card. Direction comes from two places, each with limits:
@@ -265,6 +328,7 @@ impl GroundState {
         match self.fixes.back() {
             Some(f) => {
                 self.station = Some(Station { lat_e7: f.lat_e7, lon_e7: f.lon_e7, alt_m: Some(f.hmsl_mm as f64 / 1000.0) });
+                self.track_rev += 1;
                 self.station_error.clear();
             }
             None => self.station_error = "No GPS fix to use yet".into(),
@@ -277,6 +341,7 @@ impl GroundState {
             Ok(s) => {
                 self.station = Some(s);
                 self.station_error.clear();
+                self.track_rev += 1; // the map draws it
             }
             Err(e) => self.station_error = e,
         }
@@ -284,6 +349,7 @@ impl GroundState {
 
     pub fn station_clear(&mut self) {
         self.station = None;
+        self.track_rev += 1;
         self.station_error.clear();
     }
 
@@ -291,6 +357,27 @@ impl GroundState {
     /// copy the other station already delivered only counts toward its share.
     pub fn on_radio(&mut self, sh: &Shared, live: &mut live::LiveState, link: Link, station: &str, rx: RadioRx) {
         let now = Instant::now();
+        if stations::uplink(rx.ty) {
+            // Our own Arm / Un-arm, heard by the other station: logged, but it is
+            // not the rocket's (no state, no signal, no share of the merge).
+            let t0 = *self.t0.get_or_insert(now);
+            let what = if rx.ty == ft::ARM { "Arm" } else { "Un-arm" };
+            let at = now.duration_since(t0).as_secs_f64();
+            self.log.push_front(LogRow {
+                t: format!("{at:.1} s"),
+                station: station.to_string(),
+                kind: format!("{what} (ours)"),
+                seq: rx.seq,
+                seq_last: rx.seq,
+                count: 1,
+                rssi: format!("{:.0} dBm / {:.1} dB", rx.rssi_dbm, rx.snr_db),
+                summary: format!("heard a ground station's {what}: not a rocket frame"),
+                at,
+                state: None,
+            });
+            self.log.truncate(LOG_ROWS);
+            return;
+        }
         if !self.merge.first(now, link, station, &rx) {
             return;
         }
@@ -330,22 +417,48 @@ impl GroundState {
                             live.on_sample(sh, rec, data);
                         }
                     }
+                    // Its GNSS fields as a GNSS record, so the Live tab's GNSS
+                    // plot and readings fill too (no PPS, iTOW or PDOP over the air).
+                    if t.fresh & radio::FRESH_GNSS != 0 {
+                        let (h, v) = t.acc_mm.unwrap_or((0, 0));
+                        let gnss = rec::pack_gnss(
+                            t.uptime_ms.wrapping_mul(1000),
+                            0,
+                            0,
+                            t.lat_e7,
+                            t.lon_e7,
+                            t.hmsl_mm,
+                            t.vel_ned_mms.unwrap_or([0; 3]),
+                            h,
+                            v,
+                            0,
+                            t.fix_type,
+                            t.num_sv,
+                            0,
+                        );
+                        live.on_sample(sh, rec::REC_GNSS, &gnss);
+                    }
                     let text = format!("{}, GPS fix {} with {} sats", state::name(t.state), t.fix_type, t.num_sv);
                     self.telemetry = Some(t);
                     ("Telemetry".into(), text)
                 }
                 Err(e) => ("Telemetry".into(), e),
             },
-            ft::ARM | ft::UNARM => ("(another ground)".into(), "Arm/Un-arm heard".into()),
             other => (format!("type 0x{other:02X}"), format!("{} B", rx.payload.len())),
         };
+        let at = now.duration_since(t0).as_secs_f64();
+        let telemetry_state = if kind == "Telemetry" { self.telemetry.as_ref().map(|t| t.state) } else { None };
         self.log.push_front(LogRow {
-            t: format!("{:.1} s", now.duration_since(t0).as_secs_f64()),
+            t: format!("{at:.1} s"),
             station: station.to_string(),
             kind,
             seq: rx.seq,
+            seq_last: rx.seq,
+            count: 1,
             rssi: format!("{:.0} dBm / {:.1} dB", rx.rssi_dbm, rx.snr_db),
             summary,
+            at,
+            state: telemetry_state,
         });
         self.log.truncate(LOG_ROWS);
     }
@@ -356,7 +469,11 @@ impl GroundState {
 
     /// Every fix of this flight, for the map.
     pub fn track(&self) -> Track {
-        Track { rev: self.track_rev, points: self.path.clone() }
+        Track {
+            rev: self.track_rev,
+            points: self.path.clone(),
+            station: self.station.as_ref().map(|s| (s.lat_e7 as f64 / 1e7, s.lon_e7 as f64 / 1e7, s.alt_m)),
+        }
     }
 
     /// The rocket's state as last heard over the radio.
@@ -457,7 +574,7 @@ impl GroundState {
                 t.num_sv
             )
         });
-        v.log = self.log.iter().cloned().collect();
+        v.log = collapse(&self.log);
         v.busy = self.command.is_some();
         v.command = match &self.command {
             Some(c) => format!("try {} of {MAX_TRIES}, waiting for the rocket", c.tries),
@@ -697,12 +814,17 @@ fn format_hb(h: &Heartbeat) -> (String, String) {
     ("Heartbeat".into(), format!("{}, battery {battery}, up {} s", state::name(h.state), h.uptime_s))
 }
 
+/// An ADC count (16-bit, 3.32 V reference) as volts at the pin.
+pub(crate) fn adc_pin_volts(counts: u32) -> f64 {
+    counts as f64 * 3.32 / 65535.0
+}
+
 fn adc_rows(s: &Status) -> Vec<AdcRow> {
     radio::ADC_NAMES
         .iter()
         .zip(s.adc)
         .map(|(name, c)| {
-            let pin = c as f64 * 3.32 / 65535.0;
+            let pin = adc_pin_volts(c as u32);
             // Conversions the firmware states: VBAT through 22k/10k
             // (battery.h, x3.2), CURR at 1 V/A; the rest have none yet.
             let value = match *name {
@@ -763,6 +885,52 @@ fn bearing_name(east: f64, north: f64) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn frame(at: f64, kind: &str, state: Option<u8>, seq: u16, station: &str) -> LogRow {
+        LogRow {
+            t: format!("{at:.1} s"),
+            station: station.into(),
+            kind: kind.into(),
+            seq,
+            seq_last: seq,
+            count: 1,
+            rssi: String::new(),
+            summary: String::new(),
+            at,
+            state,
+        }
+    }
+
+    #[test]
+    fn runs_of_telemetry_fold_and_events_stay_whole() {
+        let (a, l) = (Some(state::ARMED), Some(state::LAUNCHED));
+        let oldest_first = [
+            frame(1.0, "Heartbeat", None, 10, "yagi"),
+            frame(2.0, "Telemetry", a, 11, "yagi"),
+            frame(2.1, "Telemetry", a, 12, "monopole"),
+            frame(2.2, "Telemetry", a, 13, "yagi"),
+            frame(2.3, "Telemetry", l, 14, "yagi"),
+            frame(2.4, "Telemetry", l, 15, "yagi"),
+            frame(5.0, "Telemetry", l, 40, "yagi"),
+            frame(5.1, "Telemetry", l, 41, "yagi"),
+            frame(6.0, "Status", None, 42, "yagi"),
+        ];
+        let log: VecDeque<LogRow> = oldest_first.into_iter().rev().collect();
+        let rows: Vec<(String, u32, String, u16, u16)> =
+            collapse(&log).into_iter().map(|r| (r.kind, r.count, r.t, r.seq, r.seq_last)).collect();
+        let want = [
+            ("Status", 1, "6.0 s", 42, 42),
+            ("Telemetry", 2, "5.0–5.1 s", 40, 41),
+            ("Gap", 0, "2.4–5.0 s", 15, 15),
+            ("Telemetry", 2, "2.3–2.4 s", 14, 15),
+            ("Telemetry", 3, "2.0–2.2 s", 11, 13),
+            ("Heartbeat", 1, "1.0 s", 10, 10),
+        ];
+        let want: Vec<(String, u32, String, u16, u16)> =
+            want.iter().map(|(k, c, t, a, b)| (k.to_string(), *c, t.to_string(), *a, *b)).collect();
+        assert_eq!(rows, want);
+        assert_eq!(collapse(&log)[4].station, "yagi, monopole", "a run names every station that heard it first");
+    }
 
     #[test]
     fn a_berkeley_fix_reads_north_and_west() {

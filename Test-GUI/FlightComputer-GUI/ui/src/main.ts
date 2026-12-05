@@ -9,20 +9,19 @@ import { connect, type Api } from "./api";
 import { FlightPlots, LivePlots } from "./plots";
 import type { TrackMap } from "./map";
 import { summary } from "./track";
-import type { Command, MapPack, TrackPoint, Reading, ConfigView, FieldView, FlightsView, GroundView, GpsView, HeartbeatRow, Pick, Row, StatusView, Tone, Toned, View } from "./types";
+import type { Command, MapPack, TrackPoint, Reading, ConfigView, FieldView, FlightsView, GroundView, GpsView, HeartbeatRow, Pick, Row, StatusView, Tab, Tone, Toned, View } from "./types";
 import "./style.css";
 import logoBlue from "./assets/star-logo-blue.png";
 import logoWhite from "./assets/star-logo-white.png";
 
-type Tab = "status" | "live" | "config" | "flights" | "ground" | "map";
-const TABS: [Tab, string][] = [
-  ["status", "Status"],
-  ["live", "Live"],
-  ["config", "Config"],
-  ["flights", "Flights"],
-  ["ground", "Ground"],
-  ["map", "Map"],
-];
+const TAB_NAMES: Record<Tab, string> = {
+  status: "Status",
+  live: "Live",
+  config: "Config",
+  flights: "Flights",
+  rocket: "Rocket",
+  map: "Map",
+};
 
 const ui = {
   tab: "status" as Tab,
@@ -35,7 +34,6 @@ const ui = {
   secondPort: "", // the second ground station's port, as picked
   copied: "", // which coordinate was just copied
   selfTestBusy: false,
-  mapSource: "ground" as "ground" | "flight", // the Map tab: live/replayed track or the flight being viewed
   mapPack: "", // the chosen pack's id; "" is the first one, "none" is the grid
   map3d: false,
   mapFollow: true,
@@ -44,7 +42,7 @@ const ui = {
 // The Map tab's data, fetched when it changes (not part of the view).
 const maps = {
   packs: null as MapPack[] | null,
-  ground: { rev: -1, points: [] as TrackPoint[] },
+  ground: { rev: -1, points: [] as TrackPoint[], station: null as [number, number, number | null] | null },
   flight: { id: 0, points: [] as TrackPoint[] },
   busy: false,
 };
@@ -60,6 +58,12 @@ const root = document.getElementById("app")!;
 
 const send = (c: Command) => void api.send(c);
 const pick = (what: Pick) => void api.pick(what).catch(() => {});
+
+/** The tab on screen: the one picked, if this mode has it; else the mode's first. */
+function current(v: View | null): Tab {
+  const tabs = v?.mode.tabs ?? [];
+  return tabs.includes(ui.tab) ? ui.tab : (tabs[0] ?? "status");
+}
 
 function set(patch: Partial<typeof ui>) {
   Object.assign(ui, patch);
@@ -106,14 +110,16 @@ function selfTestButton(v: View) {
   >${label}</button>`;
 }
 
-// Starts on arm; STOP ends it, then the data can be saved as one CSV file.
+// Starts on arm; Stop ends it, then the data can be saved as one CSV file.
+// In the top bar, so it shows from every tab; nothing while it waits for an arm.
 function recordingBar(v: View) {
   const r = v.recording;
+  if (r.phase === "waiting") return nothing;
   return html`<div class="recording rec-${r.phase}" data-testid="recording">
     ${r.phase === "recording" ? html`<span class="rec-dot" aria-hidden="true"></span>` : nothing}
-    <span>${r.text}</span>
-    ${r.can_stop ? html`<button class="danger" @click=${() => send({ cmd: "recording_stop" })}>STOP</button>` : nothing}
-    ${r.can_save ? html`<button class="primary" @click=${() => pick("flight_csv")}>Save flight data as CSV</button>` : nothing}
+    <span data-tip=${r.text}>${r.text}</span>
+    ${r.can_stop ? html`<button class="danger small" @click=${() => send({ cmd: "recording_stop" })}>Stop</button>` : nothing}
+    ${r.can_save ? html`<button class="primary small" @click=${() => pick("flight_csv")}>Save CSV</button>` : nothing}
   </div>`;
 }
 
@@ -135,17 +141,22 @@ function topbar(v: View) {
     <button class=${open ? "" : "primary"} @click=${() => send({ cmd: open ? "disconnect" : "connect" })}>
       ${open ? "Disconnect" : "Connect"}
     </button>
+    <span class="mode mode-${v.mode.mode}" data-testid="mode" data-tip=${v.mode.detail}>${v.mode.label}</span>
     ${toned(v.state)}
-    ${v.link.station ? nothing : selfTestButton(v)}
-    <span class="link-text ${v.link.heartbeat_lost ? "tone-text-bad" : ""}" role="status">${v.link.text}</span>
+    ${v.mode.self_test ? selfTestButton(v) : nothing}
+    ${recordingBar(v)}
+    <span class="link-text ${v.link.heartbeat_lost ? "tone-text-bad" : ""}" role="status" data-tip=${v.link.text}>${v.link.short}</span>
   </header>`;
 }
 
 function tabs(v: View) {
+  const on = current(v);
   return html`<nav class="tabs" role="tablist">
-    ${TABS.filter(([t]) => (t !== "ground" || v.ground.show) && (t !== "flights" || !v.link.station)).map(
-      ([t, name]) =>
-        html`<button role="tab" aria-selected=${ui.tab === t ? "true" : "false"} @click=${() => set({ tab: t })}>${name}</button>`,
+    ${v.mode.tabs.map(
+      (t) => html`<button role="tab" aria-selected=${on === t ? "true" : "false"} @click=${() => {
+        if (t === "map" && on !== "map") void loadPacks(); // a pack added since shows up
+        set({ tab: t });
+      }}>${TAB_NAMES[t]}</button>`,
     )}
   </nav>`;
 }
@@ -153,15 +164,34 @@ function tabs(v: View) {
 // ---------------------------------------------------------------- status
 
 function statusTab(s: StatusView) {
-  return html`<div class="status-grid">
-    <div class="col">${s.sections.map((sec) => card(sec.title, rows(sec.rows)))}</div>
+  return html`${s.note ? html`<p class="muted" data-testid="status-note">${s.note}</p>` : nothing}
+    <div class="status-grid">
     <div class="col">
       ${card(
-        "Self-test",
-        html`<ul class="selftest">
-          ${s.self_test.map((r) => html`<li class=${s.self_test_summary.failed.includes(r.name) ? "failed" : ""}><span>${r.name}</span>${r.chip ? chip(r.value, r.chip) : html`<span class="muted">${r.value}</span>`}</li>`)}
-        </ul>`,
+        "Health",
+        html`<dl class="rows health" data-testid="health">
+          ${s.health.map((h) => html`<dt>${h.name}</dt><dd class="tone-text-${h.tone ?? "neutral"}">${h.value}</dd>`)}
+        </dl>
+        ${s.health.length ? nothing : html`<p class="muted">Connect a board to see how it is.</p>`}`,
       )}
+      <details class="card disclosure" data-testid="raw-values">
+        <summary>Raw values (${s.raw.length})</summary>
+        ${rows(s.raw)}
+      </details>
+      <details class="card disclosure" data-testid="board-info">
+        <summary>Board</summary>
+        ${rows(s.board)}
+      </details>
+    </div>
+    <div class="col">
+      ${s.self_test.length
+        ? card(
+            "Self-test",
+            html`<ul class="selftest">
+              ${s.self_test.map((r) => html`<li class=${s.self_test_summary.failed.includes(r.name) ? "failed" : ""}><span>${r.name}</span>${r.chip ? chip(r.value, r.chip) : html`<span class="muted">${r.value}</span>`}</li>`)}
+            </ul>`,
+          )
+        : nothing}
       ${s.messages.length ? card("Board messages", html`<pre class="log">${s.messages.join("\n")}</pre>`) : nothing}
     </div>
   </div>`;
@@ -183,11 +213,52 @@ function heartbeatTable(rows: HeartbeatRow[]) {
   </section>`;
 }
 
+/** The live charts. Drawn in one place only (the Live tab on the bench, the
+ * Rocket tab on the ground): the plots move to wherever they are. */
+function liveCharts(v: View) {
+  const l = v.live;
+  return html`<div class="live-charts" ?hidden=${!l.show_graphs}>
+      ${l.plots.map(
+        (p, i) => html`<section class="chart-card">
+          <header>
+            <h3>${p.title} <span class="unit">${p.unit}</span></h3>
+            ${p.series.length > 1
+              ? html`<span class="legend">${p.series.map((s, j) => html`<span><i style="background:var(--s${j})"></i>${s}</span>`)}</span>`
+              : nothing}
+          </header>
+          <div class="chart" data-live=${i}></div>
+        </section>`,
+      )}`;
+}
+
+/** The bench board's stream: how often, and which sensors. */
+function streamControls(v: View) {
+  const l = v.live;
+  return html`<label class="field-inline">
+      <span>Stream rate</span>
+      <select
+        aria-label="Stream rate"
+        data-tip="How often the board sends live readings."
+        @change=${(e: Event) => send({ cmd: "set_stream", rate: Number((e.target as HTMLSelectElement).value), mask: l.mask })}
+      >
+        ${l.rates.map((r) => html`<option value=${r.value} ?selected=${r.value === l.rate}>${r.label}</option>`)}
+      </select>
+    </label>
+    <div class="toggles">
+      ${l.sensors.map(
+        ([bit, name]) => html`<label class="toggle">
+          <input type="checkbox" .checked=${(l.mask & bit) !== 0} @change=${() => send({ cmd: "set_stream", rate: l.rate, mask: l.mask ^ bit })} />
+          <span>${name}</span>
+        </label>`,
+      )}
+    </div>`;
+}
+
 function liveTab(v: View) {
   const l = v.live;
   return html`<div class="live-layout">
     <aside class="readings" data-testid="readings">
-      <h4 class="side-title">Flight stages</h4>
+      <h4 class="side-title">${l.radio ? "Rocket's flight stages, as heard" : "Flight stages"}</h4>
       <ol class="stages" data-testid="stages">
         ${v.stages.map(
           (s) => html`<li class="stage ${s.status}" title=${s.how ? `${s.does}\nNext on: ${s.how}` : s.does}>${s.name}</li>`,
@@ -205,46 +276,18 @@ function liveTab(v: View) {
       )}
     </aside>
     <div class="live-main">
-    ${recordingBar(v)}
     <div class="toolbar">
-      <label class="field-inline">
-        <span>Stream rate</span>
-        <select
-          aria-label="Stream rate"
-          data-tip="How often the board sends live readings."
-          @change=${(e: Event) => send({ cmd: "set_stream", rate: Number((e.target as HTMLSelectElement).value), mask: l.mask })}
-        >
-          ${l.rates.map((r) => html`<option value=${r.value} ?selected=${r.value === l.rate}>${r.label}</option>`)}
-        </select>
-      </label>
-      <div class="toggles">
-        ${l.sensors.map(
-          ([bit, name]) => html`<label class="toggle">
-            <input type="checkbox" .checked=${(l.mask & bit) !== 0} @change=${() => send({ cmd: "set_stream", rate: l.rate, mask: l.mask ^ bit })} />
-            <span>${name}</span>
-          </label>`,
-        )}
-      </div>
+      ${l.radio ? html`<span class="muted">The rocket's telemetry, as heard over the radio</span>` : streamControls(v)}
       <span class="spacer"></span>
       <button aria-pressed=${live.paused ? "true" : "false"} @click=${() => ((live.paused = !live.paused), draw())}>
         ${live.paused ? "Resume" : "Pause"}
       </button>
       <button class="ghost" @click=${() => live.clear()}>Clear</button>
     </div>
-    ${l.error ? html`<p class="banner tone-bad">${l.error}</p>` : nothing}
+    ${l.error && !l.radio ? html`<p class="banner tone-bad">${l.error}</p>` : nothing}
+    ${l.note ? html`<p class="notice-inline" data-testid="live-note">${l.note}</p>` : nothing}
     ${l.heartbeats ? heartbeatTable(l.heartbeats) : nothing}
-    <div class="live-charts" ?hidden=${!l.show_graphs}>
-      ${l.plots.map(
-        (p, i) => html`<section class="chart-card">
-          <header>
-            <h3>${p.title} <span class="unit">${p.unit}</span></h3>
-            ${p.series.length > 1
-              ? html`<span class="legend">${p.series.map((s, j) => html`<span><i style="background:var(--s${j})"></i>${s}</span>`)}</span>`
-              : nothing}
-          </header>
-          <div class="chart" data-live=${i}></div>
-        </section>`,
-      )}
+    ${liveCharts(v)}
     </div>
     </div>
     </div>`;
@@ -311,7 +354,11 @@ function configTab(c: ConfigView) {
                       ${f.help ? html`<span class="help" data-tip=${f.help}>?</span>` : nothing}
                     </td>
                     <td>${editor(f)}${f.error ? html`<div class="field-error">${f.error}</div>` : nothing}</td>
-                    <td class="board">${f.board ?? "—"}${f.differs ? html` <span class="badge">differs</span>` : nothing}</td>
+                    <td class="board">${f.board === null
+                      ? "—"
+                      : f.differs
+                        ? html`<span class="differs-value">${f.board}</span>`
+                        : html`<span class="same" title=${`The board runs ${f.board}`}>✓</span>`}</td>
                   </tr>`,
                 )}
               </tbody>
@@ -321,11 +368,17 @@ function configTab(c: ConfigView) {
       </div>
       <aside class="config-side">
         ${card(
-          "Radio link",
+          c.link_title,
           html`<p class="muted small">From the new values.</p>
-            <dl class="rows mono">
-              ${c.link.map(([k, val]) => html`<dt>${k}</dt><dd>${val}</dd>`)}
-            </dl>`,
+            <ul class="verdicts" data-testid="link-verdicts">
+              ${c.verdicts.map(([k, val, tone]) => html`<li class="tone-text-${tone}"><b>${k}</b> ${val}</li>`)}
+            </ul>
+            <details class="disclosure">
+              <summary>Details</summary>
+              <dl class="rows link-details">
+                ${c.link.map(([k, val]) => html`<dt>${k}</dt><dd>${val}</dd>`)}
+              </dl>
+            </details>`,
         )}
         ${card(
           "Checks",
@@ -545,24 +598,29 @@ function stationsCard(g: GroundView, v: View) {
           </div>`
         : nothing}
       ${g.log_file ? html`<p class="muted">Radio log: ${g.log_file}</p>` : nothing}
+      ${replaying ? nothing : html`<div class="ground-actions">${replayButton(v)}${v.mode.can_replay ? nothing : html`<span class="muted">${v.mode.replay_note}</span>`}</div>`}
     </div>`,
   );
 }
 
-function groundTab(g: GroundView, v: View) {
+/** Ground mode's one tab: the rocket as heard. State and Arm on top; its
+ * telemetry beside where it is; then the stations, its last report and the frames. */
+function rocketTab(g: GroundView, v: View) {
   const [said, tone] = g.rocket ?? ["No rocket yet", "neutral"];
-  return html`<div class="ground" data-testid="ground">
-    <div class="col">
+  return html`<div class="rocket-tab" data-testid="rocket">
+    <div class="rocket-top">
       ${card(
         "Rocket",
-        html`<div class="rocket-state tone-${tone}">${said}</div>
+        html`<div class="rocket-head">
+            <div class="rocket-state tone-${tone}">${said}</div>
+            <ol class="stages" data-testid="stages">
+              ${v.stages.map((s) => html`<li class="stage ${s.status}" title=${s.how ? `${s.does}\nNext on: ${s.how}` : s.does}>${s.name}</li>`)}
+            </ol>
+          </div>
           <dl class="rows rocket-facts">
             <dt>Last heard</dt><dd class=${g.heard_stale ? "stale" : ""}>${g.heard}</dd>
             <dt>Signal</dt><dd>${g.signal}</dd>
             <dt>Battery</dt><dd>${g.battery}</dd>
-            <dt>GPS</dt><dd class="place">${g.place}</dd>
-            ${g.where_note ? html`<dt></dt><dd>${g.where_note}</dd>` : nothing}
-            ${g.telemetry ? html`<dt>Telemetry</dt><dd>${g.telemetry}</dd>` : nothing}
           </dl>
           <div class="ground-actions">
             ${ui.armConfirm
@@ -574,13 +632,20 @@ function groundTab(g: GroundView, v: View) {
             <button ?disabled=${g.busy || !g.can_arm} @click=${() => send({ cmd: "ground_unarm" })}>Un-arm</button>
           </div>
           <p class="muted" data-testid="arm-via">${g.arm_via}</p>
-          ${recordingBar(v)}
           ${g.command
             ? html`<p class=${g.busy ? "arm-progress" : "arm-outcome"} data-testid="ground-command">${g.command}</p>`
             : nothing}`,
       )}
+    </div>
+    <div class="rocket-mid">
+      <div class="rocket-plots">
+        ${v.live.note ? html`<p class="notice-inline" data-testid="live-note">${v.live.note}</p>` : nothing}
+        ${liveCharts(v)}
+      </div>
+      <div class="rocket-gps">${gpsCard(g)}</div>
+    </div>
+    <div class="rocket-bottom">
       ${stationsCard(g, v)}
-      ${gpsCard(g)}
       ${card(
         "Status report",
         g.chips.length
@@ -600,14 +665,16 @@ function groundTab(g: GroundView, v: View) {
               </table>`
           : html`<p class="muted">Waiting for the rocket's first Status report (after each heartbeat, ~10 s in Idle).</p>`,
       )}
-    </div>
-    <div class="col">
       ${card(
         "Heard, newest first",
         html`<div class="ground-log"><table class="ground-table">
           <thead><tr><th>Time</th><th>Heard by</th><th>Frame</th><th>Seq</th><th>Signal</th><th></th></tr></thead>
           <tbody>${g.log.map(
-            (r) => html`<tr><td>${r.t}</td><td>${r.station}</td><td>${r.kind}</td><td>${r.seq}</td><td>${r.rssi}</td><td>${r.summary}</td></tr>`,
+            (r) => html`<tr class=${r.kind === "Gap" ? "gap" : ""}>
+              <td class="nowrap">${r.t}</td><td>${r.station}</td>
+              <td class="nowrap">${r.kind}${r.count > 1 ? html` <b>×${r.count}</b>` : nothing}</td>
+              <td class="nowrap">${r.count > 1 ? `${r.seq}–${r.seq_last}` : r.count ? r.seq : ""}</td>
+              <td class="nowrap">${r.rssi}</td><td>${r.summary}</td></tr>`,
           )}</tbody>
         </table></div>`,
       )}
@@ -622,22 +689,21 @@ function mapPack(): MapPack | null {
   return maps.packs.find((p) => p.id === ui.mapPack) ?? maps.packs[0] ?? null;
 }
 
-function mapPoints(): TrackPoint[] {
-  return ui.mapSource === "ground" ? maps.ground.points : maps.flight.points;
+function mapPoints(v: View): TrackPoint[] {
+  return v.mode.map_track === "ground" ? maps.ground.points : maps.flight.points;
 }
 
 function mapTab(v: View) {
   const packs = maps.packs ?? [];
   const pack = mapPack();
-  const flightName = v.flights.shown ? `Flight being viewed` : "Flight being viewed (none open)";
+  const track =
+    v.mode.map_track === "ground"
+      ? "Track: the rocket's GPS, as heard over the radio"
+      : v.flights.shown
+        ? "Track: the flight open on the Flights tab"
+        : "Track: open a flight on the Flights tab to draw it";
   return html`<div class="toolbar">
-      <label class="field-inline">
-        <span>Track</span>
-        <select aria-label="Track" @change=${(e: Event) => set({ mapSource: (e.target as HTMLSelectElement).value as "ground" | "flight" })}>
-          <option value="ground" ?selected=${ui.mapSource === "ground"}>Ground station (live or replay)</option>
-          <option value="flight" ?selected=${ui.mapSource === "flight"}>${flightName}</option>
-        </select>
-      </label>
+      <span class="muted" data-testid="map-track">${track}</span>
       <label class="field-inline">
         <span>Map</span>
         <select aria-label="Map pack" @change=${(e: Event) => set({ mapPack: (e.target as HTMLSelectElement).value })}>
@@ -645,7 +711,6 @@ function mapTab(v: View) {
           <option value="none" ?selected=${!pack}>No map (grid)</option>
         </select>
       </label>
-      <button class="ghost" title="Look again for map packs" @click=${() => void loadPacks()}>Rescan maps</button>
       <span class="map-view" role="group" aria-label="View">
         <button aria-pressed=${ui.map3d ? "false" : "true"} @click=${() => set({ map3d: false })}>2D</button>
         <button aria-pressed=${ui.map3d ? "true" : "false"} @click=${() => set({ map3d: true })}>3D</button>
@@ -656,7 +721,7 @@ function mapTab(v: View) {
       </label>
       <button @click=${() => trackMap?.fit()}>Fit</button>
     </div>
-    <p class="muted" data-testid="map-summary">${summary(mapPoints())}</p>
+    <p class="muted" data-testid="map-summary">${summary(mapPoints(v))}</p>
     ${maps.packs && !packs.length
       ? html`<p class="notice-inline">
           No map packs installed, so the track is drawn on a grid. Make one with internet before the trip:
@@ -674,7 +739,7 @@ async function loadPacks() {
 
 /** Fetch whichever track changed, then bring the map up to date (Map tab only). */
 async function syncMap(v: View) {
-  if (ui.tab !== "map") return;
+  if (current(v) !== "map") return;
   if (maps.packs === null) {
     maps.packs = [];
     void loadPacks();
@@ -684,13 +749,13 @@ async function syncMap(v: View) {
     maps.busy = true;
     try {
       let fetched = false;
-      if (ui.mapSource === "ground" && v.ground.track_rev !== maps.ground.rev) {
+      if (v.mode.map_track === "ground" && v.ground.track_rev !== maps.ground.rev) {
         const t = await api.groundTrack();
-        maps.ground = { rev: t?.rev ?? v.ground.track_rev, points: t?.points ?? [] };
+        maps.ground = { rev: t?.rev ?? v.ground.track_rev, points: t?.points ?? [], station: t?.station ?? null };
         fetched = true;
       }
       const id = v.flights.shown?.plot_id ?? 0;
-      if (ui.mapSource === "flight" && id !== maps.flight.id) {
+      if (v.mode.map_track === "flight" && id !== maps.flight.id) {
         const p = id ? await api.flightPlot() : null;
         maps.flight = { id, points: p?.id === id ? p.track : [] };
         fetched = true;
@@ -707,12 +772,23 @@ async function syncMap(v: View) {
     trackMap ??= new TrackMap((pack, file, offset, length) => api.mapRead(pack, file, offset, length));
     if (new URLSearchParams(location.search).has("ws")) (window as unknown as { trackMap: TrackMap }).trackMap = trackMap;
   }
-  trackMap.sync(el, { pack: mapPack(), points: mapPoints(), threeD: ui.map3d, follow: ui.mapFollow });
+  const station = v.mode.map_track === "ground" ? maps.ground.station : null;
+  trackMap.sync(el, { pack: mapPack(), points: mapPoints(v), threeD: ui.map3d, follow: ui.mapFollow, station });
 }
 
 // ---------------------------------------------------------------- flights
 
-function flightsTab(f: FlightsView) {
+/** Play a ground station's radio log back: only with no board connected. */
+function replayButton(v: View) {
+  return html`<button
+    class="ghost"
+    data-tip=${v.mode.can_replay ? "Play a ground station's radio log back through the Rocket tab" : v.mode.replay_note}
+    ?disabled=${!v.mode.can_replay}
+    @click=${() => (pick("radio_log"), set({ tab: "rocket" }))}
+  >Replay a radio log…</button>`;
+}
+
+function flightsTab(f: FlightsView, v: View) {
   const sel = f.entries.find((e) => e.session === ui.selected) ?? null;
   const openRow = (s: number, downloaded: boolean) =>
     send(downloaded ? { cmd: "flight_open", session: s } : { cmd: "flight_download", session: s });
@@ -736,9 +812,7 @@ function flightsTab(f: FlightsView) {
       <button ?disabled=${!sel?.downloaded} @click=${() => sel && send({ cmd: "flight_reveal", session: sel.session })}>Show in folder</button>
       <span class="spacer"></span>
       <button class="ghost" @click=${() => pick("flight_folder")}>Open a downloaded flight…</button>
-      <button class="ghost" title="Play a ground station's radio log back through the Ground tab" @click=${() => (pick("radio_log"), set({ tab: "ground" }))}>
-        Replay a radio log…
-      </button>
+      ${replayButton(v)}
       <button
         title="Writes 16 KB to the card's spare area below the log, reads it back and compares. Flights are not touched."
         ?disabled=${!f.can_check}
@@ -833,14 +907,20 @@ function noticeDialog(v: View) {
 function page(v: View): TemplateResult {
   // Every tab stays in the page (hidden when not shown) so the charts keep
   // their data and canvas across tab switches.
+  // Only this mode's tabs: a tab it lacks is never on screen (the window
+  // falls back to the mode's first tab, so a mode change never leaves a blank page).
+  // A mode's tabs only: the others are not in the page at all, so nothing of
+  // theirs (the live charts, a note) is drawn twice.
+  const on = current(v);
+  const has = (t: Tab) => v.mode.tabs.includes(t);
   return html`${topbar(v)}${tabs(v)}
     <main>
-      <div class="panel" ?hidden=${ui.tab !== "status"}>${statusTab(v.status)}</div>
-      <div class="panel live" ?hidden=${ui.tab !== "live"}>${liveTab(v)}</div>
-      <div class="panel" ?hidden=${ui.tab !== "config"}>${configTab(v.config)}</div>
-      <div class="panel" ?hidden=${ui.tab !== "flights"}>${flightsTab(v.flights)}</div>
-      <div class="panel" ?hidden=${ui.tab !== "ground" || !v.ground.show}>${groundTab(v.ground, v)}</div>
-      <div class="panel map-panel" ?hidden=${ui.tab !== "map"}>${mapTab(v)}</div>
+      ${has("status") ? html`<div class="panel" ?hidden=${on !== "status"}>${statusTab(v.status)}</div>` : nothing}
+      ${has("live") ? html`<div class="panel live" ?hidden=${on !== "live"}>${liveTab(v)}</div>` : nothing}
+      ${has("config") ? html`<div class="panel" ?hidden=${on !== "config"}>${configTab(v.config)}</div>` : nothing}
+      ${has("flights") ? html`<div class="panel" ?hidden=${on !== "flights"}>${flightsTab(v.flights, v)}</div>` : nothing}
+      ${has("rocket") ? html`<div class="panel" ?hidden=${on !== "rocket"}>${rocketTab(v.ground, v)}</div>` : nothing}
+      <div class="panel map-panel" ?hidden=${on !== "map"}>${mapTab(v)}</div>
     </main>
     ${noticeDialog(v)}`;
 }
@@ -853,7 +933,9 @@ function syncInputs() {
 }
 
 async function showFlight(id: number) {
-  if (!id) return flight.destroy();
+  // No Flights panel in this mode: drop the charts, so they are drawn afresh
+  // into the panel when it is back.
+  if (!id || !root.querySelector("[data-flight]")) return flight.destroy();
   if (id === flight.shownId) return;
   const plot = await api.flightPlot();
   if (!plot || plot.id !== id) return;
@@ -933,7 +1015,7 @@ async function main() {
       // Batches come ~30 a second; redraw the readings once per frame at
       // most, and only while the Live tab is showing.
       ui.readings = b.readings;
-      if (ui.tab === "live") drawSoon();
+      if (current(view) === "live") drawSoon();
     },
   });
   const v = await api.view();

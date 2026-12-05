@@ -116,6 +116,11 @@ pub struct LiveView {
     /// SELF_TEST and IDLE: the Idle heartbeats, newest first.
     pub heartbeats: Option<Vec<super::heartbeats::HeartbeatRow>>,
     pub show_graphs: bool,
+    /// Ground mode: the data is the rocket's telemetry over the radio, so there
+    /// is no stream rate or sensor choice to make here.
+    pub radio: bool,
+    /// Why the charts are empty, when they are.
+    pub note: Option<String>,
 }
 
 pub struct LiveState {
@@ -134,6 +139,8 @@ pub struct LiveState {
     readings_dirty: bool,
     session: u32,
     last_sample: Option<Instant>,
+    /// Ground mode: samples are the rocket's telemetry (see [`LiveView::radio`]).
+    radio: bool,
     /// From arm to STOP, for the CSV export.
     pub recorder: super::recording::Recorder,
 }
@@ -152,6 +159,7 @@ impl Default for LiveState {
             readings_dirty: true,
             session: 0,
             last_sample: None,
+            radio: false,
             recorder: Default::default(),
         }
     }
@@ -167,6 +175,20 @@ impl LiveState {
         self.readings_dirty = true;
         self.session += 1;
         self.last_sample = None;
+    }
+
+    /// Ground mode or not: the readings change (no temperatures over the
+    /// radio, nothing "not streamed"), so they go out again.
+    pub fn set_radio(&mut self, radio: bool) {
+        if self.radio != radio {
+            self.radio = radio;
+            self.readings_dirty = true;
+        }
+    }
+
+    /// Anything arrived since the link (or replay) started.
+    pub fn has_data(&self) -> bool {
+        !self.latest.is_empty()
     }
 
     pub fn set_stream(&mut self, sh: &mut Shared, rate: u16, mask: u8) {
@@ -245,7 +267,8 @@ impl LiveState {
     }
 
     fn streaming(&self, bit: u8) -> bool {
-        self.rate != 0 && self.mask & bit != 0
+        // Over the radio there is no stream to turn off: values are as last heard.
+        self.radio || (self.rate != 0 && self.mask & bit != 0)
     }
 
     /// The current values, a box each. Every box is always there (dashes until a
@@ -276,14 +299,23 @@ impl LiveState {
             }
         }
         let fixed = gnss.filter(|g| g.fix_type >= 3);
-        vec![
+        // The radio's telemetry frame carries no temperatures (radio.rs builds
+        // its records with 0): over the radio those boxes are left out.
+        let temps = !self.radio;
+        let mut out = vec![
             r("Accel (IMU)", xyz(imu.map(|d| d.accel_g), 3), "g", p::STREAM_IMU),
             r("Gyro", xyz(imu.map(|d| d.gyro_dps), 2), "dps", p::STREAM_IMU),
             r("High-g accel", xyz(highg.map(|d| d.accel_g), 2), "g", p::STREAM_HIGHG),
-            r("IMU temperature", one(imu.map(|d| format!("{:.1}", d.temp_c))), "°C", p::STREAM_IMU),
-            r("Pressure", one(baro.map(|d| format!("{:.2}", d.pressure_pa / 100.0))), "hPa", p::STREAM_BARO),
-            r("Baro altitude (ISA)", one(baro.map(|d| format!("{:.1}", d.altitude_m))), "m", p::STREAM_BARO),
-            r("Baro temperature", one(baro.map(|d| format!("{:.1}", d.temp_c))), "°C", p::STREAM_BARO),
+        ];
+        // Pressure and the two chips' temperatures share one box: units in the values.
+        let mut env = vec![("pressure".to_string(), baro.map_or_else(dash, |d| format!("{:.2} hPa", d.pressure_pa / 100.0)))];
+        if temps {
+            env.push(("IMU".into(), imu.map_or_else(dash, |d| format!("{:.1} °C", d.temp_c))));
+            env.push(("baro".into(), baro.map_or_else(dash, |d| format!("{:.1} °C", d.temp_c))));
+        }
+        out.push(r("Environment", env, "", p::STREAM_BARO));
+        out.push(r("Baro altitude (ISA)", one(baro.map(|d| format!("{:.1}", d.altitude_m))), "m", p::STREAM_BARO));
+        out.extend([
             r("GNSS fix", one(gnss.map(|g| format!("{}, {} satellites", fix_name(g.fix_type), g.num_sv))), "", p::STREAM_GNSS),
             r(
                 "GNSS position",
@@ -295,7 +327,8 @@ impl LiveState {
                 p::STREAM_GNSS,
             ),
             r("GNSS altitude MSL", one(fixed.map(|g| format!("{:.1}", g.hmsl_m))), "m", p::STREAM_GNSS),
-        ]
+        ]);
+        out
     }
 
     /// Samples arrived in the last few seconds.
@@ -317,6 +350,8 @@ impl LiveState {
             window_s: WINDOW_S,
             heartbeats: None,
             show_graphs: true,
+            radio: self.radio,
+            note: None,
         }
     }
 }

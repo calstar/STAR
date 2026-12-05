@@ -24,6 +24,10 @@ namespace ground {
 
 enum class Antenna : uint8_t { Monopole = 0, Yagi = 1 };
 
+// Host::front_end(): which part sits between the SX1262 and the antenna,
+// which is what tells a V4.2 board from a V4.3 one.
+enum FrontEnd : uint8_t { kFemUnknown = 0, kFemGc1109 = 1, kFemKct8103l = 2 };
+
 // Arm and Un-arm go out at the SX1262's lowest setting, whatever the config
 // says. Out of the antenna port that is about +4 dBm on a V4.3 (its KCT8103L
 // front end adds ~13 dB at low drive; Meshtastic's kct8103l_tx_gain table)
@@ -62,6 +66,10 @@ public:
     virtual uint16_t battery_mv() = 0;                   // 0: not measured
     virtual void reboot() = 0;
     virtual void unique_id(uint8_t out[12]) = 0;  // chip MAC, padded
+    // The RF front end detected at boot (FrontEnd); the board's revision.
+    virtual uint8_t front_end() {
+        return 0;
+    }
 
 protected:
     ~Host() {

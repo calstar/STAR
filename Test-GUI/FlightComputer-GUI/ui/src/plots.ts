@@ -42,11 +42,15 @@ function fmt(v: number | null | undefined): string {
   return v.toFixed(a >= 1000 ? 0 : a >= 100 ? 1 : a >= 10 ? 2 : 3);
 }
 
-/** A box beside the cursor with the time and each line's value there. */
+/** Charts with the mouse in them: while one is, every synced chart shows its box. */
+let hovered = 0;
+
+/** A box beside the cursor with the time and each line's value there. The
+ * cursor is synced across charts, and so is the box: hovering one chart shows
+ * every chart's values at that instant, to compare them. On the charts the
+ * mouse is not in, the box sits at the top, clear of most of the lines. */
 function hover(xLabel: string, unit: string): uPlot.Plugin {
   let box: HTMLDivElement;
-  // The cursor is synced across charts (the dashed line shows on each), but the
-  // box only on the chart the mouse is in, so it never hides the others' lines.
   let inside = false;
   return {
     hooks: {
@@ -54,15 +58,15 @@ function hover(xLabel: string, unit: string): uPlot.Plugin {
         box = document.createElement("div");
         box.className = "chart-hover";
         u.over.append(box);
-        u.over.addEventListener("mouseenter", () => (inside = true));
-        u.over.addEventListener("mouseleave", () => ((inside = false), box.classList.remove("show")));
+        u.over.addEventListener("mouseenter", () => ((inside = true), hovered++));
+        u.over.addEventListener("mouseleave", () => ((inside = false), (hovered = Math.max(0, hovered - 1)), box.classList.remove("show")));
       },
       setCursor: (u) => {
         const { idx, left, top } = u.cursor;
         // Nothing under the cursor (past the end of the data, or in a gap): no box,
         // rather than the nearest point from somewhere else.
         const near = idx != null && left != null && Math.abs(u.valToPos(u.data[0][idx], "x") - left) <= 24;
-        if (!inside || idx == null || left == null || left < 0 || top == null || !near) {
+        if (hovered === 0 || idx == null || left == null || left < 0 || !near) {
           box.classList.remove("show");
           return;
         }
@@ -81,7 +85,7 @@ function hover(xLabel: string, unit: string): uPlot.Plugin {
         const ow = u.over.clientWidth;
         const oh = u.over.clientHeight;
         const x = left + 14 + w > ow ? left - 14 - w : left + 14;
-        const y = Math.min(Math.max(0, top - h / 2), Math.max(0, oh - h));
+        const y = inside && top != null && top >= 0 ? Math.min(Math.max(0, top - h / 2), Math.max(0, oh - h)) : 4;
         box.style.transform = `translate(${Math.max(0, x)}px, ${y}px)`;
       },
     },
@@ -118,7 +122,19 @@ export class LivePlots {
 
   /** Build the charts into `boxes` (one per spec). Once. */
   mount(specs: PlotSpec[], boxes: HTMLElement[]): void {
-    if (this.charts.length) return;
+    if (boxes.length < specs.length) return; // no Live charts in this mode's tabs now
+    if (this.charts.length) {
+      // The charts' boxes were redrawn elsewhere (the mode moved them between
+      // the Live and Rocket tabs): move each chart over, data and all.
+      this.charts.forEach((c, i) => {
+        const box = boxes[i];
+        if (box && c.u.root.parentElement !== box) {
+          box.append(c.u.root);
+          fit(c.u, box);
+        }
+      });
+      return;
+    }
     const range = (): [number, number] => [Math.max(0, this.latest - this.windowS), Math.max(this.windowS, this.latest)];
     specs.forEach((spec, i) => {
       const box = boxes[i];

@@ -54,6 +54,18 @@ pub fn station_name(values: &[Option<p::Value>], info: Option<&Info>) -> String 
     }
 }
 
+/// A board's ID as people read it: a Heltec's is its ESP32 MAC (the first 6
+/// bytes, as esptool and the box label print it), a flight computer's the
+/// STM32's 96-bit UID in hex.
+pub fn board_id(info: Option<&Info>) -> String {
+    let Some(i) = info else { return String::new() };
+    if is_station(Some(i)) {
+        i.uid[..6].iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")
+    } else {
+        i.uid.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
+    }
+}
+
 /// A Heltec ground station (its INFO names it), not a flight computer.
 pub fn is_station(info: Option<&Info>) -> bool {
     info.is_some_and(|i| i.fw_git.starts_with("heltec"))
@@ -108,6 +120,11 @@ struct Seen {
     by: u8, // bit per Link
 }
 
+/// A frame a ground station sends to the rocket (frame.h FrameType Arm, UnArm).
+pub fn uplink(ty: u8) -> bool {
+    ty == crate::radio::frame_type::ARM || ty == crate::radio::frame_type::UNARM
+}
+
 /// One stream from two stations: the first copy of each frame passes.
 #[derive(Default)]
 pub struct Merge {
@@ -121,8 +138,14 @@ pub struct Merge {
 }
 
 impl Merge {
-    /// True the first time this frame is heard, by either station.
+    /// True the first time this frame is heard, by either station. A ground
+    /// station's own Arm / Un-arm, heard by the other station, is not the
+    /// rocket's: it never enters the merge, the shares or the loss count
+    /// (its sequence numbers are the station's, not the rocket's).
     pub fn first(&mut self, now: Instant, link: Link, name: &str, rx: &RadioRx) -> bool {
+        if uplink(rx.ty) {
+            return false;
+        }
         self.prune(now);
         let st = &mut self.stations[link as usize];
         st.name = name.to_string();
@@ -336,9 +359,11 @@ pub struct StationView {
     pub stale: bool,
     /// It sends Arm / Un-arm.
     pub arms: bool,
+    /// Its board ID (a Heltec's MAC); empty in a replay.
+    pub id: String,
 }
 
-pub fn station_views(m: &Merge, ports: [&str; 2], arming: Option<Link>) -> Vec<StationView> {
+pub fn station_views(m: &Merge, ports: [&str; 2], ids: &[String; 2], arming: Option<Link>) -> Vec<StationView> {
     let mut out = Vec::new();
     for (i, s) in m.stations.iter().enumerate() {
         if s.name.is_empty() && ports[i].is_empty() {
@@ -355,6 +380,7 @@ pub fn station_views(m: &Merge, ports: [&str; 2], arming: Option<Link>) -> Vec<S
             last: s.last.map_or_else(|| "nothing yet".into(), |(t, ..)| format!("{:.0} s ago", t.elapsed().as_secs_f64())),
             stale: s.last.is_some_and(|(t, ..)| t.elapsed() >= Duration::from_secs(15)),
             arms: arming == Some(if i == 0 { Link::Primary } else { Link::Second }),
+            id: ids[i].clone(),
         });
     }
     out
@@ -387,6 +413,21 @@ mod tests {
         assert!(m.first(t, Link::Primary, "yagi", &rx(14, 5)));
         assert_eq!((m.unique, m.expected, m.lost()), (3, 5, 2), "12 and 13: lost by both");
         assert_eq!((m.stations[0].heard, m.stations[1].heard), (2, 2));
+    }
+
+    #[test]
+    fn the_other_stations_arm_is_not_a_rocket_frame() {
+        // The monopole hears the yagi's Arm pair (its own seq 6, 7) between
+        // the rocket's 137 and 138: nothing is lost, nothing is merged.
+        let mut m = Merge::default();
+        let t = Instant::now();
+        let arm = |seq| RadioRx { ty: crate::radio::frame_type::ARM, seq, rssi_dbm: -20.0, snr_db: 10.0, payload: vec![1; 4] };
+        assert!(m.first(t, Link::Primary, "yagi", &rx(137, 1)));
+        assert!(!m.first(t, Link::Second, "monopole", &arm(6)));
+        assert!(!m.first(t, Link::Second, "monopole", &arm(7)));
+        assert!(m.first(t, Link::Primary, "yagi", &rx(138, 2)));
+        assert_eq!((m.unique, m.expected, m.lost()), (2, 2, 0));
+        assert_eq!(m.stations[1].heard, 0, "the monopole heard no rocket frame");
     }
 
     #[test]
