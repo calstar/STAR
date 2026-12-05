@@ -5,8 +5,8 @@ Status: **proposal, nothing built yet** (2026-12-05).
 Two goals, in order:
 
 1. **Find the lost rocket.** We know only the launch date and time, the rail
-   inclination, an estimated apogee and the parachute's packed volume. We want a
-   map of where it most likely came down, to guide a search.
+   inclination, an estimated apogee, and which parachutes it carried with their
+   areas (we believe they deployed at apogee). We want a map of where it most likely came down, to guide a search.
 2. **Add dispersion to star-openrocket for good.** Every future flight gets a
    landing-probability map before it flies.
 
@@ -53,7 +53,7 @@ What is missing:
 | **Date and time** | Fixes the winds. This is the biggest single input. See 2.2. | Winds still vary between soundings and with distance from the station. |
 | **Rail inclination** | Ascent initial condition. | **Rail azimuth (heading) is not known.** Tilt combined with an unknown heading is a ring, not a point. Ask whoever was there: launch crews usually tilt away from the crowd or downwind. If nobody remembers, sample the heading from a distribution weighted toward "away from the flight line" and "into the wind". |
 | **Estimated apogee** | Replaces the rocket and motor we don't have. Run RocketPy with a stand-in airframe, and scale its impulse or drag until it reaches the sampled apogee. | How good the estimate is: altimeter reading ±3 %, or a sim guess ±15–25 %. |
-| **Parachute packed volume** | Packed volume → canopy diameter (manufacturer pack-volume tables) → `CdS` with Cd sampled from about 1.3 to 2.2 depending on canopy type. | The canopy type, and whether the main deployed at all. |
+| **Parachutes and their areas** | `CdS` = Cd × known area, with Cd from the maker's figure or sampled from about 1.3 to 2.2 by canopy type. All canopies open at apogee in the nominal case. | Each canopy's Cd, and whether all of them opened fully. |
 
 Things we also need and have to guess or ask about:
 
@@ -61,7 +61,6 @@ Things we also need and have to guess or ask about:
   Please confirm.
 - **Descent mass** (from the airframe size or build records). The descent rate
   goes as √(m / CdS).
-- **Deploy scheme:** single deploy at apogee, or drogue plus main?
 - **Stability:** how strongly it weathercocks into the wind on the rail.
 
 ### 2.2 Winds for that day
@@ -104,13 +103,13 @@ only the nominal one:
 
 | Scenario | Model | Starting weight (to discuss) |
 |---|---|---|
-| Nominal deploy | As designed | 0.6 |
-| Main out at apogee (dual deploy that fired early, or single deploy) | Main `CdS` from apogee | 0.2 |
-| Drogue only (main did not deploy) | Drogue `CdS` all the way down | 0.1 |
-| Ballistic or streamer (no chute) | Body-only `CdS` | 0.1 |
+| Deployed at apogee (believed) | All canopies open at apogee | 0.75 |
+| Partial opening or tangle | Canopies open, `CdS` cut by 30–70 % | 0.1 |
+| One canopy only | Only the smaller canopy opens, if there is more than one | 0.1 |
+| Ballistic (no chute) | Body-only `CdS` | 0.05 |
 
-Each scenario gets its own contour on the map. "Main out at apogee" drifts
-furthest. "Ballistic" lands closest to the pad and fastest, and is the case
+Each scenario gets its own contour on the map. "Deployed at apogee" spends
+the longest under canopy and drifts furthest. "Ballistic" lands closest to the pad and fastest, and is the case
 where the rocket may be partly buried.
 
 ### 2.4 Phase 0 deliverable
@@ -273,8 +272,7 @@ fetchers are tested against saved fixture files.
    rail?
 3. Where the apogee estimate came from (altimeter, sim, or a guess), and how
    confident we are in it.
-4. Parachute details: the packed volume in which units, the canopy type and
-   maker if known, and single or dual deploy.
+4. Parachutes: canopy type or maker of each, so Cd can be pinned down.
 5. Rough mass and diameter of the rocket.
 6. Was there a tracker? A GPS or radio packet received partway through the
    flight shrinks the search enormously. Also, were there any sightings:
