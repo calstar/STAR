@@ -117,7 +117,56 @@ Each scenario gets its own contour on the map. "Deployed at apogee" spends
 the longest under canopy and drifts furthest. "Ballistic" lands closest to the pad and fastest, and is the case
 where the rocket may be partly buried.
 
-### 2.4 Phase 0 deliverable
+### 2.4 Uncertainty budget
+
+Each unknown gets a distribution chosen by what we actually know about it. Its share of the landing spread is first estimated by hand, then measured by the simulation.
+
+**How each distribution is chosen.**
+
+1. **Measured value with a tolerance** (altimeter apogee, rail angle read off the launcher): normal, centred on the reading, σ = the instrument's or reader's stated tolerance.
+2. **Known only as a range** (Cd for a canopy type, mass from "between X and Y"): uniform over the range, so no value inside is favoured. Its σ is the range ÷ √12.
+3. **Direction with no information** (rail heading): uniform over 0–360°. If people remember "away from the crowd", narrow it to that half.
+4. **Wind:** the day-of profile plus an error. Its size per altitude band is the disagreement between two independent sources for that day (balloon sounding vs HRRR or ERA5), or the climatology σ if only one source exists. The error is correlated over about 1–2 km of height, because a real forecast error is.
+5. **What went wrong** (scenarios): discrete weights, as in the table above.
+
+**How much each one matters, by hand.** Descent drift is wind × descent time, so to first order:
+
+```latex
+v_t = \sqrt{\frac{2 m g}{\rho \, C_D S}}, \qquad t_d \approx \frac{h}{v_t}, \qquad x_d \approx W \, t_d
+```
+
+```latex
+\frac{\delta x_d}{x_d} \approx \frac{\delta W}{W} + \frac{\delta h}{h} + \frac{1}{2}\frac{\delta m}{m} - \frac{1}{2}\frac{\delta (C_D S)}{C_D S}
+```
+
+Rail tilt φ from vertical moves apogee sideways by roughly the ballistic distance:
+
+```latex
+x_a \approx 2 h \tan\varphi
+```
+
+**Worked example.** These inputs are placeholders until we have the real ones: apogee h = 3000 m AGL, descent mass m = 15 kg, drag area CdS = 4 m², air density ρ ≈ 1.0 kg/m³, mean wind W = 5 m/s, rail 85° (φ = 5°). That gives v_t ≈ 8.6 m/s, descent time ≈ 350 s and nominal drift ≈ 1.75 km.
+
+| Unknown | Distribution | Where the numbers come from | Landing spread, 1σ (example) |
+| --- | --- | --- | --- |
+| Wind speed | Normal bias, σ = 2 m/s per band, correlated with height | Sounding vs model disagreement for that day | ~700 m along the wind (upper bound: fully correlated) |
+| Wind direction | Normal rotation, σ = 15° | Same comparison | ~450 m across the wind |
+| Rail heading | Uniform 0–360° | Nobody recorded it | ~370 m per axis (a ring of radius ~525 m) |
+| Weathercocking | Static margin uniform 1–3 calibers | Typical for stable amateur rockets | ~100–300 m; computed by RocketPy runs |
+| Apogee | Normal; σ = 3 % from an altimeter, 10 % from a sim or a guess | Source of the estimate | ~50 m (altimeter) or ~175 m (sim) |
+| Canopy Cd | Uniform 1.3–2.2 (σ ≈ 15 %), or maker's figure ±5 % | Canopy type | ~130 m (~45 m with a maker's figure) |
+| Descent mass | Uniform ±20 % | Airframe size and materials | ~100 m |
+| Rail inclination | Normal, σ = 1° | Reading the launcher angle | ~105 m |
+| Launch time | Normal, σ = 15 min | Logbook or memory | Folded into the wind; small unless a front passed |
+| Scenario | Discrete weights | Team judgement | Separate clusters, not a spread |
+
+Combined, these give a landing spread of about 1 km (1σ). The 95 % area is then a region roughly 2.4 km in radius, about 18 km².
+
+**What the example says.** Wind and rail heading make up close to 90 % of the variance. Mass, Cd and apogee matter far less. So pinning down the day-of winds and the rail heading shrinks the search area most.
+
+**How the simulation measures it.** The script repeats the run once per unknown with only that input varying and the rest at nominal, and reports the landing σ each one produces. That is the same table, computed rather than estimated. It also gives each input's rank correlation with landing position in the full run. If the computed table disagrees with the hand estimate by more than about 2×, that is a bug to find before anyone searches.
+
+### 2.5 Phase 0 deliverable
 
 The deliverable is a script, `star-openrocket/tools/lost_rocket.py`, plus a
 YAML input file. Every input is a value with a stated source and spread, for
