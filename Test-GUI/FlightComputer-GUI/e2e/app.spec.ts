@@ -12,15 +12,21 @@ async function connect(page: Page) {
   await page.getByLabel("Port").selectOption("sim://flight-computer");
   await expect(page.getByLabel("Port")).toHaveValue("sim://flight-computer");
   await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("status")).toContainText("Connected");
+  await expect(page.getByRole("status")).toHaveText("firmware simulated");
   await expect(page.locator(".topbar .chip")).toHaveText("IDLE");
 }
 
 const tab = (page: Page, name: string) => page.getByRole("tab", { name }).click();
+const tabNames = (page: Page) => page.getByRole("tab").allTextContents();
 
 test("status and live", async ({ page }) => {
   await connect(page);
-  await expect(page.locator(".rows dt", { hasText: /^State$/ }).locator("+ dd")).toHaveText("IDLE");
+  // Bench mode: said in the top bar, and only the bench's tabs.
+  await expect(page.getByTestId("mode")).toHaveText("Bench: flight computer over USB");
+  expect(await tabNames(page)).toEqual(["Status", "Live", "Config", "Flights", "Map"]);
+  // Health first, a line per subsystem; the raw rows are folded away.
+  await expect(page.getByTestId("health").locator("dt", { hasText: /^GNSS$/ }).locator("+ dd")).toHaveText("3D fix, 11 sats");
+  await expect(page.getByTestId("raw-values")).not.toHaveAttribute("open");
   await expect(page.locator(".selftest li", { hasText: /^IMU/ })).toContainText("PASS");
 
   await tab(page, "Live");
@@ -50,12 +56,14 @@ test("status and live", async ({ page }) => {
   const box = page.locator(".live-charts .chart-hover.show").first();
   await expect(box).toBeVisible();
   await expect(box).toContainText(/z [+-]?\d+\.\d{3} g/);
-  await expect(page.locator(".live-charts .chart-hover.show")).toHaveCount(1); // only the hovered chart
+  // Every chart shows its value at that instant, to compare them.
+  await expect(page.locator(".live-charts .chart-hover.show")).toHaveCount(5);
 
-  // Stream off: the board says so in its stream_rate_hz row.
+  // Stream off: the board says so in its stream_rate_hz row (Raw values).
   await page.getByLabel("Stream rate").selectOption({ label: "Off" });
   await tab(page, "Status");
-  await expect(page.locator(".rows dt", { hasText: /^Stream rate hz$/ }).locator("+ dd")).toHaveText("0 Hz");
+  await page.getByTestId("raw-values").locator("summary").click();
+  await expect(page.locator(".rows dt", { hasText: /^Stream rate$/ }).locator("+ dd")).toHaveText("0 Hz");
 });
 
 test("download a flight and plot it", async ({ page }) => {
@@ -79,9 +87,9 @@ test("download a flight and plot it", async ({ page }) => {
   await page.getByRole("button", { name: "View #2" }).click();
   await expect(page.getByTestId("flight-detail")).toContainText("Flight 2:");
   // The Map tab draws the viewed flight's GPS track.
+  // On the bench, the Map tab draws the viewed flight's GPS track.
   await tab(page, "Map");
-  await expect(page.getByTestId("map-summary")).toHaveText("No GPS fixes yet."); // the ground track: none
-  await page.getByLabel("Track").selectOption("flight");
+  await expect(page.getByTestId("map-track")).toHaveText("Track: the flight open on the Flights tab");
   await expect(page.getByTestId("map-summary")).toHaveText(/^\d+ fixes · highest [\d,]+ m MSL, [1-9][\d,]* m above the first fix · now \d+ m from it$/);
 });
 
@@ -98,7 +106,8 @@ test("config: save to flash", async ({ page }) => {
   await expect(page.locator("tr", { has: freq })).toHaveClass(/differs/);
   await page.getByRole("button", { name: "Save to flash" }).click();
   await expect(page.getByTestId("config-banner")).toHaveText(/^Saved\./);
-  await expect(page.locator("tr", { has: freq }).locator(".board")).toHaveText("903.500 MHz");
+  // The board now runs what was sent: no value repeated, a quiet tick.
+  await expect(page.locator("tr", { has: freq }).locator(".board")).toHaveText("✓");
   await expect(page.locator("tr.differs")).toHaveCount(0);
 });
 
@@ -175,8 +184,13 @@ test("a reconnect starts the charts afresh", async ({ page }) => {
   const x = () => page.evaluate(() => (window as any).live.charts[0].x as number[]);
   await expect.poll(async () => (await x()).at(-1) ?? 0).toBeGreaterThan(2);
   await page.getByRole("button", { name: "Disconnect" }).click();
-  await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("status")).toContainText("Connected");
+  // Not connected: the Live tab goes (a mode without a board), and comes back.
+  await expect(page.getByTestId("mode")).toHaveText("Not connected");
+  expect(await tabNames(page)).toEqual(["Status", "Flights", "Map"]);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("firmware simulated");
+  await tab(page, "Live");
+  await expect(page.locator(".live-charts .u-over")).toHaveCount(5); // the same charts, moved back in
   await expect.poll(async () => (await x()).length).toBeGreaterThan(3);
   const xs = await x();
   expect(xs[0]).toBeLessThan(1.5); // the new link's own seconds, not the old ones
@@ -187,9 +201,13 @@ test("two ground stations: merged, the yagi arms, no Flights tab", async ({ page
   await page.goto("/?ws=5179");
   await page.getByLabel("Port").selectOption("sim://ground-monopole");
   await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("status")).toContainText("heltec monopole");
-  await expect(page.getByRole("tab", { name: "Flights" })).toHaveCount(0);
-  await tab(page, "Ground");
+  await expect(page.getByRole("status")).toHaveText("heltec monopole");
+  // Ground mode: one Rocket tab (state, Arm, telemetry, GPS, stations), the map, the radio settings.
+  await expect(page.getByTestId("mode")).toHaveText("Ground station: rocket over radio");
+  await expect.poll(() => tabNames(page)).toEqual(["Rocket", "Map", "Config"]);
+  await expect(page.getByTestId("rocket")).toBeVisible(); // the mode's first tab, with no click
+  await expect(page.getByRole("button", { name: /^Self-test/ })).toHaveCount(0);
+  await expect(page.getByTestId("live-note")).toContainText("Telemetry starts when the rocket is armed");
   const stations = page.getByTestId("stations");
   // Alone, the monopole arms.
   await expect(page.getByTestId("arm-via")).toHaveText("Arm and Un-arm go out on the monopole station");
@@ -206,14 +224,19 @@ test("two ground stations: merged, the yagi arms, no Flights tab", async ({ page
   await page.getByRole("button", { name: "Arm", exact: true }).click();
   await page.getByRole("button", { name: "Confirm: arm the rocket" }).click();
   await expect(page.getByTestId("ground-command")).toContainText("Armed (the rocket confirmed it)");
-  await expect(page.locator(".ground-log tbody tr").first()).toContainText("Telemetry");
+  await expect(page.locator(".topbar .chip")).toHaveText(/^Rocket (ARMED|LAUNCHED)$/);
+  // The telemetry draws the charts on the Rocket tab; a run of it is one log row.
+  await expect.poll(() => page.evaluate(() => document.querySelectorAll("[data-testid=rocket] .live-charts .u-over").length)).toBe(5);
+  await expect(page.locator(".ground-log tbody tr").first()).toContainText(/Telemetry ×\d+/);
+  // The monopole heard the yagi's Arm: logged as ours.
+  await expect(page.locator(".ground-log tbody tr", { hasText: "Arm (ours)" }).first()).toBeVisible();
 });
 
 test("map: the ground track without a map pack, flat and in 3D", async ({ page }) => {
   await page.goto("/?ws=5179");
   await page.getByLabel("Port").selectOption("sim://ground-yagi");
   await page.getByRole("button", { name: "Connect" }).click();
-  await tab(page, "Ground");
+  await expect(page.getByTestId("rocket")).toBeVisible();
   await page.getByRole("button", { name: "Arm", exact: true }).click();
   await page.getByRole("button", { name: "Confirm: arm the rocket" }).click();
   await expect(page.getByTestId("ground-command")).toContainText("Armed (the rocket confirmed it)");
@@ -237,4 +260,26 @@ test("map: the ground track without a map pack, flat and in 3D", async ({ page }
   await expect(page.getByText("3D without terrain")).toBeVisible();
   await page.getByRole("button", { name: "2D", exact: true }).click();
   await expect.poll(camera).toMatchObject({ pitch: 0, three: "none" });
+
+  // Beside the red dot, the newest fix's coordinates and height, kept current.
+  const label = page.getByTestId("now-label");
+  const latest = () =>
+    page.evaluate(() => (window as unknown as { trackMap: { latest: { lat: number; lon: number } | null } }).trackMap.latest);
+  await expect(label).toBeVisible();
+  await expect
+    .poll(async () => {
+      const p = await latest();
+      const text = (await label.textContent()) ?? "";
+      return p !== null && text.includes(`${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`);
+    })
+    .toBe(true);
+  await expect(label).toContainText(/m MSL · [+-][\d.]+ m above the first fix/);
+
+  // The ground station's set position is its own marker.
+  await expect(page.locator(".station-pin")).toHaveCount(0);
+  await tab(page, "Rocket");
+  await page.getByRole("button", { name: "Use rocket's fix" }).click();
+  await tab(page, "Map");
+  await expect(page.locator(".station-pin")).toHaveCount(1);
+  await expect(page.locator(".station-pin")).toContainText("Ground station");
 });

@@ -1297,7 +1297,7 @@ button.small {
 }
 
 /* Flight data recording strip (Live and Ground tabs). */
-.recording { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 8px; flex-wrap: wrap; }
+.recording { display: flex; align-items: center; gap: 8px; padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--radius); white-space: nowrap; }
 .recording.rec-recording { border-color: #d33; }
 .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #d33; animation: rec-blink 1s steps(2) infinite; }
 @keyframes rec-blink { 50% { opacity: 0.2; } }
@@ -1329,3 +1329,88 @@ button.small {
   display: inline-flex;
   gap: 4px;
 }
+
+/* Launch-site pins on the Map tab (map.ts SITES). */
+.site-pin { display: flex; flex-direction: column; align-items: center; pointer-events: auto; cursor: default; }
+.site-pin svg path { fill: #6f42c1; stroke: #ffffff; stroke-width: 1.5; }
+.site-pin svg circle { fill: #ffffff; }
+.site-pin span {
+  order: -1; margin-bottom: 2px; padding: 1px 6px; border-radius: 4px; white-space: nowrap;
+  font: 600 11px/1.4 system-ui, sans-serif; color: #1f2328; background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+/* The top bar's mode: what is connected, so no tab is mistaken for broken. */
+.mode {
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: default;
+}
+.mode-bench { border-color: var(--info); color: var(--info); }
+.mode-ground { border-color: var(--good); color: var(--good); }
+.mode-none { color: var(--muted); }
+
+/* The ground station's set position on the Map tab (map.ts stationPin). */
+.station-pin svg path { fill: #1a7f37; }
+
+/* The rocket's newest fix, beside its dot (map.ts nowLabel). */
+.now-label {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font: 500 11px/1.35 var(--mono);
+  color: #1f2328;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.now-label b { font-weight: 600; }
+
+/* Ground mode's Rocket tab: state and Arm, then telemetry beside the GPS card,
+   then the stations, the last Status report and the frames heard. */
+.rocket-tab { display: flex; flex-direction: column; gap: 12px; }
+.rocket-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.rocket-head .stages { margin: 0; }
+.rocket-mid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.rocket-plots { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rocket-plots .live-charts { grid-template-rows: repeat(3, 180px); }
+.rocket-bottom {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .rocket-mid { grid-template-columns: minmax(0, 1fr); }
+  .rocket-plots .live-charts { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: 180px; }
+}
+
+/* Config: the board's value only where it differs; the link's verdicts first. */
+.config td.board .same,
+td.board .same { color: var(--muted); }
+td.board .differs-value { color: var(--warn); font-weight: 600; }
+.verdicts { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; }
+.verdicts b { margin-right: 4px; }
+.disclosure > summary { cursor: pointer; color: var(--muted); margin: 4px 0; }
+.link-details dd { white-space: nowrap; }
+.tone-text-neutral { color: var(--text); }
+.tone-text-info { color: var(--info); }
+
+/* The frame log: times and counts never wrap; a pause stands out. */
+.ground-table td.nowrap { white-space: nowrap; }
+.ground-table tr.gap td { color: var(--warn); font-style: italic; }
+
+/* The top bar wraps rather than push the link text off the window; a long
+   recording line (a saved file's path) is cut, its whole text on hover. */
+.topbar { flex-wrap: wrap; row-gap: 6px; }
+.recording { min-width: 0; max-width: 100%; }
+.recording > span { overflow: hidden; text-overflow: ellipsis; max-width: 34ch; }
+.link-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

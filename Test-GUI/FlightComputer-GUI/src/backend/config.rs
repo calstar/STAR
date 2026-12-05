@@ -109,6 +109,10 @@ pub struct ConfigView {
     pub banner_tone: Option<Tone>,
     /// Radio figures for the edited values, one line each.
     pub link: Vec<(String, String)>,
+    /// The link's three verdicts, first: (what, worded, tone).
+    pub verdicts: Vec<(String, String, Tone)>,
+    /// "Radio link", or "The rocket's radio link" on a ground station.
+    pub link_title: String,
     pub issues: Vec<String>,
     pub notes: Vec<String>,
     pub can_read: bool,
@@ -387,9 +391,46 @@ impl ConfigState {
             lines.push(("Radio busy, armed".into(), format!("{:.0} %", busy * 100.0)));
             lines.push(("Listening for Un-arm".into(), format!("{:.0} ms of every {period:.0} ms", (period - toa).max(0.0))));
             let ma = TX_MA_3V3 * 3.3 / REGULATOR_EFFICIENCY / PACK_V * busy;
-            lines.push(("Battery, telemetry (estimate)".into(), format!("+{ma:.0} mA average from the pack, at +22 dBm")));
+            lines.push(("Battery, telemetry (estimate)".into(), format!("+{ma:.0} mA at +22 dBm")));
         }
         lines
+    }
+
+    /// Does telemetry fit, can Un-arm get through, how far: one line each.
+    fn verdicts(&self) -> Vec<(String, String, Tone)> {
+        let v = &self.editor;
+        let Some(fig) = heartbeat_figures(v) else { return Vec::new() };
+        let mut out = Vec::new();
+        if let Some(busy) = cfg::telemetry_busy(v) {
+            let period = v["hb_flight_ms"] as f64;
+            let tone = if busy <= 0.5 {
+                Tone::Good
+            } else if busy <= 0.8 {
+                Tone::Warn
+            } else {
+                Tone::Bad
+            };
+            out.push(("Telemetry".into(), format!("{}, radio busy {:.0} % armed", rate_hz(period), busy * 100.0), tone));
+            let listen = (1.0 - busy).max(0.0);
+            let tone = if listen >= 0.5 {
+                Tone::Good
+            } else if listen >= 0.2 {
+                Tone::Warn
+            } else {
+                Tone::Bad
+            };
+            out.push(("Un-arm".into(), format!("heard: listening {:.0} % of the time", listen * 100.0), tone));
+        }
+        let s = fig.sensitivity_dbm;
+        let tone = if s <= -115.0 {
+            Tone::Good
+        } else if s <= -105.0 {
+            Tone::Warn
+        } else {
+            Tone::Bad
+        };
+        out.push(("Range".into(), format!("sensitivity {s:.1} dBm (estimate)"), tone));
+        out
     }
 
     fn field_view(&self, i: usize, f: &Field, problems: &[(&'static Field, String)]) -> FieldView {
@@ -426,21 +467,37 @@ impl ConfigState {
         }
     }
 
-    pub fn view(&self, sh: &Shared) -> ConfigView {
+    /// `ground`: a ground station is connected (Mode::Ground); `station`: a Heltec.
+    pub fn view(&self, sh: &Shared, ground: bool, station: bool) -> ConfigView {
         let problems = cfg::problems(&self.editor);
         let groups = cfg::GROUPS
             .iter()
             .map(|g| Group {
-                title: g.to_string(),
+                title: if ground && *g == "IMU" { "Rocket's IMU ranges".into() } else { g.to_string() },
                 fields: cfg::fields()
                     .iter()
                     .enumerate()
-                    .filter(|(_, f)| f.group == *g)
-                    .map(|(i, f)| self.field_view(i, f, &problems))
+                    .filter(|(_, f)| f.group == *g && (!ground || on_the_ground(f.key, station)))
+                    .map(|(i, f)| {
+                        let mut v = self.field_view(i, f, &problems);
+                        if let Some(h) = ground_help(f.key, station).filter(|_| ground) {
+                            v.help = format!("{} {h}", v.help);
+                        }
+                        v
+                    })
                     .collect(),
             })
+            .filter(|g| !g.fields.is_empty())
             .collect();
-        let (issues, notes) = self.checks();
+        let (issues, mut notes) = self.checks();
+        if ground {
+            notes.insert(
+                0,
+                "A ground station uses only the radio settings (they must match the rocket's) and the rocket's IMU ranges, \
+                 which scale its telemetry. The rest are the flight computer's and are not shown here."
+                    .into(),
+            );
+        }
         let (banner, banner_tone) = self.banner(sh);
         let writable = Self::writable(sh).is_ok();
         ConfigView {
@@ -448,12 +505,37 @@ impl ConfigState {
             banner,
             banner_tone,
             link: self.link_lines(),
+            verdicts: self.verdicts(),
+            link_title: if ground { "The rocket's radio link".into() } else { "Radio link".into() },
             can_write: writable && issues.is_empty(),
             issues,
             notes,
             can_read: sh.client.is_ready(),
             can_revert: writable,
         }
+    }
+}
+
+/// The fields that mean something on a ground station.
+fn on_the_ground(key: &str, station: bool) -> bool {
+    match key {
+        "radio_freq_hz" | "radio_sf" | "radio_bw_hz" | "radio_cr" | "radio_tx_dbm" | "radio_preamble" | "radio_sync_word" => true,
+        // The rocket's raw IMU counts in telemetry are scaled with these (live.rs, ground.rs).
+        "imu_accel_fs_g" | "imu_gyro_fs_dps" => true,
+        // A Heltec is always a receiver; a flight computer can be switched back.
+        "role" => !station,
+        _ => false,
+    }
+}
+
+fn ground_help(key: &str, station: bool) -> Option<&'static str> {
+    match key {
+        "radio_tx_dbm" if station => Some(
+            "On a Heltec ground station this is not used: Arm and Un-arm always go out at the SX1262's lowest power, -9 dBm \
+             (ground_core.h kArmPowerDbm).",
+        ),
+        "imu_accel_fs_g" | "imu_gyro_fs_dps" => Some("Set it to the rocket's: its telemetry is scaled with this station's value."),
+        _ => None,
     }
 }
 

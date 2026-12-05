@@ -140,6 +140,8 @@ void Core::send_values() {
         {kU8, kStateIdle, "state", "", FLIGHT},
         {kU8, flags(), "flags", "", ""},
         {kU8, static_cast<uint8_t>(antenna_), "antenna", "", "MONOPOLE,YAGI"},
+        {kU8, host_.front_end(), "front_end", "",
+         "UNKNOWN,GC1109 (V4.2),KCT8103L (V4.3)"},
         {kU32, host_.now_ms(), "uptime", "ms", ""},
         {kU16, host_.battery_mv(), "battery", "mV", ""},
         {kU32, n_.frames_heard, "frames_heard", "", ""},

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use star_fc::backend::format::Tone;
 use star_fc::backend::live::PLOT_ACCEL;
-use star_fc::backend::{Backend, Command, Options, Sink, View};
+use star_fc::backend::{Backend, Command, Mode, Options, Sink, View};
 use star_fc::fake_board::{monotonic, FakeBoard};
 use star_fc::fake_station::{SIM_MONOPOLE, SIM_YAGI};
 
@@ -110,15 +110,28 @@ fn status_and_live() {
     std::thread::sleep(Duration::from_millis(200));
     assert!(r.b.view().notices.is_empty(), "{:?}", r.b.view().notices);
     assert!(r.b.view().status.self_test_summary.ok);
-    let rows: Vec<_> = st.sections.iter().flat_map(|s| s.rows.iter()).collect();
-    let find = |name: &str| rows.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}"));
-    assert_eq!((find("State").value.as_str(), find("State").chip), ("IDLE", Some(Tone::Good)));
+    // First the health summary, a line per subsystem, worded from the rows.
+    let health = |name: &str| st.health.iter().find(|h| h.name == name).unwrap_or_else(|| panic!("{name}: {:?}", st.health)).clone();
+    assert!(health("Battery").value.ends_with(" V · OK") && health("Battery").tone == Some(Tone::Good), "{:?}", health("Battery"));
+    assert_eq!(health("GNSS").value, "3D fix, 11 sats");
+    assert!(health("Storage").value.starts_with("eMMC ") && health("Storage").value.ends_with(" · 0 dropped"), "{:?}", health("Storage"));
+    assert!(health("Radio").value.contains("last send PASS"), "{:?}", health("Radio"));
+    assert_eq!(health("Sensors").value, "0 errors");
+    // Then every row as sent, named for people; the state is in the top bar.
+    let rows: Vec<_> = st.raw.iter().collect();
+    let find = |name: &str| {
+        rows.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}: {:?}", rows.iter().map(|r| &r.name).collect::<Vec<_>>()))
+    };
+    assert!(!rows.iter().any(|r| r.name == "State"), "the top bar shows the state");
+    assert_eq!(r.b.view().state.map(|s| s.0), Some("IDLE".into()));
+    assert!(find("Flags").value.contains("on USB power"), "flags in words: {}", find("Flags").value);
+    assert!(st.board.iter().any(|r| r.name == "USB frames good / bad"));
     // The simulated board reads 7890-7909 mV, shown in volts.
     let battery = find("Battery");
     let volts: f64 = battery.value.strip_suffix(" V").and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("{}", battery.value));
     assert!((7.85..=7.95).contains(&volts), "{}", battery.value);
     assert_eq!((find("Battery state").value.as_str(), find("Battery state").chip), ("OK", Some(Tone::Good)));
-    assert_eq!(find("Gnss satellites").value, "11", "a row the app has no code for is still shown");
+    assert_eq!(find("GNSS satellites").value, "11", "a row the app has no code for is still shown");
     // Samples are scaled with the ACTIVE config: a resting board reads ~1 g.
     let az = || -> Option<f64> {
         let live = r.sink.live.lock().unwrap();
@@ -136,7 +149,7 @@ fn status_and_live() {
     assert!((az - 1.0).abs() < 0.1, "resting board reads ~1 g, got {az}");
     // Stream off: the board stops (it says so in its stream_rate_hz row).
     r.send(Command::SetStream { rate: 0, mask: 0x0F });
-    assert!(r.wait(5.0, |v| v.status.sections[0].rows.iter().any(|r| r.name == "Stream rate hz" && r.value == "0 Hz")));
+    assert!(r.wait(5.0, |v| v.status.raw.iter().any(|r| r.name == "Stream rate" && r.value == "0 Hz")));
     assert!(*r.sink.views.lock().unwrap() > 0);
 }
 
@@ -154,11 +167,24 @@ fn idle_shows_its_heartbeats_newest_first() {
 #[test]
 fn ground_arms_the_rocket_retrying_until_it_shows_it() {
     let r = Rig::new();
-    // Role = receiver (on the board it takes a reboot; the simulator switches at once).
+    // Role = receiver: saved, and taken at the next boot (a reconnect to the
+    // simulator is a power cycle: a new board reading the same flash).
     r.send(Command::ConfigEdit { key: "role".into(), text: "1".into() });
-    r.send(Command::ConfigApply);
+    r.send(Command::ConfigSave);
+    assert!(r.wait(10.0, |v| v.config.banner.starts_with("Saved.")), "{}", r.b.view().config.banner);
+    std::thread::sleep(Duration::from_millis(1500)); // a value round or so
+    let v = r.b.view();
+    assert_eq!(v.mode.mode, Mode::Bench, "a saved role waits for the reboot");
+    assert_eq!(v.state.map(|s| s.0), Some("IDLE".into()), "still the transmitter it booted as");
+    r.send(Command::Disconnect);
+    assert!(r.wait(5.0, |v| !v.link.open));
+    r.send(Command::Connect);
     assert!(r.wait(5.0, |v| v.ground.show), "a receiver shows the Ground tab");
+    assert_eq!(r.b.view().mode.tabs, ["rocket", "map", "config"]);
     assert!(r.wait(5.0, |v| v.ground.chips.len() == 8), "the rocket's Status report arrives");
+    // What the real receiver does: it stays in SELF_TEST and keeps no flight log.
+    assert!(r.b.view().status.self_test.is_empty(), "its own boot check is not shown");
+    assert!(r.b.view().status.note.as_deref().is_some_and(|n| n.contains("receiver")));
     let g = r.b.view().ground;
     assert_eq!(g.rocket.as_ref().map(|x| x.0.as_str()), Some("IDLE"));
     assert_eq!((g.chips[0].value.as_str(), g.chips[0].expected.as_str()), ("0x6B (WHO_AM_I)", "0x6B"));
@@ -169,6 +195,7 @@ fn ground_arms_the_rocket_retrying_until_it_shows_it() {
     assert!(r.wait(15.0, |v| v.ground.command.starts_with("Armed")), "{}", r.b.view().ground.command);
     assert!(r.b.view().ground.command.contains("after 2 tries"), "{}", r.b.view().ground.command);
     assert!(r.wait(5.0, |v| v.live.show_graphs), "the rocket's telemetry draws the Live graphs");
+    assert_eq!(r.b.view().state.map(|s| s.0), Some("Rocket ARMED".into()), "the rocket's state, not the receiver's SELF_TEST");
     r.send(Command::GroundUnarm);
     assert!(r.wait(10.0, |v| v.ground.command.starts_with("Un-armed")), "{}", r.b.view().ground.command);
     assert_eq!(r.b.view().ground.log[0].kind, "Status", "newest first: the Idle report after the heartbeat");
@@ -305,7 +332,7 @@ fn a_sensor_turned_back_on_resumes_after_a_gap() {
         rs.iter().find(|x| x["label"] == label)?["stale"].as_bool()
     };
     assert_eq!(stale("Accel (IMU)"), Some(true));
-    assert_eq!(stale("Pressure"), Some(false));
+    assert_eq!(stale("Environment"), Some(false));
     let before = accel().len();
     r.send(Command::SetStream { rate: 10, mask: STREAM_ALL });
     wait_for(before + 3);
@@ -344,6 +371,7 @@ fn two_stations_heard_as_one_and_the_yagi_arms() {
 
     r.send(Command::StationConnect { port: SIM_YAGI.into() });
     assert!(r.wait(5.0, |v| v.ground.second.ready && v.ground.can_arm), "{:?}", r.b.view().ground.second);
+    assert!(r.b.view().ground.second.text.ends_with("heltec yagi"), "{}", r.b.view().ground.second.text);
     assert_eq!(r.b.view().ground.arm_via, "Arm and Un-arm go out on the yagi station");
     assert!(r.b.view().ground.second.mismatch.is_empty(), "both on the defaults");
 
@@ -357,11 +385,14 @@ fn two_stations_heard_as_one_and_the_yagi_arms() {
         r.b.view().ground.arm_via
     );
     r.send(Command::StationAntenna { second: false, antenna: 1 });
+    // Its link line names the antenna it is now, not the one its INFO named at connect.
+    assert!(r.wait(5.0, |v| v.link.text.ends_with("heltec yagi")), "{}", r.b.view().link.text);
     r.send(Command::StationAntenna { second: true, antenna: 1 });
     assert!(r.wait(5.0, |v| v.ground.arm_via.starts_with("Both stations are set as the yagi")), "{}", r.b.view().ground.arm_via);
     assert!(!r.b.view().ground.can_arm);
     r.send(Command::StationAntenna { second: false, antenna: 0 });
     assert!(r.wait(5.0, |v| v.ground.can_arm), "{}", r.b.view().ground.arm_via);
+    assert!(r.wait(5.0, |v| v.ground.second.text.ends_with("heltec yagi") && v.link.text.ends_with("heltec monopole")));
     assert_eq!(r.b.view().ground.arm_via, "Arm and Un-arm go out on the yagi station");
     assert!(r.wait(8.0, |v| v.ground.stations.len() == 2 && !v.ground.merged.is_empty()));
 
@@ -381,12 +412,25 @@ fn two_stations_heard_as_one_and_the_yagi_arms() {
     let unique: u64 = g.merged.split(' ').next().unwrap().parse().unwrap();
     assert!(unique > heard(&yagi.heard) && unique > heard(&mono.heard), "the merge fills each station's gaps: {}", g.merged);
     assert!(unique < heard(&yagi.heard) + heard(&mono.heard), "a frame both heard counts once");
-    assert!(g.log.iter().any(|l| l.station == "monopole") && g.log.iter().any(|l| l.station == "yagi"));
-    let mut seqs: Vec<u16> = g.log.iter().map(|l| l.seq).collect();
-    let n = seqs.len();
-    seqs.sort();
-    seqs.dedup();
-    assert_eq!(seqs.len(), n, "each frame is handled once, whichever station heard it first");
+    // A folded run of telemetry names every station that heard it ("yagi, monopole").
+    let heard_by = |name: &str| g.log.iter().any(|l| l.station.split(", ").any(|s| s == name));
+    assert!(heard_by("monopole") && heard_by("yagi"));
+    // The monopole hears the yagi's own Arm pairs (the yagi's numbering, not
+    // the rocket's): logged as ours, and not counted as lost rocket frames.
+    assert!(
+        g.log.iter().any(|l| l.station == "monopole" && l.kind == "Arm (ours)"),
+        "{:?}",
+        g.log.iter().map(|l| &l.kind).collect::<Vec<_>>()
+    );
+    let lost_pct: f64 = g.merged.split('(').nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+    assert!(lost_pct < 15.0, "the Arm frames must not count as rocket frames lost: {}", g.merged);
+    // Each frame is handled once, whichever station heard it first: the rows'
+    // sequence ranges (a run of telemetry is one row) never overlap.
+    let mut ranges: Vec<(u16, u16)> =
+        g.log.iter().filter(|l| l.count > 0 && !l.kind.ends_with("(ours)")).map(|l| (l.seq, l.seq_last)).collect();
+    ranges.sort();
+    assert!(ranges.windows(2).all(|w| w[0].1 < w[1].0), "{ranges:?}");
+    assert!(g.log.iter().any(|l| l.kind == "Telemetry" && l.count > 1), "telemetry runs are folded");
 
     // Every copy is on disk; played back, the merge comes out the same.
     let log_name = g.log_file.split(',').next().unwrap().to_string();
@@ -403,5 +447,87 @@ fn two_stations_heard_as_one_and_the_yagi_arms() {
     let unique_again: u64 = replayed.merged.split(' ').next().unwrap().parse().unwrap();
     assert!(unique_again >= unique, "{} vs {}", replayed.merged, g.merged);
     assert!(!replayed.can_arm && replayed.stations.iter().all(|s| s.port == "replay"));
+    let v = r.b.view();
+    assert_eq!((v.mode.mode, tab_list(&v)), (Mode::Ground, vec!["rocket", "map", "flights"]), "a replay has the Rocket tab");
     assert!(r.b.ground_track().points.len() >= track.points.len());
+}
+
+fn tab_list(v: &View) -> Vec<&str> {
+    v.mode.tabs.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn each_mode_shows_only_its_own_tabs() {
+    let r = Rig::new();
+    let v = r.b.view();
+    assert_eq!(v.mode.mode, Mode::Bench);
+    assert_eq!(tab_list(&v), ["status", "live", "config", "flights", "map"]);
+    assert!(v.mode.self_test && !v.mode.can_replay && v.mode.map_track == "flight" && !v.live.radio);
+    assert!(v.status.note.is_none() && !v.status.self_test.is_empty());
+    r.send(Command::Disconnect);
+    assert!(r.wait(5.0, |v| v.mode.mode == Mode::None));
+    let v = r.b.view();
+    assert_eq!(tab_list(&v), ["status", "flights", "map"], "offline: the downloaded flights and the replay");
+    assert!(v.mode.can_replay && !v.mode.self_test);
+    drop(r);
+
+    let r = Rig::on(SIM_YAGI);
+    let v = r.b.view();
+    assert_eq!(v.mode.mode, Mode::Ground);
+    assert_eq!(tab_list(&v), ["rocket", "map", "config"], "one Rocket tab: state, Arm, telemetry, GPS, stations");
+    assert!(!v.mode.self_test && v.mode.map_track == "ground" && v.live.radio);
+    assert!(!v.mode.can_replay && v.mode.replay_note.starts_with("Disconnect the board"));
+    // Config: the radio and the rocket's IMU ranges; a Heltec is always a receiver.
+    let keys: Vec<String> = v.config.groups.iter().flat_map(|g| g.fields.iter().map(|f| f.key.clone())).collect();
+    for k in ["radio_sf", "radio_tx_dbm", "imu_accel_fs_g", "imu_gyro_fs_dps"] {
+        assert!(keys.iter().any(|x| x == k), "{k} missing: {keys:?}");
+    }
+    for k in ["role", "gnss_rate_ms", "hb_idle_ms", "baro_osr", "highg_odr_hz", "imu_odr_hz"] {
+        assert!(!keys.iter().any(|x| x == k), "{k} shown on a Heltec: {keys:?}");
+    }
+    assert!(r.field("radio_tx_dbm").help.contains("-9 dBm"));
+    // Status: no empty self-test list, no rows that never change on a Heltec.
+    assert!(v.status.self_test.is_empty());
+    let names: Vec<String> = v.status.raw.iter().map(|r| r.name.clone()).collect();
+    assert!(!names.iter().any(|n| n == "State" || n == "Stream rate"), "{names:?}");
+    assert!(names.iter().any(|n| n == "Front end"), "{names:?}");
+    // A Heltec's ID is its MAC; each simulated board has its own.
+    let id = v.status.board.iter().find(|r| r.name == "Board ID (MAC)").unwrap().value.clone();
+    assert_eq!(id, "d4:05:92:5a:10:01");
+    assert!(r.wait(5.0, |v| v.ground.stations.first().is_some_and(|s| s.id == "d4:05:92:5a:10:01")));
+    // A self-test sent anyway is refused here, with a reason.
+    r.send(Command::SelfTest);
+    assert!(r.wait(5.0, |v| !v.notices.is_empty()));
+    assert_eq!(r.b.view().notices[0].title, "Self-test not run");
+    r.send(Command::DismissNotice);
+    assert!(r.wait(5.0, |v| v.notices.is_empty()));
+}
+
+#[test]
+fn on_the_ground_the_state_and_stages_are_the_rockets() {
+    let r = Rig::on(SIM_YAGI);
+    let current = |v: &View| v.stages.iter().find(|s| s.status == "current").map(|s| s.name);
+    assert!(r.wait(5.0, |v| v.state.as_ref().is_some_and(|s| s.0 == "Rocket IDLE")), "{:?}", r.b.view().state);
+    assert_eq!(current(&r.b.view()), Some("Idle"));
+    assert!(r.b.view().live.note.as_deref().is_some_and(|n| n.starts_with("Telemetry starts when the rocket is armed")));
+    r.send(Command::GroundArm);
+    assert!(r.wait(15.0, |v| v.ground.command.starts_with("Armed")), "{}", r.b.view().ground.command);
+    // 5 s on the pad, then it lifts off: the stages follow the rocket, while
+    // the station itself (its own state row) still says IDLE.
+    assert!(r.wait(15.0, |v| current(v) == Some("Launched")), "{:?}", current(&r.b.view()));
+    assert_eq!(r.b.view().state.map(|s| s.0), Some("Rocket LAUNCHED".into()));
+    assert!(r.wait(5.0, |v| v.live.show_graphs && v.live.note.is_none()), "{:?}", r.b.view().live.note);
+    // The Live readings come from the telemetry: GNSS filled, no temperatures.
+    let batch = r.sink.live.lock().unwrap().last().cloned().unwrap();
+    let readings = batch["readings"].as_array().unwrap();
+    let labels: Vec<&str> = readings.iter().map(|x| x["label"].as_str().unwrap()).collect();
+    assert!(!labels.iter().any(|l| l.contains("temperature")), "no temperature is sent over the radio: {labels:?}");
+    let env = readings.iter().find(|x| x["label"] == "Environment").unwrap();
+    let env_names: Vec<&str> = env["values"].as_array().unwrap().iter().map(|v| v[0].as_str().unwrap()).collect();
+    assert_eq!(env_names, ["pressure"], "over the radio: pressure only, no chip temperatures");
+    let gnss_alt = readings.iter().find(|x| x["label"] == "GNSS altitude MSL").unwrap();
+    assert_ne!(gnss_alt["values"][0][1], "—", "the telemetry's GNSS fills the Live tab");
+    let gnss_points =
+        r.sink.live.lock().unwrap().iter().flat_map(|b| b["points"].as_array().unwrap().clone()).filter(|p| p["plot"] == 4).count();
+    assert!(gnss_points > 0, "the GNSS altitude plot draws");
 }

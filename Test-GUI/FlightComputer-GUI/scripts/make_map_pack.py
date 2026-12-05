@@ -96,8 +96,16 @@ def latest_build(days: int = 10) -> str:
     sys.exit(f"no Protomaps build found in the last {days} days; pass --build YYYYMMDD")
 
 
-def tile_range(bbox: tuple[float, float, float, float], z: int) -> tuple[range, range]:
-    """Tile x and y ranges covering bbox = (west, south, east, north) at zoom z."""
+# Tiles added on every side of the box at every zoom. A pack cut to the box alone
+# ends on a different tile edge at each zoom, so a window centred in the box
+# shows grey beside the map at some zooms and not others; 3 tiles (768 px) of
+# margin fill a full-screen window centred anywhere inside it.
+MARGIN_TILES = 3
+
+
+def tile_range(bbox: tuple[float, float, float, float], z: int, margin: int = MARGIN_TILES) -> tuple[range, range]:
+    """Tile x and y ranges covering bbox = (west, south, east, north) at zoom z,
+    with `margin` more tiles on every side (clamped to the world)."""
     w, s, e, n = bbox
     n_tiles = 2**z
 
@@ -109,7 +117,8 @@ def tile_range(bbox: tuple[float, float, float, float], z: int) -> tuple[range, 
         r = math.radians(lat)
         return min(n_tiles - 1, max(0, int((1.0 - math.asinh(math.tan(r)) / math.pi) / 2.0 * n_tiles)))
 
-    return range(x_of(w), x_of(e) + 1), range(y_of(n), y_of(s) + 1)
+    lo, hi = lambda v: max(0, v - margin), lambda v: min(n_tiles - 1, v + margin)
+    return range(lo(x_of(w)), hi(x_of(e)) + 1), range(lo(y_of(n)), hi(y_of(s)) + 1)
 
 
 def tiles_in(bbox, minzoom: int, maxzoom: int) -> list[tuple[int, int, int]]:

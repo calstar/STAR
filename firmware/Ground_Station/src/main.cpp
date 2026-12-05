@@ -149,6 +149,9 @@ public:
         delay(50);
         ESP.restart();
     }
+    uint8_t front_end() override {
+        return fem == Fem::Kct8103l ? ground::kFemKct8103l : ground::kFemGc1109;
+    }
     void unique_id(uint8_t out[12]) override {
         const uint64_t mac = ESP.getEfuseMac();
         memset(out, 0, 12);
