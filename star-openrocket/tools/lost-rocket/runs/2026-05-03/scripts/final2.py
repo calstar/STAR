@@ -6,7 +6,9 @@ Self-similar axisymmetric far-wake scaling (deficit ~ (x/theta)^-2/3, half-width
 ~ theta (x/theta)^1/3, pi theta^2 = CdA/2) puts the main at x/theta ~ 19 with a
 mean dynamic-pressure ratio of 0.5-0.8 for coefficients 1.0-2.2 if it hangs exactly
 in line; swinging out of the wake brings it toward 1. Hence 50-100 %.
-usage: python3 final2.py <mass_lb> <outdir>
+usage: python3 final2.py <mass_lb> <outdir> [seen]
+"seen": team saw two canopies out, so no ballistic and no single-canopy cases;
+the partial/tangle case stands for badly tangled canopies.
 """
 import sys
 sys.path.insert(0, '/home/user/STAR/star-openrocket'); sys.path.insert(0, '/tmp/claude-0/s/433577474348/scratchpad/may3')
@@ -32,6 +34,13 @@ s["scenarios"] = [
     {"name": "48 in alone", "kind": "single", "keep": "IFC-48", "weight": 0.05, "source": "team judgement"},
     {"name": "60 in alone", "kind": "single", "keep": "IFC-60", "weight": 0.05, "source": "team judgement"},
     {"name": "ballistic", "kind": "ballistic", "weight": 0.05, "source": "team judgement"}]
+if len(sys.argv) > 3 and sys.argv[3] == "seen":
+    s["scenarios"] = [
+        {"name": "both open at apogee", "kind": "nominal", "weight": 0.75, "source": "team: two canopies seen"},
+        {"name": "tangled (partial drag)", "kind": "partial", "weight": 0.10,
+         "factor": {"dist": "uniform", "low": 0.2, "high": 0.6,
+                    "source": "placeholder: tangled canopies keep 20-60 % of their drag"}}]
+    s["name"] += ", two canopies seen"
 r = run_dispersion(DispersionSpec.model_validate(s), workers=4)
 X.write_all(r, OUT, extra_report=None)
 st = r.stats
