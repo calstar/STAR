@@ -11,7 +11,7 @@ from physics.dispersion import stats as S
 BASE = '/home/user/STAR/star-openrocket/tools/lost-rocket/runs/2026-05-03'
 RUN = BASE + ('/' + sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else '')
 LEAN = sys.argv[2] if len(sys.argv) > 2 else 'leaning with or into the wind'
-FRAME = [BASE + '/rail-downwind', BASE + '/rail-into-wind'] if len(sys.argv) > 1 else [RUN]
+FRAME = [RUN] if 'final' in RUN else ([BASE + '/rail-downwind', BASE + '/rail-into-wind'] if len(sys.argv) > 1 else [RUN])
 r = json.load(open(RUN + '/result.json'))
 lat0, lon0 = r['site']['lat'], r['site']['lon']
 smp = r['samples']; st = r['stats']
@@ -53,9 +53,9 @@ img = np.asarray(mosaic).astype(float) / 255
 img = 0.25 + 0.6 * img        # soften the imagery so the marks lead
 ax.imshow(img, extent=[wlon, elon, slat, nlat], interpolation='bilinear', zorder=0)
 
-COL = ['#257de0', '#f47230', '#00b894', '#f2a600']
 names = [s['name'] for s in st['scenarios']]
-for i in [3, 2, 1, 0]:
+COL = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac']
+for i in reversed(range(len(names))):
     m = sc == i
     ax.scatter(lo[m], la[m], s=9, c=COL[i], edgecolors='#1a1a1a', linewidths=0.35, alpha=0.85, zorder=2)
 
@@ -95,13 +95,13 @@ ax.set_xlim(W, E); ax.set_ylim(Sb, N); ax.set_aspect(1 / math.cos(math.radians(l
 ax.set_xlabel('Longitude'); ax.set_ylabel('Latitude')
 ax.tick_params(labelsize=8, colors='#444444'); [s.set_color('#999999') for s in ax.spines.values()]
 
-handles = [Line2D([], [], ls='', marker='o', ms=6, mfc=COL[i], mec='#1a1a1a', label='%s  (%d)' % (names[i], int((sc == i).sum()))) for i in range(4)]
+handles = [Line2D([], [], ls='', marker='o', ms=6, mfc=COL[i], mec='#1a1a1a', label='%s  (%d)' % (names[i], int((sc == i).sum()))) for i in range(len(names))]
 handles += [Line2D([], [], color='#333333', ls=STY[p][0], lw=STY[p][1], label='%d %% most-likely area' % round(p * 100)) for p in (0.5, 0.8, 0.95)]
 handles += [Line2D([], [], ls='', marker='X', ms=9, mfc='#ec4647', mec='#333333', label='Most likely (median, both open)'),
             Line2D([], [], ls='', marker='^', ms=9, mfc='white', mec='#333333', label='Pad')]
 ax.legend(handles=handles, loc='upper left', fontsize=8.5, framealpha=0.92, title='2000 simulated landings', title_fontsize=9)
-fig.suptitle('Where the rocket landed: rail ' + LEAN + ' (3 May 2026, 12:58 PDT)', x=0.06, ha='left', fontsize=14, fontweight='bold', y=0.975)
-ax.set_title('60 in + 48 in Iris Ultra at apogee, 18,000 ft ±15 %, 40 lb ±10 %, rail 5° ' + LEAN + ', HRRR winds.\n'
+fig.suptitle(('Where the rocket landed: rail into the wind (confirmed)' if 'final' in RUN else 'Where the rocket landed: rail ' + LEAN) + ', 3 May 2026', x=0.06, ha='left', fontsize=14, fontweight='bold', y=0.975)
+ax.set_title(('12:58 PDT. 60 in + 48 in Iris Ultra at apogee (48 in keeps 30-100 % of its drag in the 60 in wake),\n' if 'final' in RUN else '60 in + 48 in Iris Ultra at apogee, ') + '18,000 ft ±15 %, 40 lb ±10 %, rail 5° ' + LEAN + ', HRRR winds.\n'
              'Simulated (Monte Carlo); search the solid line first, then dashed, then dotted.', loc='left', fontsize=9, color='#444444')
 fig.text(0.99, 0.008, 'Imagery: Esri, Maxar, Earthstar Geographics', ha='right', fontsize=7, color='#666666')
 fig.tight_layout()
