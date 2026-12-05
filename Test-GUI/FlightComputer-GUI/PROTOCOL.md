@@ -301,7 +301,7 @@ once a second and on GET_STATUS. It runs the flight computer's own `usb_frame.c`
 `frame.cpp` and `sx1262_setup.cpp`, so its radio settings, its checks and the frames it
 decodes cannot drift from the rocket's.
 
-- **Which antenna.** INFO's `fw_git` reads `heltec-v4 yagi` or `heltec-v4 monopole`, and
+- **Which antenna.** INFO's `fw_git` reads `heltec yagi` or `heltec monopole` (16 B field), and
   the `antenna` VALUE row says the same (0 monopole, 1 yagi). STATION_SET changes it;
   holding the board's PRG button 3 s toggles it. Kept in NVS.
 - **Arming is the yagi's.** RADIO_ARM and RADIO_UNARM on the monopole station answer
