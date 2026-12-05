@@ -87,11 +87,19 @@ power on ─► SELF_TEST ─(done)─► IDLE ─(Arm)─► ARMED ─(launch)�
 | RECOVERY | recording, until power-off |
 | Un-arm (ARMED → IDLE) | SESSION_END record, partial chunk flushed, recording stops |
 
-**Why ARMED and not LAUNCHED:** launch and apogee detection don't exist yet.
-A log that waited for "launch detected" would never start. Starting at ARMED
-records the whole flight now. Even once detection exists it's the safer
-choice: the pad seconds before liftoff are some of the most useful data, and
-a missed detection can't cost the flight.
+**Why ARMED and not LAUNCHED:** starting at ARMED records the whole flight
+whatever any detector decides: the pad seconds before liftoff are some of the
+most useful data, and a missed detection can't cost the flight.
+
+**Launch, apogee and landing are detected but only recorded**
+(`src/app/flight_detect.c`, 2026-12-05). While the log records, every IMU and
+barometer sample also goes through the detector, and each event it sees is
+appended as a REC_EVENT (0x15, `rec_event_t`, 14 B) among the samples: what
+happened, when it thinks it happened, when it decided, the altitude above the
+pad and which sensor saw it. Nothing acts on it: no state change (the board
+stays ARMED through the flight, so LAUNCHED and RECOVERY are still never
+entered), no output. A download lists them in `events.csv` and
+`flight_events.csv`. The rules and thresholds are in `flight_detect.h`.
 
 This is one function, `flight_state_logs_to_emmc()`. Moving the start later
 is a one-line change, and its test pins the current choice.

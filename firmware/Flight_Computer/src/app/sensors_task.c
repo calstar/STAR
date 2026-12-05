@@ -8,6 +8,7 @@
 #include "emmc_stm32.h"
 #include "health_task.h"
 #include "main.h"
+#include "mode.h"
 #include "nand_stm32.h"
 
 #define EV_MODE (1U << 4) /* sensors_task_set_active() */
@@ -85,6 +86,9 @@ static void sensors_task(void* argument) {
             active = false; /* re-init at the top, with the chips as left */
             continue;
         }
+        /* Launch/apogee/landing: looked for while the log records (ARMED
+         * on), afresh each arming. Recorded only: nothing acts on them. */
+        sensors_core_detect(&core, flight_state_logs_to_emmc(app_state()));
         sensors_core_step(&core, flags, board_exti_last_us(ACCEL_INT_1_Pin),
                           board_time_us());
         osMutexRelease(snapshot_lock);

@@ -11,6 +11,7 @@ set(FAKES ${ROOT}/tests/fakes)
 
 add_library(star_app STATIC
     ${ROOT}/src/app/sensors_core.c
+    ${ROOT}/src/app/flight_detect.c
     ${ROOT}/src/app/gnss_core.c
     ${ROOT}/src/app/battery.c
     ${ROOT}/src/app/boot_report.c
@@ -29,9 +30,10 @@ add_library(star_app STATIC
     ${ROOT}/src/chips/dev_ms5611.c
     ${FAKES}/fake_regs.c
     ${FAKES}/fake_baro.c)
+target_link_libraries(star_app PUBLIC m)
 target_include_directories(star_app PUBLIC ${ROOT}/src/app ${ROOT}/src/chips ${ROOT}/src/radio ${FAKES})
 
-set(TESTS test_sensors_core test_gnss_core test_boot_report test_sleep_math test_mode_core test_fc_config test_status_report test_led_show)
+set(TESTS test_sensors_core test_flight_detect test_gnss_core test_boot_report test_sleep_math test_mode_core test_fc_config test_status_report test_led_show)
 foreach(t ${TESTS})
     add_executable(${t} ${t}.c)
     target_link_libraries(${t} PRIVATE star_app)

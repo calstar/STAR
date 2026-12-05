@@ -217,6 +217,19 @@ fn download_a_flight() {
         assert!(folder.join(name).metadata().map(|m| m.len() > 0).unwrap_or(false), "{name}");
     }
     assert!(shown.warnings.is_empty(), "flight 2 is scaled with its own config record: {:?}", shown.warnings);
+    // The board's detector records launch and apogee; both land in the CSVs.
+    let events = std::fs::read_to_string(folder.join("events.csv")).unwrap();
+    assert!(events.contains("launch detected (accel): at t_us 5000000"), "{events}");
+    assert!(events.contains("apogee detected (baro)"), "{events}");
+    let detected = std::fs::read_to_string(folder.join("flight_events.csv")).unwrap();
+    let rows: Vec<&str> = detected.lines().collect();
+    assert_eq!(rows[0], "t_ms,event,happened_t_us,decided_t_us,altitude_m,sensor,source");
+    assert_eq!(rows.len(), 3, "{detected}");
+    assert!(rows[1].contains(",launch,5000000,5100") && rows[1].ends_with(",accel,emmc"), "{}", rows[1]);
+    let apogee: Vec<&str> = rows[2].split(',').collect();
+    assert_eq!(apogee[1], "apogee");
+    let peak_s = apogee[2].parse::<f64>().unwrap() / 1e6;
+    assert!((peak_s - (5.0 + 3.0 + 24.0)).abs() < 0.05, "the toy flight peaks 27 s after launch: {peak_s}");
     // Every CSV row says which card it came from.
     let only_source = |folder: &Path, want: &str| {
         for name in ["imu.csv", "baro.csv", "events.csv"] {

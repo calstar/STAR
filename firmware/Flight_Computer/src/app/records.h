@@ -25,7 +25,7 @@ enum {
     REC_BARO = 0x12,   /* rec_baro_t */
     REC_GNSS = 0x13,   /* rec_gnss_t (gnss_core) */
     REC_HEALTH = 0x14, /* rec_health_t (health_core) */
-    REC_EVENT = 0x15,
+    REC_EVENT = 0x15,  /* rec_event_t (flight_detect) */
 };
 
 /* Where a task core hands its records (eMMC log on the board, a list in
@@ -80,11 +80,31 @@ typedef struct __attribute__((packed)) {
     uint8_t task_faults; /* health_t faults: bit per stalled worker */
 } rec_health_t;
 
+/* What flight_detect thinks happened. Recorded only: nothing acts on it. */
+enum {
+    REC_EVENT_LAUNCH = 1,
+    REC_EVENT_APOGEE = 2,
+    REC_EVENT_LANDING = 3,
+};
+#define REC_EVENT_WHY_ACCEL 0x01U /* the accelerometer saw it */
+#define REC_EVENT_WHY_BARO 0x02U  /* the barometer saw it */
+
+typedef struct __attribute__((packed)) {
+    uint32_t t_us;  /* when the detector decided */
+    uint32_t at_us; /* when it thinks it happened (launch: the run's first
+                     * sample; apogee: the peak; landing: when it settled) */
+    int32_t alt_cm; /* barometric altitude above the pad at at_us (0 if no
+                     * barometer sample had come yet) */
+    uint8_t kind;   /* REC_EVENT_* */
+    uint8_t why;    /* REC_EVENT_WHY_*: which sensor decided */
+} rec_event_t;
+
 REC_STATIC_ASSERT(sizeof(rec_imu_t) == 18, "rec_imu_t layout");
 REC_STATIC_ASSERT(sizeof(rec_gnss_t) == 49, "rec_gnss_t layout");
 REC_STATIC_ASSERT(sizeof(rec_highg_t) == 7, "rec_highg_t layout");
 REC_STATIC_ASSERT(sizeof(rec_baro_t) == 12, "rec_baro_t layout");
 REC_STATIC_ASSERT(sizeof(rec_health_t) == 25, "rec_health_t layout");
+REC_STATIC_ASSERT(sizeof(rec_event_t) == 14, "rec_event_t layout");
 
 #ifdef __cplusplus
 }
