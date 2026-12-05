@@ -269,14 +269,16 @@ static void test_config_is_checked_applied_and_saved() {
     CHECK(fc_config_equal(&back, &c));
 }
 
-static void test_only_the_yagi_arms_with_the_wake_preamble() {
+static void test_arms_with_the_wake_preamble() {
     FakeRadio r;
     FakeHost h;
+    // Either station arms: a monopole on its own must be able to.
     Core mono(r, h);
     mono.begin(nullptr, Antenna::Monopole);
     request(mono, kRadioArm, 9);
-    expect_ack(drain(h), kRadioArm, 9, kWrongState, kNotTheArmingStation);
-    CHECK(r.sent.empty());
+    expect_ack(drain(h), kRadioArm, 9, kOk, 0);
+    CHECK(r.sent.size() == 2);
+    r.sent.clear();
 
     Core yagi(r, h);
     yagi.begin(nullptr, Antenna::Yagi);
@@ -382,7 +384,7 @@ int main() {
     test_hello_names_the_station();
     test_heard_frames_go_to_usb_as_radio_rx();
     test_config_is_checked_applied_and_saved();
-    test_only_the_yagi_arms_with_the_wake_preamble();
+    test_arms_with_the_wake_preamble();
     test_station_set_is_saved_and_named();
     test_value_table_once_a_second();
     test_flight_computer_only_requests_are_refused();

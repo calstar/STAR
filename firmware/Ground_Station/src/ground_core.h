@@ -4,7 +4,9 @@
 // WiFi LoRa 32 V4; tests/test_core.cpp drives it on a laptop.
 //
 // The board is a receiver: it never arms itself and sends nothing but Arm and
-// Un-arm, and only when it is the yagi station. Every frame and setting
+// Un-arm, when the app asks. Either station can send them; with both
+// connected the app asks only the yagi (it is the one pointed at the rocket).
+// Every frame and setting
 // format is the flight computer's own code (firmware/Flight_Computer/src):
 // usb_frame.c, fc_config.c, frame.cpp, arm_gate.h, sx1262_setup.cpp.
 #ifndef GROUND_CORE_H
@@ -27,8 +29,8 @@ enum class Antenna : uint8_t { Monopole = 0, Yagi = 1 };
 // front end adds ~13 dB at low drive; Meshtastic's kct8103l_tx_gain table)
 // and about -9 dBm on a V4.2 (main.cpp puts its GC1109 in TX bypass). The
 // rocket is a few hundred feet away when it is armed (~-70 dBm arriving,
-// ~45 dB above SF7/500 kHz sensitivity), and the monopole station sits next
-// to the yagi: at full power (+28 dBm) its LNA and SX1262 would see around
+// ~45 dB above SF7/500 kHz sensitivity), and the other station sits next
+// to this one: at full power (+28 dBm) its LNA and SX1262 would see around
 // +10 dBm, their damage level; at +4 dBm, around -20 dBm. A constant, not a
 // setting, so it cannot be raised by mistake.
 constexpr int8_t kArmPowerDbm = -9;
@@ -97,9 +99,6 @@ enum AckResult : uint8_t {
     kBadMagic = 9,
     kRadioError = 10,
 };
-
-// WRONG_STATE detail for Arm/Un-arm on the monopole station.
-constexpr uint16_t kNotTheArmingStation = 0xFE;
 
 // The radio settings a config runs: the flight computer's fields, at the arm
 // power above.

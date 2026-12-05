@@ -191,9 +191,9 @@ test("two ground stations: merged, the yagi arms, no Flights tab", async ({ page
   await expect(page.getByRole("tab", { name: "Flights" })).toHaveCount(0);
   await tab(page, "Ground");
   const stations = page.getByTestId("stations");
-  // Alone, the monopole cannot arm.
-  await expect(page.getByTestId("arm-via")).toContainText("No yagi station");
-  await expect(page.getByRole("button", { name: "Arm", exact: true })).toBeDisabled();
+  // Alone, the monopole arms.
+  await expect(page.getByTestId("arm-via")).toHaveText("Arm and Un-arm go out on the monopole station");
+  await expect(page.getByRole("button", { name: "Arm", exact: true })).toBeEnabled();
 
   await stations.getByLabel("Second station").selectOption("sim://ground-yagi");
   await stations.getByRole("button", { name: "Connect" }).click();

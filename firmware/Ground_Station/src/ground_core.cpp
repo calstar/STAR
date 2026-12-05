@@ -240,10 +240,6 @@ void Core::handle_config(uint8_t type, uint8_t seq, const uint8_t* p,
 // consecutive sequence numbers, the second right after the first) or Un-arm
 // twice, each with a preamble long enough to span a sniffing rocket's sleep.
 void Core::ground_command(uint8_t type, uint8_t seq) {
-    if (antenna_ != Antenna::Yagi) {
-        ack(type, seq, kWrongState, kNotTheArmingStation);
-        return;
-    }
     if (setup_ != radio_link::SetupStep::Ok) {
         ack(type, seq, kRadioError, 0xFF);
         return;

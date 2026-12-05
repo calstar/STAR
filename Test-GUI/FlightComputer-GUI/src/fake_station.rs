@@ -9,8 +9,8 @@
 //!
 //! [`FakeStation`] answers like `firmware/Ground_Station/src/ground_core.cpp`
 //! (PROTOCOL.md §8.1): INFO names the antenna, VALUE rows once a second, the
-//! config with the role pinned to RECEIVER, STATION_SET, and Arm / Un-arm on the
-//! yagi only (the monopole answers 0xFE).
+//! config with the role pinned to RECEIVER, STATION_SET, and Arm / Un-arm (either
+//! antenna sends them; the app picks which).
 
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +21,6 @@ use crate::radio::{self, frame_type as ft};
 
 pub const SIM_YAGI: &str = "sim://ground-yagi";
 pub const SIM_MONOPOLE: &str = "sim://ground-monopole";
-pub const NOT_THE_ARMING_STATION: u8 = 0xFE;
 
 /// The pad: FAR, Mojave (the fake board's GNSS position).
 const PAD: (f64, f64, f64) = (35.3466, -117.8085, 610.0);
@@ -362,9 +361,6 @@ impl FakeStation {
                 self.ack(&fr, result::OK, 0);
             }
             msg::RADIO_ARM | msg::RADIO_UNARM => {
-                if self.antenna != Antenna::Yagi {
-                    return self.ack(&fr, NOT_THE_ARMING_STATION, 0);
-                }
                 {
                     let mut sky = self.sky.lock().unwrap();
                     if fr.ty == msg::RADIO_ARM {
@@ -458,14 +454,19 @@ mod tests {
     }
 
     #[test]
-    fn only_the_yagi_arms_and_the_rocket_flies() {
+    fn either_station_arms_and_the_rocket_flies() {
         let (t, clock) = manual();
         let sky = SimSky::new(clock);
         let (mut y, mut m) = (FakeStation::new(sky.clone(), Antenna::Yagi, 0.0), FakeStation::new(sky.clone(), Antenna::Monopole, 0.0));
-        let refusal = Ack::unpack(&ask(&mut m, msg::RADIO_ARM, &[])[0].payload).unwrap();
-        assert_eq!(refusal.result, NOT_THE_ARMING_STATION);
-        ask(&mut y, msg::RADIO_ARM, &[]);
+        // Either antenna's Arm reaches the rocket (the app picks which sends).
+        let ok = Ack::unpack(&ask(&mut m, msg::RADIO_ARM, &[])[0].payload).unwrap();
+        assert_eq!(ok.result, result::OK);
         assert_eq!(sky.lock().unwrap().state(), state::IDLE, "the first Arm is missed");
+        ask(&mut m, msg::RADIO_ARM, &[]);
+        assert_eq!(sky.lock().unwrap().state(), state::ARMED, "armed by the monopole");
+        ask(&mut y, msg::RADIO_UNARM, &[]);
+        assert_eq!(sky.lock().unwrap().state(), state::IDLE, "un-armed by the yagi");
+        ask(&mut y, msg::RADIO_ARM, &[]);
         ask(&mut y, msg::RADIO_ARM, &[]);
         assert_eq!(sky.lock().unwrap().state(), state::ARMED);
         *t.lock().unwrap() = HOLD_S + 1.0;

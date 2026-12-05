@@ -29,8 +29,6 @@ const STALE: Duration = Duration::from_secs(15);
 /// After a command is sent, how long the rocket has to show the new state.
 const CONFIRM: Duration = Duration::from_secs(3);
 pub const MAX_TRIES: u32 = 6;
-/// A Heltec monopole station's answer to RADIO_ARM / RADIO_UNARM.
-pub const NOT_THE_ARMING_STATION: u8 = 0xFE;
 const SEND_TIMEOUT: Duration = Duration::from_secs(10); // two ~1.2 s frames
 
 const CHIPS: [(&str, Option<u8>, &str); 8] = [
@@ -392,12 +390,6 @@ impl GroundState {
     pub fn on_reply(&mut self, client: &mut Client<Purpose>, res: Result<Frame, String>) {
         let Some(c) = &mut self.command else { return };
         let ack = res.as_ref().ok().filter(|fr| fr.ty == msg::ACK).and_then(|fr| p::Ack::unpack(&fr.payload).ok());
-        if ack.as_ref().is_some_and(|a| a.result == NOT_THE_ARMING_STATION) {
-            return self.finish(
-                "Not sent: this station is the monopole, and only the yagi sends Arm and Un-arm. Set the yagi station's antenna, or connect it."
-                    .into(),
-            );
-        }
         if ack.as_ref().is_some_and(|a| a.result == 0) {
             c.sent_at = Some(Instant::now());
         } else if c.tries < MAX_TRIES {
