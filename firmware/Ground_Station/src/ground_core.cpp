@@ -119,8 +119,12 @@ void Core::send_info(uint8_t seq) {
     uint8_t p[40] = {1, FC_CONFIG_VERSION, FC_CONFIG_SIZE, 0};
     put_u32(p + 4, host_.now_ms());
     host_.unique_id(p + 8);
-    const char* name =
-        antenna_ == Antenna::Yagi ? "heltec-v4 yagi" : "heltec-v4 monopole";
+    // fw_git is 16 bytes (p[20..35]); a longer name would run into build.
+    static constexpr char kYagi[] = "heltec yagi";
+    static constexpr char kMonopole[] = "heltec monopole";
+    static_assert(sizeof kYagi <= 17 && sizeof kMonopole <= 17,
+                  "INFO fw_git holds 16 bytes");
+    const char* name = antenna_ == Antenna::Yagi ? kYagi : kMonopole;
     memcpy(p + 20, name, strlen(name));
     send(kInfo, seq, p, sizeof p);
 }

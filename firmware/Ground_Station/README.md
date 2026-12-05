@@ -38,7 +38,7 @@ reproducibility gate, and the core is tested with sanitizers).
 
 - **Which station a board is:** hold PRG for 3 s to toggle. The LED then blinks once
   for the monopole and twice for the yagi. The app can also set it (STATION_SET). The
-  choice is kept in flash and reported in INFO (`heltec-v4 yagi`) and in the `antenna`
+  choice is kept in flash and reported in INFO (`heltec yagi`) and in the `antenna`
   value row.
 - **Radio settings:** the Config tab, as for the flight computer. The board refuses any
   role but RECEIVER. The rocket and both stations must use the same frequency, SF,

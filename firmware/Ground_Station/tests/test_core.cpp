@@ -170,7 +170,15 @@ static void test_hello_names_the_station() {
     CHECK(f[0].p[0] == 1 && f[0].p[1] == FC_CONFIG_VERSION &&
           f[0].p[2] == FC_CONFIG_SIZE);
     CHECK(f[0].p[8] == 0xAB && f[0].p[19] == 0xAB);
-    CHECK(memcmp(f[0].p.data() + 20, "heltec-v4 yagi\0\0", 16) == 0);
+    CHECK(memcmp(f[0].p.data() + 20, "heltec yagi\0\0\0\0\0", 16) == 0);
+    // The longer name too, and build_unix (p[36..39]) left at 0.
+    Core mono(r, h);
+    mono.begin(nullptr, Antenna::Monopole);
+    request(mono, kHello, 8);
+    f = drain(h);
+    CHECK(memcmp(f[0].p.data() + 20, "heltec monopole\0", 16) == 0);
+    CHECK(f[0].p[36] == 0 && f[0].p[37] == 0 && f[0].p[38] == 0 &&
+          f[0].p[39] == 0);
 }
 
 static void test_heard_frames_go_to_usb_as_radio_rx() {
@@ -319,7 +327,7 @@ static void test_station_set_is_saved_and_named() {
     CHECK(h.antenna == Antenna::Yagi && core.antenna() == Antenna::Yagi);
     request(core, kHello, 3);
     auto f = drain(h);
-    CHECK(memcmp(f[0].p.data() + 20, "heltec-v4 yagi", 14) == 0);
+    CHECK(memcmp(f[0].p.data() + 20, "heltec yagi", 11) == 0);
 }
 
 static void test_value_table_once_a_second() {
