@@ -61,6 +61,8 @@ int main(int argc, char** argv) {
         t.baro.pressure_pa = 101325;
         t.lat_e7 = -123456789;
         t.hmsl_mm = 150000;
+        t.vel_ned_mms[2] = -251000; /* 251 m/s up */
+        t.hacc_mm = 2000;
         t.fix_type = 3;
         t.num_sv = 11;
         uint8_t b[TELEMETRY_LEN];

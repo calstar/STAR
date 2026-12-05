@@ -100,7 +100,7 @@ test("config: a bad value disables Apply, and typing is not overwritten", async 
   await tab(page, "Config");
   const apply = page.getByRole("button", { name: "Apply to board" });
   await expect(apply).toBeEnabled();
-  const hb = page.getByLabel("Heartbeat armed / in flight", { exact: true });
+  const hb = page.getByLabel("Telemetry interval (armed / in flight)", { exact: true });
   await hb.pressSequentially("x", { delay: 30 }); // "100x" style garbage, typed key by key
   await expect(apply).toBeDisabled();
   await expect(page.getByRole("button", { name: "Save to flash" })).toBeDisabled();

@@ -81,6 +81,9 @@ public:
     }
 
     // New link settings; they take effect at the next configure().
+    const LoraConfig& config() const {
+        return cfg_;
+    }
     void set_config(const LoraConfig& cfg) {
         cfg_ = cfg;
     }
@@ -146,6 +149,14 @@ private:
 // LoRa time on air in microseconds, SF7..12 (6.1.4, p.41), explicit
 // header, CRC on, as configure() sets it.
 uint32_t lora_time_on_air_us(const LoraConfig& cfg, uint8_t payload_len);
+
+// Preamble symbols for a frame a sniffing receiver must catch (Idle: listen
+// 33 ms, sleep 1000 ms, DS 13.1.7): the preamble must span a whole sniff
+// period (>= 1033 ms), and the receiver that caught it early waits at most
+// 2 x 33 + 1000 = 1066 ms for the header. floor(1065 ms / symbol) lands in
+// that window for every SF7..12 / 125..500 kHz: 260 at SF9/125 kHz (the
+// bench-tested value), 4160 at SF7/500 kHz.
+uint16_t lora_wake_preamble(const LoraConfig& cfg);
 
 // SetRfFrequency word: freq x 2^25 / 32 MHz (p.83).
 uint32_t sx1262_frequency_word(uint32_t freq_hz);

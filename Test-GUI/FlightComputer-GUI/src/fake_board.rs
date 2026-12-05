@@ -651,18 +651,23 @@ impl FakeBoard {
         }
         if r.state == state::ARMED && now >= r.next_tel {
             r.next_tel = now + 0.5;
-            let t_us = up_ms * 1000;
-            let mut t = vec![r.state];
-            t.extend(up_ms.to_le_bytes());
-            t.push(radio::FRESH_IMU | radio::FRESH_HIGHG | radio::FRESH_BARO);
-            t.extend(rec::pack_imu(t_us, 0, [0; 3], [0, 0, 2049])); // ~1 g on z at +-16 g
-            t.extend(rec::pack_highg(t_us, [0, 0, 1]));
-            t.extend(rec::pack_baro(t_us, 2150, 101_325));
-            for v in [374_000_000i32, -1_222_000_000, 50_000] {
-                t.extend(v.to_le_bytes()); // lat, lon, hMSL
-            }
-            t.extend([3, 9]); // fix type, satellites
-            frames.push((ft::TELEMETRY, t));
+            let t = radio::TelemetryFields {
+                state: r.state,
+                uptime_ms: up_ms,
+                fresh: radio::FRESH_IMU | radio::FRESH_HIGHG | radio::FRESH_BARO,
+                fix_type: 3,
+                accel: [0, 0, 2049], // ~1 g on z at +-16 g
+                highg: [0, 0, 1],
+                pressure_pa: 101_325,
+                lat_e7: 374_000_000,
+                lon_e7: -1_222_000_000,
+                hmsl_mm: 50_000,
+                hacc_mm: 1500,
+                vacc_mm: 2500,
+                num_sv: 9,
+                ..Default::default()
+            };
+            frames.push((ft::TELEMETRY, t.pack()));
         }
         for (ty, payload) in frames {
             let r = &mut self.rocket;
@@ -759,10 +764,10 @@ mod tests {
         let flash = dir.path().join("flash.bin");
         let (_t, clock) = manual_clock();
         let mut h = Host::new(FakeBoard::new(Some(flash.clone()), clock));
-        let conf = cfg::pack(&cfg::defaults().with("radio_sf", 11)).unwrap();
+        let conf = cfg::pack(&cfg::defaults().with("radio_sf", 11).with("hb_flight_ms", 1000)).unwrap();
         assert!(h.ack(msg::CONFIG_SET, &conf).ok());
         assert!(h.ack(msg::REBOOT, &p::REBOOT_MAGIC.to_le_bytes()).ok());
-        assert_eq!(h.board.active["radio_sf"], 9); // applied, never saved: gone
+        assert_eq!(h.board.active["radio_sf"], 7); // applied, never saved: gone
         assert!(h.ack(msg::CONFIG_SET, &conf).ok());
         assert!(h.ack(msg::CONFIG_SAVE, &[]).ok());
         let (_t, clock) = manual_clock();

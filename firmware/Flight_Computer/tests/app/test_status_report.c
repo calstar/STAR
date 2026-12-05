@@ -46,23 +46,48 @@ static void test_telemetry_round_trip_and_layout(void) {
     t.state = 2;
     t.uptime_ms = 1000;
     t.fresh = TELEMETRY_IMU | TELEMETRY_GNSS;
+    t.imu.t_us = 77;       /* not sent */
     t.imu.accel[2] = 2048; /* ~1 g at +-16 g */
+    t.imu.gyro[0] = -300;
     t.highg.accel[0] = -3;
     t.baro.pressure_pa = 101325;
+    t.baro.temp_c100 = 2100; /* not sent */
     t.lat_e7 = -123456789;
-    t.hmsl_mm = 150000;
+    t.lon_e7 = 1234567890;
+    t.hmsl_mm = 150049;         /* -> 1500 dm */
+    t.vel_ned_mms[0] = 12345;   /* -> 123 dm/s */
+    t.vel_ned_mms[2] = -12350;  /* -> -124 dm/s (half away from zero) */
+    t.vel_ned_mms[1] = 9000000; /* saturates at 32767 dm/s */
+    t.hacc_mm = 1240;           /* -> 2 (1.0 m) */
+    t.vacc_mm = 999999;         /* saturates at 255 */
     t.fix_type = 3;
     t.num_sv = 11;
     uint8_t b[TELEMETRY_LEN];
     telemetry_pack(&t, b);
-    CHECK(b[0] == 2 && b[5] == (TELEMETRY_IMU | TELEMETRY_GNSS));
-    CHECK(b[6 + 16] == 0x00 && b[6 + 17] == 0x08); /* imu accel z at 22..23 */
-    CHECK(b[55] == 3 && b[56] == 11);
+    CHECK(TELEMETRY_LEN == 44);
+    CHECK(b[0] == 2 && b[1] == 0xE8 && b[2] == 0x03);
+    CHECK(b[5] == ((TELEMETRY_IMU | TELEMETRY_GNSS) | (3U << 4)));
+    CHECK(b[10] == 0x00 && b[11] == 0x08); /* accel z at 10..11 */
+    CHECK(b[18] == 0xFD);                  /* high-g x at 18 */
+    CHECK(b[21] == 0xCD && b[22] == 0x8B && b[23] == 0x01); /* 101325 */
+    CHECK(b[32] == 0xDC && b[33] == 0x05 && b[34] == 0x00); /* 1500 dm */
+    CHECK(b[41] == 2 && b[42] == 255 && b[43] == 11);
     CHECK(telemetry_unpack(b, sizeof b, &back));
-    CHECK(back.imu.accel[2] == 2048 && back.highg.accel[0] == -3);
+    CHECK(back.imu.accel[2] == 2048 && back.imu.gyro[0] == -300);
+    CHECK(back.imu.t_us == 0 && back.baro.temp_c100 == 0);
+    CHECK(back.highg.accel[0] == -3 && back.fresh == t.fresh);
     CHECK(back.baro.pressure_pa == 101325 && back.lat_e7 == -123456789);
-    CHECK(back.hmsl_mm == 150000 && back.num_sv == 11);
+    CHECK(back.lon_e7 == 1234567890 && back.hmsl_mm == 150000);
+    CHECK(back.vel_ned_mms[0] == 12300 && back.vel_ned_mms[2] == -12400);
+    CHECK(back.vel_ned_mms[1] == 3276700);
+    CHECK(back.hacc_mm == 1000 && back.vacc_mm == 127500);
+    CHECK(back.fix_type == 3 && back.num_sv == 11);
     CHECK(!telemetry_unpack(b, sizeof b + 1, &back));
+
+    /* A negative height (below MSL) survives the 24-bit field. */
+    t.hmsl_mm = -2500;
+    telemetry_pack(&t, b);
+    CHECK(telemetry_unpack(b, sizeof b, &back) && back.hmsl_mm == -2500);
 }
 
 int main(void) {

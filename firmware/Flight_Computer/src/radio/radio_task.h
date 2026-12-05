@@ -89,7 +89,8 @@ void radio_task_start_continuous_rx(void);
 
 /* Frame type (src/radio/frame.h FrameType) + payload; blocks until TxDone. */
 /* As radio_task_send_frame, with a preamble of `preamble` symbols for this
- * frame (Arm/Un-arm to a rocket that sniffs in Idle: > 1 s, ~260+). */
+ * frame (Arm/Un-arm to a rocket that sniffs in Idle: ~1065 ms of symbols,
+ * lora_wake_preamble). */
 radio_send_result_t radio_task_send_frame_preamble(uint8_t type,
                                                    const uint8_t* payload,
                                                    uint8_t len,
@@ -97,8 +98,9 @@ radio_send_result_t radio_task_send_frame_preamble(uint8_t type,
 
 /* Ground station: Arm sends two Arm frames with consecutive seqs (the
  * rocket's gate needs both within kArmConfirmWindowMs), Un-arm sends two
- * Un-arm frames; both with a 260-symbol preamble, heard by a rocket that
- * sniffs in Idle. Blocks ~3 s. The result of the last frame sent. */
+ * Un-arm frames; both with a ~1065 ms preamble (lora_wake_preamble), heard by a
+ * rocket that sniffs in Idle. Blocks ~3 s. The result of the last frame sent.
+ */
 radio_send_result_t radio_task_ground_command(bool arm);
 
 radio_send_result_t radio_task_send_frame(uint8_t type, const uint8_t* payload,

@@ -62,21 +62,48 @@ bool status_report_unpack(const uint8_t* p, size_t len, status_report_t* r) {
 
 /* state u8, uptime_ms u32, fresh u8, rec_imu_t 18, rec_highg_t 7,
  * rec_baro_t 12 (records.h, as-is), lat/lon/hmsl i32, fix u8, sats u8 */
+static int32_t clamp(int64_t v, int64_t lo, int64_t hi) {
+    return (int32_t)(v < lo ? lo : (v > hi ? hi : v));
+}
+
+/* Round half away from zero: x / d for d > 0. */
+static int64_t div_round(int64_t x, int64_t d) {
+    return x >= 0 ? (x + d / 2) / d : -((-x + d / 2) / d);
+}
+
+static int32_t sign_extend(uint32_t v, unsigned bits) {
+    const uint32_t m = 1UL << (bits - 1U);
+    return (int32_t)((v ^ m) - m);
+}
+
 void telemetry_pack(const telemetry_t* t, uint8_t out[TELEMETRY_LEN]) {
     uint8_t* p = out;
     p = put(p, t->state, 1);
     p = put(p, t->uptime_ms, 4);
-    p = put(p, t->fresh, 1);
-    memcpy(p, &t->imu, sizeof t->imu); /* packed little-endian structs */
-    p += sizeof t->imu;
-    memcpy(p, &t->highg, sizeof t->highg);
-    p += sizeof t->highg;
-    memcpy(p, &t->baro, sizeof t->baro);
-    p += sizeof t->baro;
+    const uint8_t fix = t->fix_type > 15U ? 15U : t->fix_type;
+    p = put(p, (uint32_t)(t->fresh & 0x0FU) | ((uint32_t)fix << 4), 1);
+    for (int i = 0; i < 3; ++i) {
+        p = put(p, (uint16_t)t->imu.accel[i], 2);
+    }
+    for (int i = 0; i < 3; ++i) {
+        p = put(p, (uint16_t)t->imu.gyro[i], 2);
+    }
+    for (int i = 0; i < 3; ++i) {
+        p = put(p, (uint8_t)t->highg.accel[i], 1);
+    }
+    p = put(p, (uint32_t)clamp(t->baro.pressure_pa, 0, 0xFFFFFF), 3);
     p = put(p, (uint32_t)t->lat_e7, 4);
     p = put(p, (uint32_t)t->lon_e7, 4);
-    p = put(p, (uint32_t)t->hmsl_mm, 4);
-    p = put(p, t->fix_type, 1);
+    p = put(p, (uint32_t)clamp(div_round(t->hmsl_mm, 100), -0x800000, 0x7FFFFF),
+            3);
+    for (int i = 0; i < 3; ++i) {
+        p = put(p,
+                (uint16_t)clamp(div_round(t->vel_ned_mms[i], 100), INT16_MIN,
+                                INT16_MAX),
+                2);
+    }
+    p = put(p, (uint32_t)clamp(div_round((int64_t)t->hacc_mm, 500), 0, 255), 1);
+    p = put(p, (uint32_t)clamp(div_round((int64_t)t->vacc_mm, 500), 0, 255), 1);
     put(p, t->num_sv, 1);
 }
 
@@ -84,19 +111,30 @@ bool telemetry_unpack(const uint8_t* p, size_t len, telemetry_t* t) {
     if (len != TELEMETRY_LEN) {
         return false;
     }
+    memset(t, 0, sizeof *t);
     t->state = (uint8_t)get(&p, 1);
     t->uptime_ms = get(&p, 4);
-    t->fresh = (uint8_t)get(&p, 1);
-    memcpy(&t->imu, p, sizeof t->imu);
-    p += sizeof t->imu;
-    memcpy(&t->highg, p, sizeof t->highg);
-    p += sizeof t->highg;
-    memcpy(&t->baro, p, sizeof t->baro);
-    p += sizeof t->baro;
+    const uint8_t b = (uint8_t)get(&p, 1);
+    t->fresh = b & 0x0FU;
+    t->fix_type = (uint8_t)(b >> 4);
+    for (int i = 0; i < 3; ++i) {
+        t->imu.accel[i] = (int16_t)get(&p, 2);
+    }
+    for (int i = 0; i < 3; ++i) {
+        t->imu.gyro[i] = (int16_t)get(&p, 2);
+    }
+    for (int i = 0; i < 3; ++i) {
+        t->highg.accel[i] = (int8_t)get(&p, 1);
+    }
+    t->baro.pressure_pa = (int32_t)get(&p, 3);
     t->lat_e7 = (int32_t)get(&p, 4);
     t->lon_e7 = (int32_t)get(&p, 4);
-    t->hmsl_mm = (int32_t)get(&p, 4);
-    t->fix_type = (uint8_t)get(&p, 1);
+    t->hmsl_mm = sign_extend(get(&p, 3), 24) * 100;
+    for (int i = 0; i < 3; ++i) {
+        t->vel_ned_mms[i] = (int16_t)get(&p, 2) * 100;
+    }
+    t->hacc_mm = get(&p, 1) * 500U;
+    t->vacc_mm = get(&p, 1) * 500U;
     t->num_sv = (uint8_t)get(&p, 1);
     return true;
 }

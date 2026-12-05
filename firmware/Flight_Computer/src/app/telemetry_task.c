@@ -8,7 +8,7 @@
 #include "sensors_task.h"
 #include "status_report.h"
 
-#define FRAME_TELEMETRY 0x20U /* src/radio/frame.h FrameType::Telemetry */
+#define FRAME_TELEMETRY 0x21U /* src/radio/frame.h FrameType::Telemetry */
 
 static bool armed(flight_state_t s) {
     return s == FLIGHT_ARMED || s == FLIGHT_LAUNCHED || s == FLIGHT_RECOVERY;
@@ -44,6 +44,11 @@ static void telemetry_task(void* argument) {
         t.lat_e7 = g->latest.lat_e7;
         t.lon_e7 = g->latest.lon_e7;
         t.hmsl_mm = g->latest.hmsl_mm;
+        t.vel_ned_mms[0] = g->latest.vel_n_mms;
+        t.vel_ned_mms[1] = g->latest.vel_e_mms;
+        t.vel_ned_mms[2] = g->latest.vel_d_mms;
+        t.hacc_mm = g->latest.hacc_mm;
+        t.vacc_mm = g->latest.vacc_mm;
         t.fix_type = g->latest.fix_type;
         t.num_sv = g->latest.num_sv;
         uint8_t p[TELEMETRY_LEN];

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "emmc_log.h" /* emmc_log_crc32: the IEEE CRC-32 the GUI uses too */
+#include "status_report.h" /* TELEMETRY_LEN */
 
 #define BAND_LO_HZ 902000000UL /* 33 cm amateur band, 47 CFR 97.301 */
 #define BAND_HI_HZ 928000000UL
@@ -13,15 +14,15 @@ fc_config_t fc_config_defaults(void) {
      * dev_h3lis100dl.c (0x37), dev_ms5611.h. hb_flight_ms had no constant. */
     fc_config_t c = {
         .radio_freq_hz = 915000000UL,
-        .radio_sf = 9,
-        .radio_bw_hz = 125000UL,
+        .radio_sf = 7,
+        .radio_bw_hz = 500000UL,
         .radio_cr = 5,
         .radio_tx_dbm = 22,
         .radio_preamble = 8,
         .radio_sync_word = 0x1424,
         .hb_self_test_ms = 1000,
         .hb_idle_ms = 10000,
-        .hb_flight_ms = 500,
+        .hb_flight_ms = 100,
         .gnss_rate_ms = 100,
         .gnss_dyn_model = 8,
         .gnss_constellations = 0x1F,
@@ -46,6 +47,30 @@ static bool one_of(uint32_t v, const uint32_t* set, size_t n) {
 #define ONE_OF(v, ...)                           \
     one_of((v), (const uint32_t[]){__VA_ARGS__}, \
            sizeof((const uint32_t[]){__VA_ARGS__}) / sizeof(uint32_t))
+
+/* Telemetry may keep the radio busy at most this share of hb_flight_ms: an
+ * armed rocket is deaf while it sends, and it must still hear an Un-arm. */
+#define TELEMETRY_MAX_DUTY_PCT 80U
+/* Frame header 5 + CRC 2 (src/radio/frame.h kFrameOverhead). */
+#define TELEMETRY_FRAME_BYTES (TELEMETRY_LEN + 7U)
+
+/* LoRa time on air, us: SX1262 DS 6.1.4, explicit header, CRC on; the same
+ * formula as sx1262_setup.cpp lora_time_on_air_us (C++), whose tests hold
+ * the numbers this one is tested against. */
+uint32_t fc_config_time_on_air_us(const fc_config_t* c, uint8_t payload) {
+    const uint32_t sf = c->radio_sf;
+    const uint32_t tsym_us = (1000000UL << sf) / c->radio_bw_hz;
+    const bool ldro = tsym_us >= 16380U;
+    int32_t num = 8 * (int32_t)payload + 16 - 4 * (int32_t)sf + 8 + 20;
+    if (num < 0) {
+        num = 0;
+    }
+    const int32_t den = 4 * (int32_t)(ldro ? sf - 2U : sf);
+    const uint32_t blocks = (uint32_t)((num + den - 1) / den);
+    const uint32_t quarters =
+        4U * c->radio_preamble + 17U + 32U + 4U * blocks * c->radio_cr;
+    return quarters * tsym_us / 4U;
+}
 
 /* What the firmware can run, which is narrower than the chips in places:
  * SF and BW are the ones radio time-on-air knows (sx1262_setup.cpp), Idle
@@ -73,7 +98,7 @@ uint8_t fc_config_check(const fc_config_t* c) {
         return 8;
     if (c->hb_idle_ms < 1000 || c->hb_idle_ms > 60000)
         return 9;
-    if (c->hb_flight_ms < 500 || c->hb_flight_ms > 60000)
+    if (c->hb_flight_ms < 50 || c->hb_flight_ms > 60000)
         return 10;
     if (!ONE_OF(c->gnss_rate_ms, 100, 125, 200, 250, 500, 1000))
         return 11;
@@ -93,6 +118,11 @@ uint8_t fc_config_check(const fc_config_t* c) {
         return 18;
     if (c->role > FC_ROLE_RECEIVER)
         return 19;
+    /* Cross-field, reported as the telemetry interval: too fast for the
+     * modulation (sf, bw, cr and preamble are valid by now). */
+    if ((uint64_t)fc_config_time_on_air_us(c, TELEMETRY_FRAME_BYTES) * 100U >
+        (uint64_t)c->hb_flight_ms * 1000U * TELEMETRY_MAX_DUTY_PCT)
+        return 10;
     return 0;
 }
 
