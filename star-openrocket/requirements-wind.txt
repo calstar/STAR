@@ -1,0 +1,10 @@
+# Optional: historical winds for the landing dispersion (physics/winds).
+#   eccodes  decodes HRRR / ERA5 GRIB (ships its own binary library)
+#   cdsapi   fetches ERA5 from the Copernicus CDS (needs a key in ~/.cdsapirc)
+# Kept out of requirements.txt and CI like rocketpy: the dispersion itself, the
+# IGRA / METAR / climatology sources and every test run without them; the
+# GRIB tests skip when eccodes is absent.
+-r requirements.txt
+eccodes>=2.37
+cdsapi>=0.7
+pyyaml>=6
