@@ -148,8 +148,7 @@ public:
 
 private:
     void handle(const uint8_t* f, size_t len);
-    void handle_config(uint8_t type, uint8_t seq, const uint8_t* p,
-                       size_t len);
+    void handle_config(uint8_t type, uint8_t seq, const uint8_t* p, size_t len);
     void ground_command(uint8_t type, uint8_t seq);
     void send(uint8_t type, uint8_t seq, const uint8_t* p, uint16_t n);
     void ack(uint8_t for_type, uint8_t seq, uint8_t result, uint16_t detail);

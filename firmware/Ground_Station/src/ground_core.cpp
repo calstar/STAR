@@ -15,7 +15,7 @@ using radio_link::RadioStatus;
 namespace {
 
 constexpr uint32_t kRebootMagic = 0x544F4F42UL;  // "BOOT"
-constexpr uint8_t kStateIdle = 1;                 // flight_state_t FLIGHT_IDLE
+constexpr uint8_t kStateIdle = 1;                // flight_state_t FLIGHT_IDLE
 constexpr uint32_t kValuesEveryMs = 1000;
 
 // Value table types (gui_map.h GUI_U8 ...).
@@ -106,8 +106,7 @@ void Core::send(uint8_t type, uint8_t seq, const uint8_t* p, uint16_t n) {
     }
 }
 
-void Core::ack(uint8_t for_type, uint8_t seq, uint8_t result,
-               uint16_t detail) {
+void Core::ack(uint8_t for_type, uint8_t seq, uint8_t result, uint16_t detail) {
     const uint8_t p[4] = {for_type, result, static_cast<uint8_t>(detail),
                           static_cast<uint8_t>(detail >> 8)};
     send(kAck, seq, p, sizeof p);
@@ -143,10 +142,12 @@ void Core::send_values() {
         {kU32, n_.frames_bad, "frames_bad", "", ""},
         {kU32, n_.crc_errors, "crc_errors", "", ""},
         {kI16,
-         static_cast<uint32_t>(static_cast<int32_t>(round_div(n_.last_rssi_x2, 2))),
+         static_cast<uint32_t>(
+             static_cast<int32_t>(round_div(n_.last_rssi_x2, 2))),
          "last_rssi", "dBm", ""},
         {kI16,
-         static_cast<uint32_t>(static_cast<int32_t>(round_div(n_.last_snr_x4, 4))),
+         static_cast<uint32_t>(
+             static_cast<int32_t>(round_div(n_.last_snr_x4, 4))),
          "last_snr", "dB", ""},
         {kU32, n_.radio_setups, "radio_setups", "", ""},
         {kU8, static_cast<uint8_t>(setup_), "radio_setup", "", SETUP},
@@ -199,7 +200,8 @@ void Core::handle_config(uint8_t type, uint8_t seq, const uint8_t* p,
             } else if (c.role != FC_ROLE_RECEIVER) {
                 ack(type, seq, kBadValue, 19);  // a ground station receives
             } else {
-                const bool radio = !same_radio(lora_from(c), lora_from(active_));
+                const bool radio =
+                    !same_radio(lora_from(c), lora_from(active_));
                 active_ = c;
                 if (radio) {
                     apply();
@@ -247,7 +249,8 @@ void Core::ground_command(uint8_t type, uint8_t seq) {
     radio_link::put_u32(p, radio_link::kArmKey);
     radio_link::put_u32(p + 4, ~radio_link::kArmKey);
     p[8] = radio_link::kTargetId;
-    const uint16_t preamble = radio_link::lora_wake_preamble(lora_from(active_));
+    const uint16_t preamble =
+        radio_link::lora_wake_preamble(lora_from(active_));
     for (int i = 0; i < 2; ++i) {
         uint8_t buf[radio_link::kFrameMaxLen];
         size_t n = 0;
