@@ -52,7 +52,7 @@ What is missing:
 |---|---|---|
 | **Date and time** | Fixes the winds. This is the biggest single input. See 2.2. | Winds still vary between soundings and with distance from the station. |
 | **Rail inclination** | Ascent initial condition. | **Rail azimuth (heading) is not known.** Tilt combined with an unknown heading is a ring, not a point. Ask whoever was there: launch crews usually tilt away from the crowd or downwind. If nobody remembers, sample the heading from a distribution weighted toward "away from the flight line" and "into the wind". |
-| **Estimated apogee** | Replaces the rocket and motor we don't have. Run RocketPy with a stand-in airframe, and scale its impulse or drag until it reaches the sampled apogee. | How good the estimate is: altimeter reading ±3 %, or a sim guess ±15–25 %. |
+| **Estimated apogee** | If the simulation file still exists, rerun it with the recorded mass and that day's wind for the ascent. Otherwise run RocketPy with a stand-in airframe, and scale its impulse or drag until it reaches the sampled apogee. | It comes from a pre-flight simulation, not a measurement. As a rule of thumb, sims of amateur rockets miss real apogee by 10–20 %, more often high than low. |
 | **Parachutes and their areas** | `CdS` = Cd × known area, with Cd from the maker's figure or sampled from about 1.3 to 2.2 by canopy type. All canopies open at apogee in the nominal case. | Each canopy's Cd, and whether all of them opened fully. |
 
 Things we also need and have to guess or ask about:
@@ -123,7 +123,7 @@ Each unknown gets a distribution chosen by what we actually know about it. Its s
 
 **How each distribution is chosen.**
 
-1. **Measured value with a tolerance** (altimeter apogee, rail angle read off the launcher): normal, centred on the reading, σ = the instrument's or reader's stated tolerance.
+1. **Measured value with a tolerance** (rail angle read off the launcher, recorded mass): normal, centred on the reading, σ = the instrument's or reader's stated tolerance.
 2. **Known only as a range** (Cd for a canopy type, mass from "between X and Y"): uniform over the range, so no value inside is favoured. Its σ is the range ÷ √12.
 3. **Direction with no information** (rail heading): uniform over 0–360°. If people remember "away from the crowd", narrow it to that half.
 4. **Wind:** the day-of profile plus an error. Its size per altitude band is the disagreement between two independent sources for that day (balloon sounding vs HRRR or ERA5), or the climatology σ if only one source exists. The error is correlated over about 1–2 km of height, because a real forecast error is.
@@ -153,7 +153,7 @@ x_a \approx 2 h \tan\varphi
 | Wind direction | Normal rotation, σ = 15° | Same comparison | ~450 m across the wind |
 | Rail heading | Uniform 0–360° | Nobody recorded it | ~370 m per axis (a ring of radius ~525 m) |
 | Weathercocking | Static margin uniform 1–3 calibers | Typical for stable amateur rockets | ~100–300 m; computed by RocketPy runs |
-| Apogee | Normal; σ = 3 % from an altimeter, 10 % from a sim or a guess | Source of the estimate | ~50 m (altimeter) or ~175 m (sim) |
+| Apogee | Normal, σ = 15 % | Pre-flight simulation, not measured | ~260 m |
 | Canopy Cd | Uniform 1.3–2.2 (σ ≈ 15 %), or maker's figure ±5 % | Canopy type | ~130 m (~45 m with a maker's figure) |
 | Descent mass | Normal, σ = 3 % | Recorded mass, minus propellant if weighed loaded | ~25 m |
 | Rail inclination | Normal, σ = 1° | Reading the launcher angle | ~105 m |
@@ -162,7 +162,7 @@ x_a \approx 2 h \tan\varphi
 
 Combined, these give a landing spread of about 1 km (1σ). The 95 % area is then a region roughly 2.4 km in radius, about 18 km².
 
-**What the example says.** Wind and rail heading make up close to 90 % of the variance. Mass, Cd and apogee matter far less. So pinning down the day-of winds and the rail heading shrinks the search area most.
+**What the example says.** Wind and rail heading make up close to 90 % of the variance. Apogee comes next, at about 260 m, because it is a simulation estimate. Mass and Cd matter far less. So pinning down the day-of winds and the rail heading shrinks the search area most.
 
 **How the simulation measures it.** The script repeats the run once per unknown with only that input varying and the rest at nominal, and reports the landing σ each one produces. That is the same table, computed rather than estimated. It also gives each input's rank correlation with landing position in the full run. If the computed table disagrees with the hand estimate by more than about 2×, that is a bug to find before anyone searches.
 
@@ -170,7 +170,7 @@ Combined, these give a landing spread of about 1 km (1σ). The 95 % area is then
 
 The deliverable is a script, `star-openrocket/tools/lost_rocket.py`, plus a
 YAML input file. Every input is a value with a stated source and spread, for
-example `apogee: {value: 3000, unit: m, sd: 300, source: "Bob's altimeter recollection"}`.
+example `apogee: {value: 3000, unit: m, sd: 450, source: "pre-flight simulation"}`.
 
 It produces:
 
@@ -324,8 +324,9 @@ fetchers are tested against saved fixture files.
 1. Launch site: FAR? If not, where (lat/lon and elevation)?
 2. Rail heading. Does anyone remember it, or are there photos or video of the
    rail?
-3. Where the apogee estimate came from (altimeter, sim, or a guess), and how
-   confident we are in it.
+3. Do we still have the simulation file (.ork or similar) behind the apogee
+   estimate? Rerunning it with the recorded mass and that day's wind gives a
+   better apogee and ascent.
 4. Parachutes: canopy type or maker of each, so Cd can be pinned down.
 5. Rocket mass: was it weighed with or without the motor loaded, and which
    motor (for the propellant mass)?
