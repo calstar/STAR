@@ -465,12 +465,12 @@ fn board_text(f: &Field, v: i64) -> String {
     }
 }
 
-fn ack_of(res: Result<Frame, String>) -> Result<(), String> {
+pub(crate) fn ack_of(res: Result<Frame, String>) -> Result<(), String> {
     p::Ack::unpack(&payload_of(res, msg::ACK)?)?.check()
 }
 
 /// A CONFIG reply is u8 slot, then the blob.
-fn config_from(res: Result<Frame, String>) -> Result<Values, String> {
+pub(crate) fn config_from(res: Result<Frame, String>) -> Result<Values, String> {
     match payload_of(res, msg::CONFIG)?.get(1..) {
         Some(blob) => cfg::unpack(blob),
         None => Err(format!("unexpected reply 0x{:02X}", msg::CONFIG)),

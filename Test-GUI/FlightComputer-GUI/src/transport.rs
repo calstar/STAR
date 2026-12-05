@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::fake_board::{self, FakeBoard};
+use crate::fake_station::{self, FakeStation, SimSky};
 
 pub const SIM_PORT: &str = "sim://flight-computer";
 pub const SIM_LABEL: &str = "Simulated flight computer";
@@ -49,7 +50,14 @@ pub fn list_ports() -> Vec<(String, String)> {
     ports.sort();
     let mut out: Vec<(String, String)> = ports.into_iter().map(|(_, d, s)| (d, s)).collect();
     out.push((SIM_PORT.into(), SIM_LABEL.into()));
+    out.push((fake_station::SIM_YAGI.into(), "Simulated ground station (yagi)".into()));
+    out.push((fake_station::SIM_MONOPOLE.into(), "Simulated ground station (monopole)".into()));
     out
+}
+
+/// Whether `dev` is one of the simulator's ports (shown without a device name).
+pub fn is_sim(dev: &str) -> bool {
+    dev.starts_with("sim://")
 }
 
 pub struct SerialTransport {
@@ -125,5 +133,35 @@ impl Transport for SimTransport {
     }
     fn close(&mut self) {
         self.board.dtr = false;
+    }
+}
+
+/// A simulated Heltec ground station; the pair share one rocket (fake_station.rs).
+pub struct SimStationTransport {
+    pub station: FakeStation,
+}
+
+impl SimStationTransport {
+    pub fn new(sky: std::sync::Arc<std::sync::Mutex<SimSky>>, antenna: fake_station::Antenna, loss: f64) -> Self {
+        Self { station: FakeStation::new(sky, antenna, loss) }
+    }
+}
+
+impl Transport for SimStationTransport {
+    fn open(&mut self) -> io::Result<()> {
+        self.station.dtr = true;
+        Ok(())
+    }
+    fn read(&mut self) -> io::Result<Vec<u8>> {
+        std::thread::sleep(Duration::from_millis(10));
+        self.station.tick();
+        Ok(self.station.host_read())
+    }
+    fn write(&mut self, data: &[u8]) -> io::Result<()> {
+        self.station.host_write(data);
+        Ok(())
+    }
+    fn close(&mut self) {
+        self.station.dtr = false;
     }
 }

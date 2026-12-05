@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use star_fc::backend::flights::FlightPlot;
+use star_fc::backend::ground::Track;
 use star_fc::backend::{Backend, Command, Options, Sink, View};
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tauri_plugin_dialog::DialogExt;
@@ -50,8 +51,14 @@ fn flight_plot(app: tauri::State<App>) -> Option<FlightPlot> {
     app.with(|b| b.flight_plot()).flatten()
 }
 
+#[tauri::command]
+fn ground_track(app: tauri::State<App>) -> Option<Track> {
+    app.with(|b| b.ground_track())
+}
+
 /// Open a native file dialog, then send the backend the command for the path
-/// chosen. `what` is config_import, config_export, flight_csv or flight_folder.
+/// chosen. `what` is config_import, config_export, flight_csv, flight_folder
+/// or radio_log.
 #[tauri::command]
 async fn pick(handle: AppHandle, what: String) -> Result<(), String> {
     let state = handle.state::<App>();
@@ -61,6 +68,14 @@ async fn pick(handle: AppHandle, what: String) -> Result<(), String> {
         "config_import" => dialog.add_filter("JSON", &["json"]).blocking_pick_file(),
         "config_export" => dialog.add_filter("JSON", &["json"]).set_file_name("flight-computer-config.json").blocking_save_file(),
         "flight_csv" => dialog.add_filter("CSV", &["csv"]).set_file_name("flight-data.csv").blocking_save_file(),
+        "radio_log" => {
+            let d = dialog.add_filter("Radio log", &["jsonl"]);
+            match root.filter(|r| r.is_dir()) {
+                Some(r) => d.set_directory(r),
+                None => d,
+            }
+            .blocking_pick_file()
+        }
         "flight_folder" => {
             let d = match root.filter(|r| r.is_dir()) {
                 Some(r) => dialog.set_directory(r),
@@ -76,6 +91,7 @@ async fn pick(handle: AppHandle, what: String) -> Result<(), String> {
         "config_import" => Command::ConfigImport { path },
         "config_export" => Command::ConfigExport { path },
         "flight_csv" => Command::RecordingSave { path },
+        "radio_log" => Command::GroundReplay { path },
         _ => Command::FlightOpenFolder { path },
     };
     state.with(|b| b.send(command));
@@ -110,7 +126,7 @@ fn main() {
             app.manage(App(Mutex::new(Some(Backend::start(opts, sink)))));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![send, view, flight_plot, pick])
+        .invoke_handler(tauri::generate_handler![send, view, flight_plot, ground_track, pick])
         .build(tauri::generate_context!())
         .expect("start the window");
     app.run(|handle, event| {

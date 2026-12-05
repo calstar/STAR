@@ -29,6 +29,7 @@ const ui = {
   readings: [] as Reading[],
   armConfirm: false, // the Ground tab's Arm waits for a second click
   stationText: "", // the Ground tab's typed ground-station position
+  secondPort: "", // the second ground station's port, as picked
   copied: "", // which coordinate was just copied
   selfTestBusy: false,
 };
@@ -119,14 +120,14 @@ function topbar(v: View) {
       ${open ? "Disconnect" : "Connect"}
     </button>
     ${toned(v.state)}
-    ${selfTestButton(v)}
+    ${v.link.station ? nothing : selfTestButton(v)}
     <span class="link-text ${v.link.heartbeat_lost ? "tone-text-bad" : ""}" role="status">${v.link.text}</span>
   </header>`;
 }
 
 function tabs(v: View) {
   return html`<nav class="tabs" role="tablist">
-    ${TABS.filter(([t]) => t !== "ground" || v.ground.show).map(
+    ${TABS.filter(([t]) => (t !== "ground" || v.ground.show) && (t !== "flights" || !v.link.station)).map(
       ([t, name]) =>
         html`<button role="tab" aria-selected=${ui.tab === t ? "true" : "false"} @click=${() => set({ tab: t })}>${name}</button>`,
     )}
@@ -475,6 +476,63 @@ function gpsCard(g: GroundView) {
   );
 }
 
+/** The ground stations: each one's reception, the second station's port, which one arms, the radio log. */
+function stationsCard(g: GroundView, v: View) {
+  const free = v.ports.filter((p) => p.dev !== v.port);
+  const pickPort = ui.secondPort && free.some((p) => p.dev === ui.secondPort) ? ui.secondPort : (free[0]?.dev ?? "");
+  const replaying = g.replay !== null;
+  return card(
+    "Ground stations",
+    html`<div data-testid="stations">
+      ${g.stations.length
+        ? html`<table class="ground-table stations-table">
+            <thead><tr><th>Station</th><th>Heard</th><th>Share</th><th title="Frames no other station heard">Alone</th><th>Signal</th><th>Last</th><th></th></tr></thead>
+            <tbody>${g.stations.map(
+              (s, i) => html`<tr>
+                <td title=${s.port}>${s.name}${s.arms ? html` <span class="chip tone-warn" title="Arm and Un-arm go out on this station">arms</span>` : nothing}</td>
+                <td>${s.heard}</td><td>${s.share}</td>
+                <td>${s.alone}</td>
+                <td>${s.signal}</td>
+                <td class=${s.stale ? "stale" : ""}>${s.last}</td>
+                <td>${!replaying && (s.name === "yagi" || s.name === "monopole")
+                  ? html`<button class="ghost" title="Tell this Heltec which antenna it is on"
+                      @click=${() => send({ cmd: "station_antenna", second: i === 1, antenna: s.name === "yagi" ? 0 : 1 })}>
+                      Set ${s.name === "yagi" ? "monopole" : "yagi"}</button>`
+                  : nothing}</td>
+              </tr>`,
+            )}</tbody>
+          </table>`
+        : html`<p class="muted">No frames yet.</p>`}
+      ${g.merged ? html`<p data-testid="merged">${g.merged}</p>` : nothing}
+      ${replaying
+        ? html`<div class="ground-actions">
+            <span>Replaying ${g.replay}</span>
+            ${[1, 4, 16].map((x) => html`<button class="ghost" @click=${() => send({ cmd: "ground_replay_speed", speed: x })}>${x}x</button>`)}
+            <button @click=${() => send({ cmd: "ground_replay_stop" })}>Stop</button>
+          </div>`
+        : html`<div class="ground-actions">
+            ${g.second.open
+              ? html`<span class="muted">Second station: ${g.second.text}</span>
+                  <button @click=${() => send({ cmd: "station_disconnect" })}>Disconnect it</button>`
+              : html`<label>Second station
+                    <select .value=${pickPort} @change=${(e: Event) => set({ secondPort: (e.target as HTMLSelectElement).value })}>
+                      ${free.map((p) => html`<option value=${p.dev} ?selected=${p.dev === pickPort}>${p.label}</option>`)}
+                    </select>
+                  </label>
+                  <button ?disabled=${!pickPort} @click=${() => send({ cmd: "station_connect", port: pickPort })}>Connect</button>`}
+          </div>`}
+      ${g.second.mismatch.length
+        ? html`<div class="notice-inline tone-text-bad">
+            <p>The stations' radio settings differ, so one of them cannot hear the rocket:</p>
+            <ul>${g.second.mismatch.map((m) => html`<li>${m}</li>`)}</ul>
+            <button @click=${() => send({ cmd: "station_copy_radio" })}>Give the second station the first one's settings</button>
+          </div>`
+        : nothing}
+      ${g.log_file ? html`<p class="muted">Radio log: ${g.log_file}</p>` : nothing}
+    </div>`,
+  );
+}
+
 function groundTab(g: GroundView, v: View) {
   const [said, tone] = g.rocket ?? ["No rocket yet", "neutral"];
   return html`<div class="ground" data-testid="ground">
@@ -496,14 +554,16 @@ function groundTab(g: GroundView, v: View) {
                     Confirm: arm the rocket
                   </button>
                   <button class="ghost" @click=${() => set({ armConfirm: false })}>Cancel</button>`
-              : html`<button class="arm" ?disabled=${g.busy} @click=${() => set({ armConfirm: true })}>Arm</button>`}
-            <button ?disabled=${g.busy} @click=${() => send({ cmd: "ground_unarm" })}>Un-arm</button>
+              : html`<button class="arm" ?disabled=${g.busy || !g.can_arm} @click=${() => set({ armConfirm: true })}>Arm</button>`}
+            <button ?disabled=${g.busy || !g.can_arm} @click=${() => send({ cmd: "ground_unarm" })}>Un-arm</button>
           </div>
+          <p class="muted" data-testid="arm-via">${g.arm_via}</p>
           ${recordingBar(v)}
           ${g.command
             ? html`<p class=${g.busy ? "arm-progress" : "arm-outcome"} data-testid="ground-command">${g.command}</p>`
             : nothing}`,
       )}
+      ${stationsCard(g, v)}
       ${gpsCard(g)}
       ${card(
         "Status report",
@@ -529,8 +589,10 @@ function groundTab(g: GroundView, v: View) {
       ${card(
         "Heard, newest first",
         html`<div class="ground-log"><table class="ground-table">
-          <thead><tr><th>Time</th><th>Frame</th><th>Seq</th><th>Signal</th><th></th></tr></thead>
-          <tbody>${g.log.map((r) => html`<tr><td>${r.t}</td><td>${r.kind}</td><td>${r.seq}</td><td>${r.rssi}</td><td>${r.summary}</td></tr>`)}</tbody>
+          <thead><tr><th>Time</th><th>Heard by</th><th>Frame</th><th>Seq</th><th>Signal</th><th></th></tr></thead>
+          <tbody>${g.log.map(
+            (r) => html`<tr><td>${r.t}</td><td>${r.station}</td><td>${r.kind}</td><td>${r.seq}</td><td>${r.rssi}</td><td>${r.summary}</td></tr>`,
+          )}</tbody>
         </table></div>`,
       )}
     </div>
@@ -563,6 +625,9 @@ function flightsTab(f: FlightsView) {
       <button ?disabled=${!sel?.downloaded} @click=${() => sel && send({ cmd: "flight_reveal", session: sel.session })}>Show in folder</button>
       <span class="spacer"></span>
       <button class="ghost" @click=${() => pick("flight_folder")}>Open a downloaded flight…</button>
+      <button class="ghost" title="Play a ground station's radio log back through the Ground tab" @click=${() => (pick("radio_log"), set({ tab: "ground" }))}>
+        Replay a radio log…
+      </button>
       <button
         title="Writes 16 KB to the card's spare area below the log, reads it back and compares. Flights are not touched."
         ?disabled=${!f.can_check}

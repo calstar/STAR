@@ -6,6 +6,7 @@ pub mod backend;
 pub mod config;
 pub mod emmc;
 pub mod fake_board;
+pub mod fake_station;
 pub mod link;
 pub mod lora;
 pub mod protocol;

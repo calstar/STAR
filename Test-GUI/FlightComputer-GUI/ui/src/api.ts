@@ -2,7 +2,7 @@
 // browser tests it is a WebSocket to the test harness (examples/serve.rs),
 // which runs the same backend. Same calls, same events, either way.
 
-import type { Batch, Command, FlightPlot, Pick, View } from "./types";
+import type { Batch, Command, FlightPlot, Pick, Track, View } from "./types";
 
 export interface Listener {
   view(v: View): void;
@@ -13,6 +13,7 @@ export interface Api {
   send(c: Command): Promise<void>;
   view(): Promise<View | null>;
   flightPlot(): Promise<FlightPlot | null>;
+  groundTrack(): Promise<Track | null>;
   pick(what: Pick): Promise<void>;
   listen(l: Listener): Promise<void>;
 }
@@ -24,6 +25,7 @@ async function tauri(): Promise<Api> {
     send: (command) => invoke("send", { command }),
     view: () => invoke("view"),
     flightPlot: () => invoke("flight_plot"),
+    groundTrack: () => invoke("ground_track"),
     pick: (what) => invoke("pick", { what }),
     listen: async (l) => {
       await listen<View>("view", (e) => l.view(e.payload));
@@ -64,6 +66,7 @@ function websocket(url: string): Api {
     send: (command) => call("send", { command }),
     view: () => call("view"),
     flightPlot: () => call("flight_plot"),
+    groundTrack: () => call("ground_track"),
     pick: (what) => call("pick", { what }),
     listen: async (l) => {
       listener = l;

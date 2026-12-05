@@ -600,9 +600,20 @@ main {
 .selftest li.failed,
 .rocket-facts .stale,
 .gps-head .stale,
-.gps-station .stale {
+.gps-station .stale,
+[data-testid="stations"] .stale {
   color: var(--bad);
   font-weight: 600;
+}
+/* The stations' radio settings differ: says what, with the fix next to it. */
+.notice-inline {
+  border: 1px solid var(--bad);
+  padding: 8px 12px;
+  margin: 8px 0;
+}
+.notice-inline ul {
+  margin: 4px 0 8px;
+  padding-left: 18px;
 }
 .log {
   font: 12px/1.5 var(--mono);
@@ -1290,3 +1301,13 @@ button.small {
 .recording.rec-recording { border-color: #d33; }
 .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #d33; animation: rec-blink 1s steps(2) infinite; }
 @keyframes rec-blink { 50% { opacity: 0.2; } }
+
+/* The ground stations' table fits its card: signal and time wrap, not the row. */
+.stations-table td,
+.stations-table th {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+.stations-table button {
+  white-space: nowrap;
+}

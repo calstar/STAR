@@ -12,18 +12,25 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::format::{label_tone, Tone};
+use super::stations::{self, Link, Merge, StationView};
 use super::{live, Purpose, Shared};
+use crate::link::Client;
 use crate::protocol::{self as p, msg, state, Frame};
 use crate::radio::{self, frame_type as ft, Heartbeat, RadioRx, Status, Telemetry};
 use crate::records::{self as rec, REC_BARO, REC_HIGHG, REC_IMU};
 
 const LOG_ROWS: usize = 300;
+/// The Ground tab's sketch draws the newest this many fixes; the map gets all
+/// of them ([`GroundState::track`]).
+const SKETCH_POINTS: usize = 600;
 /// "Last heard" turns red after this. A pad operator should not trust a
 /// rocket that has been quiet that long.
 const STALE: Duration = Duration::from_secs(15);
 /// After a command is sent, how long the rocket has to show the new state.
 const CONFIRM: Duration = Duration::from_secs(3);
 pub const MAX_TRIES: u32 = 6;
+/// A Heltec monopole station's answer to RADIO_ARM / RADIO_UNARM.
+pub const NOT_THE_ARMING_STATION: u8 = 0xFE;
 const SEND_TIMEOUT: Duration = Duration::from_secs(10); // two ~1.2 s frames
 
 const CHIPS: [(&str, Option<u8>, &str); 8] = [
@@ -40,6 +47,8 @@ const CHIPS: [(&str, Option<u8>, &str); 8] = [
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct LogRow {
     pub t: String,
+    /// The station that heard it first.
+    pub station: String,
     pub kind: String,
     pub seq: u16,
     pub rssi: String,
@@ -85,14 +94,60 @@ pub struct GroundView {
     pub place: String,
     /// Distance and height from the first fix after arming.
     pub where_note: String,
-    /// East, north metres from that first fix. The window draws them.
+    /// East, north metres from that first fix, the newest SKETCH_POINTS.
+    /// The window draws them.
     pub track: Vec<[f64; 2]>,
+    /// Changes whenever the full track does: the map fetches it then.
+    pub track_rev: u64,
+    /// Each station's reception (one row per connected or heard station).
+    pub stations: Vec<StationView>,
+    /// "412 frames from the rocket, 9 lost by every station (2.1 %)".
+    pub merged: String,
+    /// The second station's port, its state, and radio settings that differ.
+    pub second: SecondView,
+    /// Where Arm / Un-arm go out, or why they cannot.
+    pub arm_via: String,
+    pub can_arm: bool,
+    /// The radio log being written ("Radio 2026-12-05 181500.jsonl, 812 frames").
+    pub log_file: String,
+    /// Playing a radio log back: its name and progress.
+    pub replay: Option<String>,
     /// Fix quality, motion, tilt and where the rocket is from the ground station.
     pub gps: GpsView,
     pub log: Vec<LogRow>,
     /// A command in progress, or how the last one ended.
     pub command: String,
     pub busy: bool,
+}
+
+/// The second station's link, for the Ground tab's station card.
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+pub struct SecondView {
+    pub open: bool,
+    pub ready: bool,
+    pub port: String,
+    pub text: String,
+    /// Its radio settings that differ from the first station's.
+    pub mismatch: Vec<String>,
+}
+
+/// One fix of the rocket, for the map and the 3D view.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+pub struct TrackPoint {
+    /// Seconds since the first fix of this track.
+    pub t: f64,
+    pub lat: f64,
+    pub lon: f64,
+    /// Above mean sea level, m.
+    pub alt: f64,
+    pub state: u8,
+}
+
+/// Every fix since the rocket armed (or since the first heard, before that).
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+pub struct Track {
+    pub rev: u64,
+    pub points: Vec<TrackPoint>,
 }
 
 /// The GPS card. Direction comes from two places, each with limits:
@@ -183,6 +238,9 @@ pub struct GroundState {
     place: String,
     where_note: String,
     track: Vec<[f64; 2]>,
+    path: Vec<TrackPoint>,
+    path_t0: Option<Instant>,
+    track_rev: u64,
     fixes: VecDeque<Fix>,
     /// Accelerometer axis (0..2) that carried gravity on the pad: the long axis.
     nose_axis: Option<usize>,
@@ -193,6 +251,7 @@ pub struct GroundState {
     log: VecDeque<LogRow>,
     command: Option<Command>,
     outcome: String,
+    pub merge: Merge,
 }
 
 impl GroundState {
@@ -230,8 +289,13 @@ impl GroundState {
         self.station_error.clear();
     }
 
-    pub fn on_radio(&mut self, sh: &Shared, live: &mut live::LiveState, rx: RadioRx) {
+    /// A frame `station` heard on `link`. The first copy is the rocket's; a
+    /// copy the other station already delivered only counts toward its share.
+    pub fn on_radio(&mut self, sh: &Shared, live: &mut live::LiveState, link: Link, station: &str, rx: RadioRx) {
         let now = Instant::now();
+        if !self.merge.first(now, link, station, &rx) {
+            return;
+        }
         let t0 = *self.t0.get_or_insert(now);
         self.heard_at = Some(now);
         self.signal = Some((rx.rssi_dbm, rx.snr_db));
@@ -279,6 +343,7 @@ impl GroundState {
         };
         self.log.push_front(LogRow {
             t: format!("{:.1} s", now.duration_since(t0).as_secs_f64()),
+            station: station.to_string(),
             kind,
             seq: rx.seq,
             rssi: format!("{:.0} dBm / {:.1} dB", rx.rssi_dbm, rx.snr_db),
@@ -287,42 +352,63 @@ impl GroundState {
         self.log.truncate(LOG_ROWS);
     }
 
+    pub fn track_rev(&self) -> u64 {
+        self.track_rev
+    }
+
+    /// Every fix of this flight, for the map.
+    pub fn track(&self) -> Track {
+        Track { rev: self.track_rev, points: self.path.clone() }
+    }
+
     /// The rocket's state as last heard over the radio.
     pub fn rocket_state(&self) -> Option<u8> {
         self.rocket
     }
 
     /// Arm (true) or Un-arm: send, then again until the rocket shows it.
-    pub fn command(&mut self, sh: &mut Shared, arm: bool) {
+    /// `client` is the station that arms (the yagi's link).
+    pub fn command(&mut self, client: &mut Client<Purpose>, arm: bool) {
         if self.command.is_some() {
             return;
         }
         self.command = Some(Command { want: if arm { Want::Armed } else { Want::Idle }, tries: 0, sent_at: None });
-        self.send(sh);
+        self.send(client);
     }
 
-    fn send(&mut self, sh: &mut Shared) {
+    fn send(&mut self, client: &mut Client<Purpose>) {
         let Some(c) = &mut self.command else { return };
         c.tries += 1;
         c.sent_at = None;
         let ty = if c.want == Want::Armed { msg::RADIO_ARM } else { msg::RADIO_UNARM };
-        sh.client.request_with_timeout(ty, &[], Purpose::Ground, SEND_TIMEOUT);
+        client.request_with_timeout(ty, &[], Purpose::Ground, SEND_TIMEOUT);
     }
 
-    pub fn on_reply(&mut self, sh: &mut Shared, res: Result<Frame, String>) {
+    /// A command in progress (its replies and retries go to the arming link).
+    pub fn busy(&self) -> bool {
+        self.command.is_some()
+    }
+
+    pub fn on_reply(&mut self, client: &mut Client<Purpose>, res: Result<Frame, String>) {
         let Some(c) = &mut self.command else { return };
-        let ok = res.as_ref().is_ok_and(|fr| fr.ty == msg::ACK && p::Ack::unpack(&fr.payload).is_ok_and(|a| a.result == 0));
-        if ok {
+        let ack = res.as_ref().ok().filter(|fr| fr.ty == msg::ACK).and_then(|fr| p::Ack::unpack(&fr.payload).ok());
+        if ack.as_ref().is_some_and(|a| a.result == NOT_THE_ARMING_STATION) {
+            return self.finish(
+                "Not sent: this station is the monopole, and only the yagi sends Arm and Un-arm. Set the yagi station's antenna, or connect it."
+                    .into(),
+            );
+        }
+        if ack.as_ref().is_some_and(|a| a.result == 0) {
             c.sent_at = Some(Instant::now());
         } else if c.tries < MAX_TRIES {
-            self.send(sh); // the receiver could not send: again
+            self.send(client); // the receiver could not send: again
         } else {
             self.finish(format!("The receiver could not send: {}", res.map(|_| "radio error".to_string()).unwrap_or_else(|e| e)));
         }
     }
 
     /// Each tick: done once the rocket shows it; send again after CONFIRM.
-    pub fn tick(&mut self, sh: &mut Shared) {
+    pub fn tick(&mut self, client: &mut Client<Purpose>) {
         let Some(c) = &self.command else { return };
         let (want, tries) = (c.want, c.tries);
         let done = match want {
@@ -337,7 +423,7 @@ impl GroundState {
             if tries >= MAX_TRIES {
                 return self.finish(format!("Not {}: the rocket did not show it after {tries} tries", what.to_lowercase()));
             }
-            self.send(sh);
+            self.send(client);
         }
     }
 
@@ -366,7 +452,9 @@ impl GroundState {
         }
         v.place = if self.place.is_empty() { "No GPS fix yet".into() } else { self.place.clone() };
         v.where_note = self.where_note.clone();
-        v.track = self.track.clone();
+        v.track = self.track[self.track.len().saturating_sub(SKETCH_POINTS)..].to_vec();
+        v.track_rev = self.track_rev;
+        v.merged = stations::merged_text(&self.merge);
         v.gps = self.gps_view();
         v.telemetry = self.telemetry.as_ref().map_or_else(String::new, |t| {
             format!(
@@ -408,6 +496,9 @@ impl GroundState {
             self.pad = None;
             self.track.clear();
             self.fixes.clear();
+            self.path.clear();
+            self.path_t0 = None;
+            self.track_rev += 1;
         }
         if t.fix_type >= 2 && t.fresh & radio::FRESH_GNSS != 0 {
             self.fixes.push_back(Fix { at: now, lat_e7: t.lat_e7, lon_e7: t.lon_e7, hmsl_mm: t.hmsl_mm });
@@ -429,8 +520,16 @@ impl GroundState {
         let (lat0, lon0) = self.pad.unwrap();
         let (east, north) = en_meters(lat0, lon0, here.0, here.1);
         self.track.push([east, north]);
-        if self.track.len() > 60 {
-            self.track.remove(0);
+        if t.fresh & radio::FRESH_GNSS != 0 {
+            let t_s = now.duration_since(*self.path_t0.get_or_insert(now)).as_secs_f64();
+            self.path.push(TrackPoint {
+                t: t_s,
+                lat: t.lat_e7 as f64 / 1e7,
+                lon: t.lon_e7 as f64 / 1e7,
+                alt: t.hmsl_mm as f64 / 1000.0,
+                state: t.state,
+            });
+            self.track_rev += 1;
         }
         let dist = (east * east + north * north).sqrt();
         let height = t.hmsl_mm as f64 / 1000.0;

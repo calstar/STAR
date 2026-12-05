@@ -34,6 +34,7 @@ fn reply(b: &Backend, method: &str, args: &Value) -> Result<Value, String> {
         }
         "view" => Ok(serde_json::to_value(b.view()).unwrap()),
         "flight_plot" => Ok(serde_json::to_value(b.flight_plot()).unwrap()),
+        "ground_track" => Ok(serde_json::to_value(b.ground_track()).unwrap()),
         "pick" => Err("no file dialogs in the test harness".into()),
         other => Err(format!("unknown method {other}")),
     }
@@ -86,14 +87,19 @@ fn session(mut stream: TcpStream) {
 
 fn main() {
     let mut port = 5179u16;
+    // ::1 by default (playwright.config.ts says why); --host 127.0.0.1 where
+    // there is no IPv6 (some containers).
+    let mut host = "::1".to_string();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        if a == "--port" {
-            port = args.next().and_then(|p| p.parse().ok()).expect("--port N");
+        match a.as_str() {
+            "--port" => port = args.next().and_then(|p| p.parse().ok()).expect("--port N"),
+            "--host" => host = args.next().expect("--host ADDRESS"),
+            _ => {}
         }
     }
-    let listener = TcpListener::bind(("::1", port)).expect("bind");
-    println!("backend on ws://[::1]:{port}");
+    let listener = TcpListener::bind((host.as_str(), port)).expect("bind");
+    println!("backend on ws://{host}:{port}");
     for stream in listener.incoming().flatten() {
         std::thread::spawn(move || session(stream));
     }

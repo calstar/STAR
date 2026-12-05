@@ -85,7 +85,9 @@ test("config: save to flash", async ({ page }) => {
   await tab(page, "Config");
   const sf = page.getByLabel("Spreading factor", { exact: true });
   await expect(sf).toBeEnabled();
-  await sf.selectOption({ label: "SF10" });
+  // SF8: at the default 500 kHz and 100 ms telemetry interval, SF10's frame
+  // (~165 ms) would not fit and Save would be refused.
+  await sf.selectOption({ label: "SF8" });
   const freq = page.getByLabel("Frequency", { exact: true });
   await freq.fill("903.5");
   await expect(page.locator("tr", { has: freq })).toHaveClass(/differs/);
@@ -174,4 +176,30 @@ test("a reconnect starts the charts afresh", async ({ page }) => {
   const xs = await x();
   expect(xs[0]).toBeLessThan(1.5); // the new link's own seconds, not the old ones
   expect(xs.every((t, i) => i === 0 || t > xs[i - 1])).toBe(true);
+});
+
+test("two ground stations: merged, the yagi arms, no Flights tab", async ({ page }) => {
+  await page.goto("/?ws=5179");
+  await page.getByLabel("Port").selectOption("sim://ground-monopole");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("status")).toContainText("heltec monopole");
+  await expect(page.getByRole("tab", { name: "Flights" })).toHaveCount(0);
+  await tab(page, "Ground");
+  const stations = page.getByTestId("stations");
+  // Alone, the monopole cannot arm.
+  await expect(page.getByTestId("arm-via")).toContainText("No yagi station");
+  await expect(page.getByRole("button", { name: "Arm", exact: true })).toBeDisabled();
+
+  await stations.getByLabel("Second station").selectOption("sim://ground-yagi");
+  await stations.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByTestId("arm-via")).toHaveText("Arm and Un-arm go out on the yagi station");
+  await expect(stations.locator("tbody tr")).toHaveCount(2);
+  await expect(stations.locator("tbody tr td:first-child", { hasText: /^yagi/ })).toContainText("arms");
+  await expect(stations.locator("tbody tr td:first-child", { hasText: /^monopole/ })).not.toContainText("arms");
+  await expect(page.getByTestId("merged")).toContainText("frames from the rocket");
+
+  await page.getByRole("button", { name: "Arm", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm: arm the rocket" }).click();
+  await expect(page.getByTestId("ground-command")).toContainText("Armed (the rocket confirmed it)");
+  await expect(page.locator(".ground-log tbody tr").first()).toContainText("Telemetry");
 });

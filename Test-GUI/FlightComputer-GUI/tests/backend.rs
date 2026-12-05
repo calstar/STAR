@@ -14,6 +14,7 @@ use star_fc::backend::format::Tone;
 use star_fc::backend::live::PLOT_ACCEL;
 use star_fc::backend::{Backend, Command, Options, Sink, View};
 use star_fc::fake_board::{monotonic, FakeBoard};
+use star_fc::fake_station::{SIM_MONOPOLE, SIM_YAGI};
 
 #[derive(Default)]
 struct Collect {
@@ -38,6 +39,21 @@ struct Rig {
 }
 
 impl Rig {
+    /// Connected to `port` (a simulated ground station) instead of the board.
+    fn on(port: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = Arc::new(Collect::default());
+        let b = Backend::start(
+            Options { sim_flash: dir.path().join("flash.bin"), flights_root: dir.path().join("flights"), connect_sim: false },
+            sink.clone(),
+        );
+        b.send(Command::SelectPort { port: port.into() });
+        b.send(Command::Connect);
+        let r = Self { b, sink, dir };
+        assert!(r.wait(10.0, |v| v.link.ready && v.ground.show), "{:?}", r.b.view().link);
+        r
+    }
+
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let sink = Arc::new(Collect::default());
@@ -295,4 +311,58 @@ fn a_sensor_turned_back_on_resumes_after_a_gap() {
     assert!(i >= before && i > 0, "the break is after what came before the gap");
     let t = |j: usize| pts[j]["t"].as_f64().unwrap();
     assert!(t(i - 1) < t(i) && t(i) < t(i + 1), "the break sits inside the gap");
+}
+
+#[test]
+fn two_stations_heard_as_one_and_only_the_yagi_arms() {
+    let r = Rig::on(SIM_MONOPOLE);
+    let v = r.b.view();
+    assert!(v.link.station, "a Heltec: the window hides the Flights tab");
+    assert!(!v.ground.can_arm && v.ground.arm_via.contains("No yagi"), "{}", v.ground.arm_via);
+
+    r.send(Command::StationConnect { port: SIM_YAGI.into() });
+    assert!(r.wait(5.0, |v| v.ground.second.ready && v.ground.can_arm), "{:?}", r.b.view().ground.second);
+    assert_eq!(r.b.view().ground.arm_via, "Arm and Un-arm go out on the yagi station");
+    assert!(r.b.view().ground.second.mismatch.is_empty(), "both on the defaults");
+    assert!(r.wait(8.0, |v| v.ground.stations.len() == 2 && !v.ground.merged.is_empty()));
+
+    // The monopole is the first link; Arm goes out on the second.
+    r.send(Command::GroundArm);
+    assert!(r.wait(15.0, |v| v.ground.command.starts_with("Armed")), "{}", r.b.view().ground.command);
+    // 5 s on the pad, then it flies: the map's track grows and climbs.
+    assert!(r.wait(20.0, |_| r.b.ground_track().points.iter().any(|p| p.alt > 610.0 + 500.0)), "{} fixes", r.b.ground_track().points.len());
+    let track = r.b.ground_track();
+    assert!(track.points.windows(2).all(|w| w[0].t <= w[1].t));
+
+    let g = r.b.view().ground;
+    let (mono, yagi) = (&g.stations[0], &g.stations[1]);
+    assert_eq!((mono.name.as_str(), yagi.name.as_str()), ("monopole", "yagi"));
+    assert!(yagi.arms && !mono.arms);
+    let heard = |s: &str| s.parse::<u64>().unwrap();
+    let unique: u64 = g.merged.split(' ').next().unwrap().parse().unwrap();
+    assert!(unique > heard(&yagi.heard) && unique > heard(&mono.heard), "the merge fills each station's gaps: {}", g.merged);
+    assert!(unique < heard(&yagi.heard) + heard(&mono.heard), "a frame both heard counts once");
+    assert!(g.log.iter().any(|l| l.station == "monopole") && g.log.iter().any(|l| l.station == "yagi"));
+    let mut seqs: Vec<u16> = g.log.iter().map(|l| l.seq).collect();
+    let n = seqs.len();
+    seqs.sort();
+    seqs.dedup();
+    assert_eq!(seqs.len(), n, "each frame is handled once, whichever station heard it first");
+
+    // Every copy is on disk; played back, the merge comes out the same.
+    let log_name = g.log_file.split(',').next().unwrap().to_string();
+    let path = r.dir.path().join("flights").join(&log_name);
+    r.send(Command::Disconnect);
+    assert!(r.wait(5.0, |v| !v.link.open));
+    let lines = std::fs::read_to_string(&path).unwrap().lines().count() as u64;
+    let copies = heard(&yagi.heard) + heard(&mono.heard);
+    assert!(lines >= copies, "{lines} lines, {copies} copies counted");
+    r.send(Command::GroundReplay { path: path.clone() });
+    r.send(Command::GroundReplaySpeed { speed: 64.0 });
+    assert!(r.wait(10.0, |v| v.ground.replay.as_ref().is_some_and(|t| t.ends_with("(done)"))), "{:?}", r.b.view().ground.replay);
+    let replayed = r.b.view().ground;
+    let unique_again: u64 = replayed.merged.split(' ').next().unwrap().parse().unwrap();
+    assert!(unique_again >= unique, "{} vs {}", replayed.merged, g.merged);
+    assert!(!replayed.can_arm && replayed.stations.iter().all(|s| s.port == "replay"));
+    assert!(r.b.ground_track().points.len() >= track.points.len());
 }

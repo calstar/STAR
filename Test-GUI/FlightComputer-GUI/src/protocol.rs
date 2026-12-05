@@ -113,6 +113,7 @@ pub mod msg {
     pub const RADIO_RX: u8 = 0xB2; // receiver: one radio frame heard (radio.rs)
     pub const RADIO_ARM: u8 = 0x40; // receiver -> ACK after sending the Arm pair
     pub const RADIO_UNARM: u8 = 0x41; // receiver -> ACK after sending Un-arm twice
+    pub const STATION_SET: u8 = 0x50; // Heltec ground station: u8 antenna (0 monopole, 1 yagi) -> ACK
 }
 
 pub mod result {
