@@ -208,6 +208,7 @@ fn config_save_survives_reboot() {
     let r = Rig::new();
     assert!(r.wait(10.0, |v| v.config.can_write));
     r.send(Command::ConfigEdit { key: "radio_sf".into(), text: "10".into() });
+    r.send(Command::ConfigEdit { key: "hb_flight_ms".into(), text: "500".into() }); // SF10/500 kHz: 216 ms a frame
     r.send(Command::ConfigEdit { key: "imu_accel_fs_g".into(), text: "8".into() });
     r.send(Command::ConfigEdit { key: "radio_freq_hz".into(), text: "903.5".into() });
     assert!(r.wait(5.0, |_| r.field("radio_sf").differs));
@@ -226,11 +227,11 @@ fn config_save_survives_reboot() {
 fn bad_value_is_refused_here() {
     let r = Rig::new();
     assert!(r.wait(10.0, |v| v.config.can_write));
-    // An SF12 heartbeat takes far longer than 100 ms on air.
+    // An SF12 telemetry frame takes far longer than 100 ms on air.
     r.send(Command::ConfigEdit { key: "radio_sf".into(), text: "12".into() });
     r.send(Command::ConfigEdit { key: "hb_flight_ms".into(), text: "100".into() });
     assert!(r.wait(5.0, |v| !v.config.can_write));
-    assert!(r.b.view().config.issues.iter().any(|i| i.contains("longer than")));
+    assert!(r.b.view().config.issues.iter().any(|i| i.starts_with("Telemetry interval")), "{:?}", r.b.view().config.issues);
     // A window that sends Apply anyway (stale, or skipped the greyed button)
     // gets a notice; nothing reaches the board.
     r.send(Command::ConfigApply);

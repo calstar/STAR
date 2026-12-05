@@ -3,7 +3,7 @@
 
 /*
  * The radio payloads the rocket sends besides the 7-byte heartbeat
- * (src/radio/frame.h): Status (0x03) in Idle and Telemetry (0x20) once armed.
+ * (src/radio/frame.h): Status (0x03) in Idle and Telemetry (0x21) once armed.
  * Little-endian, fixed length. No I/O: the ground station and the laptop
  * tests unpack with the same code.
  */
@@ -21,7 +21,7 @@ extern "C" {
 #define STATUS_ADC_COUNT 7  /* board_adc.h order */
 #define STATUS_CHIP_COUNT 8 /* self_test_devices.h order */
 #define STATUS_REPORT_LEN 45
-#define TELEMETRY_LEN 57
+#define TELEMETRY_LEN 44
 
 #define STATUS_ON_USB 0x01U /* flags: the TPS2121 runs the board from USB */
 
@@ -48,6 +48,26 @@ typedef struct {
 #define TELEMETRY_BARO 0x04U
 #define TELEMETRY_GNSS 0x08U
 
+/*
+ * Telemetry (0x21, 44 B), packed for airtime: one frame timestamp instead of
+ * one per record, and the GNSS fix at the resolution its own accuracy allows.
+ *
+ *   0  u8   state                     flight_state_t
+ *   1  u32  uptime_ms
+ *   5  u8   fresh | fix_type << 4     TELEMETRY_* bits; u-blox fix type 0..15
+ *   6  i16  accel[3]                  ISM330DHCX raw (records.h)
+ *  12  i16  gyro[3]                   ISM330DHCX raw
+ *  18  i8   highg[3]                  H3LIS100DL raw
+ *  21  u24  pressure_pa               MS5611, compensated
+ *  24  i32  lat_e7, lon_e7            1e-7 deg
+ *  32  i24  hmsl_dm                   height above MSL, 0.1 m
+ *  35  i16  vel_n, vel_e, vel_d       0.1 m/s (+-3276 m/s)
+ *  41  u8   hacc, vacc                0.5 m, 255 = 127.5 m or worse
+ *  43  u8   num_sv
+ *
+ * telemetry_t holds full-resolution inputs; telemetry_unpack gives back what
+ * the frame carried (sensor timestamps and temperatures are not sent: 0).
+ */
 typedef struct {
     uint8_t state;
     uint32_t uptime_ms;
@@ -56,6 +76,8 @@ typedef struct {
     rec_highg_t highg;
     rec_baro_t baro;
     int32_t lat_e7, lon_e7, hmsl_mm;
+    int32_t vel_ned_mms[3];
+    uint32_t hacc_mm, vacc_mm;
     uint8_t fix_type, num_sv;
 } telemetry_t;
 

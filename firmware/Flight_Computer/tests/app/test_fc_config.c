@@ -46,6 +46,34 @@ static void test_check_names_the_first_bad_field(void) {
     CHECK(fc_config_check(&c) == 2);
 }
 
+static void test_telemetry_rate_fits_the_modulation(void) {
+    fc_config_t c = fc_config_defaults();
+    CHECK(c.radio_sf == 7 && c.radio_bw_hz == 500000 && c.hb_flight_ms == 100);
+    /* Independent: SX1262 DS 6.1.4 by hand, 51 B at SF7/500 kHz, CR 4/5,
+     * 8 symbols: (12.25 + 8 + 16 x 5) x 256 us. And the C++ helper's
+     * tested values (test_sx1262_setup): SF9/125 kHz, 14 B. */
+    CHECK(fc_config_time_on_air_us(&c, 51) == 25664);
+    fc_config_t sf9 = c;
+    sf9.radio_sf = 9;
+    sf9.radio_bw_hz = 125000;
+    CHECK(fc_config_time_on_air_us(&sf9, 14) == 164864);
+    sf9.radio_sf = 12; /* LDRO on */
+    CHECK(fc_config_time_on_air_us(&sf9, 10) == 991232);
+
+    CHECK(fc_config_check(&c) == 0);
+    c.hb_flight_ms = 50; /* 26 ms of 50: 51 % */
+    CHECK(fc_config_check(&c) == 0);
+    c.hb_flight_ms = 49; /* under the floor */
+    CHECK(fc_config_check(&c) == 10);
+    c = fc_config_defaults();
+    c.radio_sf = 9;
+    c.radio_bw_hz = 125000; /* 329 ms a frame */
+    c.hb_flight_ms = 411;   /* 80.0 %: allowed */
+    CHECK(fc_config_check(&c) == 0);
+    c.hb_flight_ms = 410; /* 80.2 %: refused, named as the interval */
+    CHECK(fc_config_check(&c) == 10);
+}
+
 static void test_newest_record_wins_and_torn_slots_are_skipped(void) {
     static uint8_t sector[8 * FC_CONFIG_RECORD];
     fc_config_t a = fc_config_defaults(), b = a, got;
@@ -111,6 +139,7 @@ int main(void) {
     test_sensor_registers_from_the_settings();
     test_defaults_are_allowed_and_round_trip();
     test_check_names_the_first_bad_field();
+    test_telemetry_rate_fits_the_modulation();
     test_newest_record_wins_and_torn_slots_are_skipped();
     test_unreadable_slot_is_skipped();
     printf("test_fc_config: ok\n");

@@ -154,6 +154,34 @@ static void test_frequency_word_and_time_on_air(void) {
     TEST_ASSERT_EQUAL_UINT32(991232, lora_time_on_air_us(sf12, 10));
 }
 
+// The Arm preamble at every SF/BW the config allows: spans a whole sniff
+// period (33 + 1000 ms) and ends before the header timeout (1066 ms).
+static void test_wake_preamble_spans_a_sniff_at_every_setting(void) {
+    LoraConfig c = kDefaultLora;
+    c.sf = 9;
+    c.bw = 0x04;
+    TEST_ASSERT_EQUAL_UINT16(260, lora_wake_preamble(c));  // bench-tested
+    c.sf = 7;
+    c.bw = 0x06;
+    TEST_ASSERT_EQUAL_UINT16(4160, lora_wake_preamble(c));
+    const uint8_t bws[] = {0x04, 0x05, 0x06};
+    for (uint8_t sf = 7; sf <= 12; ++sf) {
+        for (uint8_t bw : bws) {
+            c.sf = sf;
+            c.bw = bw;
+            const uint32_t bw_hz = bw == 0x04   ? 125000
+                                   : bw == 0x05 ? 250000
+                                                : 500000;
+            const double ms =
+                lora_wake_preamble(c) * (double)(1u << sf) / bw_hz * 1000.0;
+            TEST_ASSERT_TRUE_MESSAGE(ms >= 1033.0,
+                                     "preamble shorter than a sniff");
+            TEST_ASSERT_TRUE_MESSAGE(ms <= 1066.0,
+                                     "preamble past the header wait");
+        }
+    }
+}
+
 static void test_configure_follows_the_datasheet_order(void) {
     Sx1262Setup radio(chip, control, kDefaultLora);
     TEST_ASSERT_EQUAL(SetupStep::Ok, radio.configure());
@@ -415,6 +443,7 @@ static void test_start_continuous_after_duty_cycle(void) {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_frequency_word_and_time_on_air);
+    RUN_TEST(test_wake_preamble_spans_a_sniff_at_every_setting);
     RUN_TEST(test_configure_follows_the_datasheet_order);
     RUN_TEST(test_configure_names_the_failing_step);
     RUN_TEST(test_send_waits_for_tx_done_and_returns_to_rx);

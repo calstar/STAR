@@ -70,6 +70,10 @@ uint32_t sx1262_frequency_word(uint32_t freq_hz) {
                                  32000000u);
 }
 
+uint16_t lora_wake_preamble(const LoraConfig& cfg) {
+    return static_cast<uint16_t>(1065000u / symbol_us(cfg));
+}
+
 uint32_t lora_time_on_air_us(const LoraConfig& cfg, uint8_t payload_len) {
     const int sf = cfg.sf;
     const uint32_t tsym_us = symbol_us(cfg);

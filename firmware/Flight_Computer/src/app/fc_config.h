@@ -33,7 +33,8 @@ typedef struct {
     uint16_t radio_sync_word;
     uint16_t hb_self_test_ms; /* stored only: self-test sends nothing yet */
     uint16_t hb_idle_ms;
-    uint16_t hb_flight_ms; /* telemetry period once armed, >= 500 ms */
+    uint16_t hb_flight_ms; /* telemetry period once armed, >= 50 ms, and
+                            * the frame <= 80 % of it on air */
     uint16_t gnss_rate_ms;
     uint8_t gnss_dyn_model;
     uint8_t gnss_constellations;
@@ -53,6 +54,9 @@ fc_config_t fc_config_defaults(void);
 /* 0 if every field is one the firmware can run, else the first bad field's
  * id (1..19, PROTOCOL.md order). */
 uint8_t fc_config_check(const fc_config_t* c);
+
+/* LoRa time on air of a `payload`-byte packet at c's modulation, us. */
+uint32_t fc_config_time_on_air_us(const fc_config_t* c, uint8_t payload);
 
 void fc_config_pack(const fc_config_t* c, uint8_t out[FC_CONFIG_SIZE]);
 /* Same settings. Never memcmp the struct: its padding bytes are garbage. */

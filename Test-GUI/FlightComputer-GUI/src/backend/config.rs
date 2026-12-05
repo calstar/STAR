@@ -27,8 +27,19 @@ const SAVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const FREQ_KEY: &str = "radio_freq_hz";
 const MASK_KEY: &str = "gnss_constellations";
 const MODULATION: [&str; 3] = ["radio_sf", "radio_bw_hz", "radio_cr"];
-/// The heartbeat interval fields, and how the duty lines name them.
-const HEARTBEATS: [(&str, &str); 3] = [("hb_self_test_ms", "self-test"), ("hb_idle_ms", "idle"), ("hb_flight_ms", "flight")];
+/// The heartbeat interval fields, and how the duty lines name them. Armed, the
+/// rocket sends telemetry instead (cfg::telemetry_busy).
+const HEARTBEATS: [(&str, &str); 2] = [("hb_self_test_ms", "self-test"), ("hb_idle_ms", "idle")];
+/// Above this share of the telemetry interval on air, a note: an armed rocket
+/// hears an Un-arm only between its frames, and each Un-arm try waits longer.
+const TELEMETRY_BUSY_NOTE: f64 = 0.40;
+/// SX1262 transmitting at +22 dBm: 118 mA at 3.3 V (SX1261/2 datasheet Rev 2.2,
+/// Table 3-5, HP PA, DC-DC). Lower powers draw less: this is the upper bound.
+const TX_MA_3V3: f64 = 118.0;
+/// The 2S pack (7.4 V nominal, DEVICE_CHECKS.md) through the 3.3 V regulator,
+/// taken as 85 % efficient: an estimate, labelled as one.
+const PACK_V: f64 = 7.4;
+const REGULATOR_EFFICIENCY: f64 = 0.85;
 const ARMED: &str = "The board is armed or flying: its settings cannot be changed until it is back in IDLE.";
 
 #[derive(Serialize, Deserialize)]
@@ -141,6 +152,12 @@ fn parse_number(f: &Field, text: &str) -> Result<i64, String> {
     }
 }
 
+/// "10 Hz", "3.33 Hz", "0.5 Hz": an interval in ms as a rate.
+fn rate_hz(period_ms: f64) -> String {
+    let s = format!("{:.2}", 1000.0 / period_ms);
+    format!("{} Hz", s.trim_end_matches('0').trim_end_matches('.'))
+}
+
 /// The heartbeat's radio figures, or None while a modulation setting is not allowed.
 fn heartbeat_figures(v: &Values) -> Option<lora::LinkFigures> {
     let ok = cfg::problems(v).iter().all(|(f, _)| !MODULATION.contains(&f.key));
@@ -205,6 +222,12 @@ impl ConfigState {
             }
         }
         let mut notes = Vec::new();
+        if let Some(busy) = cfg::telemetry_busy(v).filter(|b| (TELEMETRY_BUSY_NOTE..=cfg::TELEMETRY_MAX_BUSY).contains(b)) {
+            notes.push(format!(
+                "Armed, the radio is sending {:.0} % of the time: it hears an Un-arm only in the gaps, so Un-arm may take more tries.",
+                busy * 100.0
+            ));
+        }
         if v["radio_bw_hz"] < 62_500 {
             notes.push("Bandwidth below 62.5 kHz: the radio's crystal drift becomes significant.".into());
         }
@@ -356,6 +379,16 @@ impl ConfigState {
             let duty = 100.0 * fig.time_on_air_ms / v[key].max(1) as f64;
             lines.push((format!("TX duty, {name}"), format!("{duty:.1} %")));
         }
+        if let Some(busy) = cfg::telemetry_busy(v) {
+            let period = v["hb_flight_ms"] as f64;
+            let toa = busy * period;
+            lines.push((format!("Telemetry on air ({} B)", cfg::TELEMETRY_FRAME_BYTES), format!("{toa:.1} ms")));
+            lines.push(("Telemetry rate".into(), rate_hz(period)));
+            lines.push(("Radio busy, armed".into(), format!("{:.0} %", busy * 100.0)));
+            lines.push(("Listening for Un-arm".into(), format!("{:.0} ms of every {period:.0} ms", (period - toa).max(0.0))));
+            let ma = TX_MA_3V3 * 3.3 / REGULATOR_EFFICIENCY / PACK_V * busy;
+            lines.push(("Battery, telemetry (estimate)".into(), format!("+{ma:.0} mA average from the pack, at +22 dBm")));
+        }
         lines
     }
 
@@ -462,14 +495,42 @@ mod tests {
     fn heartbeat_longer_than_interval_blocks_writing() {
         let mut t = ConfigState::default();
         assert!(t.checks().0.is_empty());
-        t.set_editor(cfg::defaults().with("radio_sf", 12).with("hb_flight_ms", 500));
-        // An SF12 heartbeat is ~1.2 s on air: longer than the 1 s self-test and
-        // 500 ms flight intervals, shorter than the 10 s idle one.
+        t.set_editor(cfg::defaults().with("radio_sf", 12).with("radio_bw_hz", 125_000).with("hb_flight_ms", 5000));
+        // An SF12/125 kHz heartbeat is ~1.2 s on air: longer than the 1 s
+        // self-test interval, shorter than the 10 s idle one. Telemetry (51 B,
+        // ~2.5 s) fits in 5 s: 49 %, a note but not a block.
+        let (issues, notes) = t.checks();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].starts_with("Heartbeat in self-test") && issues[0].contains("longer than"));
+        assert!(notes.iter().any(|n| n.contains("49 %")), "{notes:?}");
+    }
+
+    #[test]
+    fn telemetry_rate_is_checked_against_its_own_frame() {
+        let mut t = ConfigState::default();
+        // Defaults: SF7/500 kHz, 100 ms: a 51 B frame is 25.7 ms, 26 % busy.
+        assert!(t.checks().0.is_empty() && t.checks().1.is_empty());
+        let lines = t.link_lines();
+        let line = |k: &str| lines.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap();
+        assert_eq!(line("Telemetry on air (51 B)"), "25.7 ms");
+        assert_eq!(line("Telemetry rate"), "10 Hz");
+        assert_eq!(line("Radio busy, armed"), "26 %");
+        assert_eq!(line("Listening for Un-arm"), "74 ms of every 100 ms");
+        assert!(line("Battery, telemetry (estimate)").starts_with("+16 mA"));
+        // The old settings at 10 Hz: 329 ms a frame in 100 ms. Blocked, and named
+        // as the interval, as the firmware does (BAD_VALUE detail 10).
+        t.set_editor(cfg::defaults().with("radio_sf", 9).with("radio_bw_hz", 125_000));
         let (issues, _) = t.checks();
-        assert_eq!(issues.len(), 2, "{issues:?}");
-        assert!(issues.iter().all(|i| i.contains("longer than")));
-        assert!(issues.iter().any(|i| i.starts_with("Heartbeat in self-test")));
-        assert!(issues.iter().any(|i| i.starts_with("Heartbeat armed")));
+        assert!(issues.iter().any(|i| i.starts_with("Telemetry interval") && i.contains("329 ms")), "{issues:?}");
+        // 80 % passes, past it does not (fc_config.c, test_fc_config.c).
+        t.set_editor(cfg::defaults().with("radio_sf", 9).with("radio_bw_hz", 125_000).with("hb_flight_ms", 411));
+        assert!(t.checks().0.is_empty(), "{:?}", t.checks().0);
+        t.set_editor(cfg::defaults().with("radio_sf", 9).with("radio_bw_hz", 125_000).with("hb_flight_ms", 410));
+        assert!(!t.checks().0.is_empty());
+        // 20 Hz at SF7/500: 51 % busy, allowed with a note.
+        t.set_editor(cfg::defaults().with("hb_flight_ms", 50));
+        let (issues, notes) = t.checks();
+        assert!(issues.is_empty() && notes.iter().any(|n| n.contains("51 %")), "{issues:?} {notes:?}");
     }
 
     #[test]

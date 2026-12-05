@@ -253,7 +253,7 @@ impl GroundState {
                 }
                 Err(e) => ("Status".into(), e),
             },
-            ft::TELEMETRY => match Telemetry::unpack(&rx.payload) {
+            ft::TELEMETRY | ft::TELEMETRY_V1 => match Telemetry::unpack(rx.ty, &rx.payload) {
                 Ok(t) => {
                     self.note_tilt(sh, &t);
                     self.note_fix(now, &t);

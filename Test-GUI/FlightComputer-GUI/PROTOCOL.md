@@ -139,15 +139,15 @@ register codes. The GUI's allowed sets (and their datasheet citations) are
 | id | field | type | allowed | default |
 |---|---|---|---|---|
 | 1 | radio_freq_hz | u32 | 902 000 000 … 928 000 000, and the whole signal (± bw/2) inside it | 915 000 000 |
-| 2 | radio_sf | u8 | 7 … 12 | 9 |
-| 3 | radio_bw_hz | u32 | 125000, 250000, 500000 | 125000 |
+| 2 | radio_sf | u8 | 7 … 12 | 7 |
+| 3 | radio_bw_hz | u32 | 125000, 250000, 500000 | 500000 |
 | 4 | radio_cr | u8 | 5 … 8 (= 4/5 … 4/8) | 5 |
 | 5 | radio_tx_dbm | i8 | −9 … 22 | 22 |
 | 6 | radio_preamble | u16 | 6 … 1024 | 8 |
 | 7 | radio_sync_word | u16 | 0x1424, 0x3444 | 0x1424 |
 | 8 | hb_self_test_ms | u16 | 100 … 60000 (saved; nothing sends in self-test yet) | 1000 |
 | 9 | hb_idle_ms | u16 | 1000 … 60000 | 10000 |
-| 10 | hb_flight_ms | u16 | 500 … 60000: telemetry period once armed (`telemetry_task.c`) | 500 |
+| 10 | hb_flight_ms | u16 | 50 … 60000: telemetry period once armed (`telemetry_task.c`), and one telemetry frame (51 B) on air for at most 80 % of it at the configured SF/BW/CR/preamble (refused as field 10) | 100 |
 | 11 | gnss_rate_ms | u16 | 100, 125, 200, 250, 500, 1000 | 100 |
 | 12 | gnss_dyn_model | u8 | 0, 2 … 8 (CFG-NAVSPG-DYNMODEL) | 8 (airborne <4g) |
 | 13 | gnss_constellations | u8 | bits: 0 GPS, 1 SBAS, 2 Galileo, 3 BeiDou, 4 QZSS, 5 GLONASS. Only 0x1F (the module's default) until the firmware sends CFG-SIGNAL | 0x1F |
@@ -273,14 +273,16 @@ little-endian, layouts in `src/app/status_report.h`):
 |---|---|---|---|
 | 0x01 | Heartbeat | rocket, Idle, ~10 s | `u8 state, u16 battery_mv (0 on USB), u32 uptime_s` |
 | 0x03 | Status | rocket, right after each heartbeat | `u8 state, u32 uptime_ms, u32 heartbeat_count, u16 adc[7]` (raw: VBAT, EXT_SENSE_1, PYRO_1/2_CONT, EXT_SENSE_2, ALT_CURR, CURR), `u16 battery_mv, u8 flags (bit 0 on USB), u8 live_mask, {u8 result, u8 value} x8` (self-test order; value: IMU/high-g WHO_AM_I, baro PROM CRC, radio start-up step, eMMC CMD13 state), `u16 radio_device_errors` (45 B) |
-| 0x20 | Telemetry | rocket, armed, every `hb_flight_ms` | `u8 state, u32 uptime_ms, u8 fresh` (bit = IMU, high-g, baro, GNSS new), `rec_imu_t, rec_highg_t, rec_baro_t` (records.h), `i32 lat_e7, lon_e7, hmsl_mm, u8 fix, u8 sats` (57 B) |
+| 0x21 | Telemetry | rocket, armed, every `hb_flight_ms` | `u8 state, u32 uptime_ms, u8 fresh \| fix_type << 4` (fresh bits = IMU, high-g, baro, GNSS new), `i16 accel[3], i16 gyro[3]` (ISM330DHCX raw), `i8 highg[3]` (raw), `u24 pressure_pa`, `i32 lat_e7, lon_e7`, `i24 hmsl_dm`, `i16 vel_n, vel_e, vel_d` (0.1 m/s), `u8 hacc, vacc` (0.5 m, 255 = or worse), `u8 sats` (44 B; `status_report.h`). Replaces 0x20, the unpacked 57 B v1, which the app still reads |
 | 0x10 | Arm | ground | `u32 key, u32 ~key, u8 target` (`arm_gate.h`) |
 | 0x11 | UnArm | ground | — |
 
 **Arming.** The rocket's gate needs two Arm frames with consecutive sequence numbers
 within 2 s. In Idle the rocket listens 33 ms a second, so the ground sends each with a
-260-symbol preamble (1065 ms: long enough to span the sleep, short enough for the
-chip's 2 x 33 + 1000 ms header wait, SX1262 DS 13.1.7), and the rocket listens
+~1065 ms preamble: floor(1065 ms / symbol time) symbols at the configured SF and
+bandwidth (`lora_wake_preamble`: 260 at SF9/125 kHz, 4160 at SF7/500 kHz), long
+enough to span the sleep, short enough for the chip's 2 x 33 + 1000 ms header
+wait (SX1262 DS 13.1.7), and the rocket listens
 continuously while the first is pending. There is no radio ACK: the ground knows the
 rocket armed from its Telemetry (state ARMED), and disarmed from its Heartbeat (IDLE,
 sent on entering Idle). A sniff misses a preamble now and then, and an armed rocket is

@@ -142,16 +142,16 @@ static FIELDS: [Field; N] = [
         .limits(902_000_000, 928_000_000)
         .source("Semtech SX1261/2 datasheet Rev 2.2 (150-960 MHz chip range); limits are the US amateur 33 cm band, 47 CFR 97.301")
         .help("Carrier frequency, anywhere in the 33 cm ham band. The ground station must match."),
-    Field::new(2, "radio_sf", "Radio", "Spreading factor", Ty::U8, 9, "")
+    Field::new(2, "radio_sf", "Radio", "Spreading factor", Ty::U8, 7, "")
         .choices(&[7, 8, 9, 10, 11, 12])
         .labels(&[(7, "SF7"), (8, "SF8"), (9, "SF9"), (10, "SF10"), (11, "SF11"), (12, "SF12")])
         .source("Semtech SX1261/2 datasheet Rev 2.2 §6.1.1.1 (chip: SF5-SF12); SF7-12 is what the firmware's time on air covers (firmware src/app/fc_config.c)")
-        .help("Higher is longer range but slower."),
-    Field::new(3, "radio_bw_hz", "Radio", "Bandwidth", Ty::U32, 125_000, "Hz")
+        .help("Each step up: +2.5 dB of range, twice the time on air. SF7 at 500 kHz leaves ~25-35 dB to spare at 15,000 ft."),
+    Field::new(3, "radio_bw_hz", "Radio", "Bandwidth", Ty::U32, 500_000, "Hz")
         .choices(&[125_000, 250_000, 500_000])
         .labels(&[(125_000, "125 kHz"), (250_000, "250 kHz"), (500_000, "500 kHz")])
         .source("Semtech SX1261/2 datasheet Rev 2.2 §13.4.5 SetModulationParams (chip: 7.8-500 kHz); 125/250/500 kHz is what the firmware's time on air covers (firmware src/app/fc_config.c)")
-        .help("Narrower is longer range but slower."),
+        .help("Each halving: +3 dB of range (less noise let in), twice the time on air."),
     Field::new(4, "radio_cr", "Radio", "Coding rate", Ty::U8, 5, "")
         .choices(&[5, 6, 7, 8])
         .labels(&[(5, "4/5"), (6, "4/6"), (7, "4/7"), (8, "4/8")])
@@ -178,10 +178,10 @@ static FIELDS: [Field; N] = [
         .limits(1000, 60_000)
         .source("#137: roughly every ten seconds in idle; at least 1 s (Idle sleeps in whole seconds, firmware src/app/fc_config.c)")
         .help("How often the board radios its status while idle on the pad."),
-    Field::new(10, "hb_flight_ms", "Radio", "Heartbeat armed / in flight", Ty::U16, 500, "ms")
-        .limits(500, 60_000)
-        .source("firmware src/app/telemetry_task.c: a 57-byte telemetry frame is ~350 ms on air at SF9/125 kHz, and the radio needs a gap to hear an Un-arm")
-        .help("How often the armed board radios its latest sensor readings (telemetry)."),
+    Field::new(10, "hb_flight_ms", "Radio", "Telemetry interval (armed / in flight)", Ty::U16, 100, "ms")
+        .limits(50, 60_000)
+        .source("firmware src/app/fc_config.c: >= 50 ms, and the 51-byte telemetry frame on air for at most 80 % of it, so an armed rocket still hears an Un-arm")
+        .help("How often the armed board radios its latest sensor readings: 100 ms is 10 Hz. The time on air, how busy the radio is and the battery it costs show below."),
     // ---- GNSS (MAX-M10S)
     Field::new(11, "gnss_rate_ms", "GNSS", "Navigation rate", Ty::U16, 100, "ms")
         .choices(&[100, 125, 200, 250, 500, 1000])
@@ -360,6 +360,22 @@ pub fn unpack(blob: &[u8]) -> Result<Values, String> {
     Ok(Values(out))
 }
 
+/// A telemetry frame on air: frame header + CRC (7 B) + the packed telemetry.
+pub const TELEMETRY_FRAME_BYTES: i64 = 7 + crate::radio::Telemetry::SIZE as i64;
+/// The firmware's limit (fc_config.c TELEMETRY_MAX_DUTY_PCT): the share of the
+/// telemetry interval one frame may spend on air.
+pub const TELEMETRY_MAX_BUSY: f64 = 0.80;
+
+/// The share of the telemetry interval the radio spends sending, when the
+/// modulation fields and the interval are themselves allowed values.
+pub fn telemetry_busy(v: &Values) -> Option<f64> {
+    let ok = ["radio_sf", "radio_bw_hz", "radio_cr", "radio_preamble", "hb_flight_ms"].iter().all(|k| by_key(k).check(v[k]).is_none());
+    ok.then(|| {
+        crate::lora::time_on_air_ms(v["radio_sf"], v["radio_bw_hz"], v["radio_cr"], v["radio_preamble"], TELEMETRY_FRAME_BYTES)
+            / v["hb_flight_ms"] as f64
+    })
+}
+
 /// Every field outside its allowed set, plus cross-field rules.
 pub fn problems(v: &Values) -> Vec<(&'static Field, String)> {
     let mut out: Vec<_> = fields().iter().zip(&v.0).filter_map(|(f, &x)| f.check(x).map(|m| (f, m))).collect();
@@ -374,6 +390,20 @@ pub fn problems(v: &Values) -> Vec<(&'static Field, String)> {
                 (f + half) as f64 / 1e6
             ),
         ));
+    }
+    if let Some(busy) = telemetry_busy(v) {
+        if busy > TELEMETRY_MAX_BUSY {
+            out.push((
+                by_key("hb_flight_ms"),
+                format!(
+                    "Telemetry interval: a telemetry frame is {:.0} ms on air, {:.0} % of {} ms (at most {:.0} %, so the armed rocket still hears an Un-arm)",
+                    busy * v["hb_flight_ms"] as f64,
+                    busy * 100.0,
+                    v["hb_flight_ms"],
+                    TELEMETRY_MAX_BUSY * 100.0
+                ),
+            ));
+        }
     }
     if v["gnss_constellations"] & GNSS_GPS == 0 {
         out.push((by_key("gnss_constellations"), "GPS must stay enabled".into()));
@@ -436,7 +466,8 @@ mod tests {
 
     #[test]
     fn the_whole_signal_stays_in_the_band() {
-        let d = defaults();
+        // A slow enough telemetry interval for 125 kHz, so only the band is checked.
+        let d = defaults().with("hb_flight_ms", 1000);
         assert!(problems(&d.with("radio_freq_hz", 927_937_500).with("radio_bw_hz", 125_000)).is_empty());
         let over = problems(&d.with("radio_freq_hz", 927_950_000).with("radio_bw_hz", 125_000));
         assert!(over.iter().any(|(f, m)| f.key == "radio_freq_hz" && m.contains("outside")), "{over:?}");
