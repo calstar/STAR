@@ -204,6 +204,12 @@ fn download_a_flight() {
     assert_eq!(plot.id, shown.plot_id);
     assert!(plot.charts.iter().all(|c| c.lines.iter().all(|l| !l.x.is_empty() && l.x.len() == l.y.len())));
     assert!(!plot.events.is_empty());
+    // The Map tab's track: the log's GNSS fixes, in order, at the FAR pad, climbing.
+    assert!(plot.track.len() > 10, "{} fixes", plot.track.len());
+    assert!(plot.track.windows(2).all(|w| w[0].t < w[1].t));
+    assert!(plot.track.iter().all(|p| (p.lat - 35.3466).abs() < 1e-6 && (p.lon + 117.8085).abs() < 1e-6));
+    let top = plot.track.iter().map(|p| p.alt).fold(f64::MIN, f64::max);
+    assert!(top > plot.track[0].alt + 100.0, "climbs: {} to {top}", plot.track[0].alt);
 
     // Flight 1 has no config record: plotted, but with the warning.
     r.send(Command::FlightDownload { session: 1 });

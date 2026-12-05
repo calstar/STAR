@@ -1311,3 +1311,21 @@ button.small {
 .stations-table button {
   white-space: nowrap;
 }
+
+/* The Map tab: the map fills what the toolbar leaves. */
+.panel.map-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.map {
+  flex: 1;
+  min-height: 360px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.map-view {
+  display: inline-flex;
+  gap: 4px;
+}

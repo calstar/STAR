@@ -141,9 +141,35 @@ pub struct Chart {
 pub struct FlightPlot {
     pub id: u32,
     pub charts: Vec<Chart>,
+    /// The GNSS fixes (2D or better), for the Map tab; `t` is seconds since arm
+    /// and `state` is 255 (the log's records do not carry it).
+    pub track: Vec<super::ground::TrackPoint>,
     /// (seconds since arm, what happened): drawn as vertical markers.
     pub events: Vec<(f64, String)>,
     pub x_label: String,
+}
+
+/// Most fixes a plotted flight's track keeps (10 Hz for over 13 minutes).
+const TRACK_POINTS: usize = 8000;
+
+fn track_of(session: &Session, conf: &cfg::Values) -> Vec<super::ground::TrackPoint> {
+    let Some(rows) = session.records.get(&rec::REC_GNSS) else { return Vec::new() };
+    let fixes: Vec<super::ground::TrackPoint> = rows
+        .iter()
+        .filter_map(|(t_ms, d)| match rec::decode(rec::REC_GNSS, d, conf, P0_PA) {
+            Some(Decoded::Gnss(g)) if g.fix_type >= 2 && (g.lat_deg != 0.0 || g.lon_deg != 0.0) => {
+                Some(super::ground::TrackPoint { t: *t_ms as f64 / 1000.0, lat: g.lat_deg, lon: g.lon_deg, alt: g.hmsl_m, state: 255 })
+            }
+            _ => None,
+        })
+        .collect();
+    let step = fixes.len().div_ceil(TRACK_POINTS).max(1);
+    let last = fixes.last().copied();
+    let mut out: Vec<_> = fixes.into_iter().step_by(step).collect();
+    if step > 1 && out.last() != last.as_ref() {
+        out.extend(last); // keep where it landed
+    }
+    out
 }
 
 fn plot_of(id: u32, session: &Session) -> FlightPlot {
@@ -182,6 +208,7 @@ fn plot_of(id: u32, session: &Session) -> FlightPlot {
                 vec![line("gnss", pick(rec::REC_GNSS, |d| if let Decoded::Gnss(g) = d { Some(g.hmsl_m) } else { None }))],
             ),
         ],
+        track: track_of(session, &conf),
         events: session.events.iter().map(|(t, s)| (*t as f64 / 1000.0, s.clone())).collect(),
         x_label: "time since arm (s)".into(),
     }

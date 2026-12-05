@@ -35,6 +35,14 @@ fn reply(b: &Backend, method: &str, args: &Value) -> Result<Value, String> {
         "view" => Ok(serde_json::to_value(b.view()).unwrap()),
         "flight_plot" => Ok(serde_json::to_value(b.flight_plot()).unwrap()),
         "ground_track" => Ok(serde_json::to_value(b.ground_track()).unwrap()),
+        "map_packs" => Ok(serde_json::to_value(b.map_packs()).unwrap()),
+        // Hex over the WebSocket; the app sends raw bytes over Tauri IPC.
+        "map_read" => {
+            let s = |k: &str| args[k].as_str().unwrap_or_default().to_string();
+            let n = |k: &str| args[k].as_u64().unwrap_or(0);
+            b.map_read(&s("pack"), &s("file"), n("offset"), n("length") as u32)
+                .map(|bytes| Value::String(bytes.iter().map(|x| format!("{x:02x}")).collect()))
+        }
         "pick" => Err("no file dialogs in the test harness".into()),
         other => Err(format!("unknown method {other}")),
     }

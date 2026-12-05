@@ -78,6 +78,11 @@ test("download a flight and plot it", async ({ page }) => {
   await expect(page.getByTestId("flight-detail")).toContainText("Flight 1:", { timeout: 30_000 });
   await page.getByRole("button", { name: "View #2" }).click();
   await expect(page.getByTestId("flight-detail")).toContainText("Flight 2:");
+  // The Map tab draws the viewed flight's GPS track.
+  await tab(page, "Map");
+  await expect(page.getByTestId("map-summary")).toHaveText("No GPS fixes yet."); // the ground track: none
+  await page.getByLabel("Track").selectOption("flight");
+  await expect(page.getByTestId("map-summary")).toHaveText(/^\d+ fixes · highest [\d,]+ m MSL, [1-9][\d,]* m above the first fix · now \d+ m from it$/);
 });
 
 test("config: save to flash", async ({ page }) => {
@@ -202,4 +207,34 @@ test("two ground stations: merged, the yagi arms, no Flights tab", async ({ page
   await page.getByRole("button", { name: "Confirm: arm the rocket" }).click();
   await expect(page.getByTestId("ground-command")).toContainText("Armed (the rocket confirmed it)");
   await expect(page.locator(".ground-log tbody tr").first()).toContainText("Telemetry");
+});
+
+test("map: the ground track without a map pack, flat and in 3D", async ({ page }) => {
+  await page.goto("/?ws=5179");
+  await page.getByLabel("Port").selectOption("sim://ground-yagi");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await tab(page, "Ground");
+  await page.getByRole("button", { name: "Arm", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm: arm the rocket" }).click();
+  await expect(page.getByTestId("ground-command")).toContainText("Armed (the rocket confirmed it)");
+
+  await tab(page, "Map");
+  // The test backend's flights folder has no Maps: the grid, and how to make a pack.
+  await expect(page.getByText("No map packs installed")).toBeVisible();
+  await expect(page.getByLabel("Map pack")).toHaveValue("none");
+  // 5 s on the pad, then it flies; the summary counts the fixes and the climb.
+  await expect(page.getByTestId("map-summary")).toHaveText(/^\d+ fixes · highest .* m MSL, [1-9][\d,]{2,} m above the first fix/, { timeout: 30_000 });
+  const camera = () =>
+    page.evaluate(() => {
+      const m = (window as unknown as { trackMap: { maplibre: import("maplibre-gl").Map } }).trackMap.maplibre;
+      const track = m.getSource("track") as import("maplibre-gl").GeoJSONSource;
+      return { pitch: m.getPitch(), three: m.getLayoutProperty("track-3d", "visibility"), loaded: !!track };
+    });
+  await expect.poll(camera).toMatchObject({ pitch: 0, three: "none", loaded: true });
+
+  await page.getByRole("button", { name: "3D", exact: true }).click();
+  await expect.poll(camera).toMatchObject({ pitch: 60, three: "visible" });
+  await expect(page.getByText("3D without terrain")).toBeVisible();
+  await page.getByRole("button", { name: "2D", exact: true }).click();
+  await expect.poll(camera).toMatchObject({ pitch: 0, three: "none" });
 });

@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use star_fc::backend::flights::FlightPlot;
 use star_fc::backend::ground::Track;
 use star_fc::backend::{Backend, Command, Options, Sink, View};
+use star_fc::maps::MapPack;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tauri_plugin_dialog::DialogExt;
 
@@ -49,6 +50,24 @@ fn view(app: tauri::State<App>) -> Option<View> {
 #[tauri::command]
 fn flight_plot(app: tauri::State<App>) -> Option<FlightPlot> {
     app.with(|b| b.flight_plot()).flatten()
+}
+
+#[tauri::command]
+fn map_packs(app: tauri::State<App>) -> Vec<MapPack> {
+    app.with(|b| b.map_packs()).unwrap_or_default()
+}
+
+/// Raw bytes, not JSON: tiles go to the window as they are on disk.
+#[tauri::command]
+async fn map_read(
+    app: tauri::State<'_, App>,
+    pack: String,
+    file: String,
+    offset: u64,
+    length: u32,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = app.with(|b| b.map_read(&pack, &file, offset, length)).ok_or("closing")??;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -126,7 +145,7 @@ fn main() {
             app.manage(App(Mutex::new(Some(Backend::start(opts, sink)))));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![send, view, flight_plot, ground_track, pick])
+        .invoke_handler(tauri::generate_handler![send, view, flight_plot, ground_track, map_packs, map_read, pick])
         .build(tauri::generate_context!())
         .expect("start the window");
     app.run(|handle, event| {
