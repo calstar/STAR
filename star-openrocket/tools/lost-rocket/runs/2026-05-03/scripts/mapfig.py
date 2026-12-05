@@ -8,7 +8,10 @@ from matplotlib.lines import Line2D
 from PIL import Image
 from physics.dispersion import stats as S
 
-RUN = '/home/user/STAR/star-openrocket/tools/lost-rocket/runs/2026-05-03'
+BASE = '/home/user/STAR/star-openrocket/tools/lost-rocket/runs/2026-05-03'
+RUN = BASE + ('/' + sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else '')
+LEAN = sys.argv[2] if len(sys.argv) > 2 else 'leaning with or into the wind'
+FRAME = [BASE + '/rail-downwind', BASE + '/rail-into-wind'] if len(sys.argv) > 1 else [RUN]
 r = json.load(open(RUN + '/result.json'))
 lat0, lon0 = r['site']['lat'], r['site']['lon']
 smp = r['samples']; st = r['stats']
@@ -18,7 +21,7 @@ def ll(poly):
     p = np.asarray(poly); a, b = S.to_latlon(p[:, 0], p[:, 1], lat0, lon0); return b, a
 
 # extent: 95 % region + pad, padded
-c95 = [c for l in st['hdr']['levels'] if l['p'] == 0.95 for c in l['contours']]
+c95 = [c for d in FRAME for l in json.load(open(d + '/result.json'))['stats']['hdr']['levels'] if l['p'] == 0.95 for c in l['contours']]
 xs = np.concatenate([ll(c)[0] for c in c95] + [[lon0]]); ys = np.concatenate([ll(c)[1] for c in c95] + [[lat0]])
 pad_lon, pad_lat = 0.15 * np.ptp(xs) + 0.01, 0.12 * np.ptp(ys) + 0.01
 W, E, Sb, N = xs.min() - pad_lon, xs.max() + pad_lon, ys.min() - pad_lat, ys.max() + pad_lat
@@ -97,8 +100,8 @@ handles += [Line2D([], [], color='#333333', ls=STY[p][0], lw=STY[p][1], label='%
 handles += [Line2D([], [], ls='', marker='X', ms=9, mfc='#ec4647', mec='#333333', label='Most likely (median, both open)'),
             Line2D([], [], ls='', marker='^', ms=9, mfc='white', mec='#333333', label='Pad')]
 ax.legend(handles=handles, loc='upper left', fontsize=8.5, framealpha=0.92, title='2000 simulated landings', title_fontsize=9)
-fig.suptitle('Where the rocket landed: launch 3 May 2026, 12:58 PDT', x=0.06, ha='left', fontsize=14, fontweight='bold', y=0.975)
-ax.set_title('60 in + 48 in Iris Ultra at apogee, 18,000 ft ±15 %, 40 lb ±10 %, rail 5° (leaning with or into the wind), HRRR winds.\n'
+fig.suptitle('Where the rocket landed: rail ' + LEAN + ' (3 May 2026, 12:58 PDT)', x=0.06, ha='left', fontsize=14, fontweight='bold', y=0.975)
+ax.set_title('60 in + 48 in Iris Ultra at apogee, 18,000 ft ±15 %, 40 lb ±10 %, rail 5° ' + LEAN + ', HRRR winds.\n'
              'Simulated (Monte Carlo); search the solid line first, then dashed, then dotted.', loc='left', fontsize=9, color='#444444')
 fig.text(0.99, 0.008, 'Imagery: Esri, Maxar, Earthstar Geographics', ha='right', fontsize=7, color='#666666')
 fig.tight_layout()
