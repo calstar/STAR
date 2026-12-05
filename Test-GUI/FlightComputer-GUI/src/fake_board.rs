@@ -117,6 +117,9 @@ pub fn build_log(epoch: u32, conf: &Values) -> BlockWriter {
         let (imu_dt, highg_dt, baro_dt, gnss_dt) = (1.0 / 208.0, 1.0 / 100.0, 0.02, 0.1);
         let (mut t, mut next_h, mut next_b, mut next_g) = (0.0f64, 0.0, 0.0, 0.0);
         let mut launched = false;
+        // What the board's detector (flight_detect.c) would record: launch
+        // after 100 ms of thrust, apogee once 10 m below the peak for 0.5 s.
+        let (mut said_launch, mut peak, mut below_since, mut said_apogee) = (false, (0.0f64, 0u32), None::<f64>, false);
         while t < length_s {
             let (acc, alt, vel) = toy_flight(t - pad_s);
             let ms = (t * 1000.0) as u32;
@@ -125,6 +128,25 @@ pub fn build_log(epoch: u32, conf: &Values) -> BlockWriter {
                 w.append(rec::REC_STATE, ms, &[state::ARMED, state::LAUNCHED]);
             }
             let t_us = (t * 1e6) as u64 as u32;
+            if launched && !said_launch && t >= pad_s + 0.1 {
+                said_launch = true;
+                w.append(rec::REC_EVENT, ms, &rec::pack_event(t_us, (pad_s * 1e6) as u32, 0, rec::EVENT_LAUNCH, rec::EVENT_WHY_ACCEL));
+            }
+            if said_launch && !said_apogee {
+                if alt > peak.0 {
+                    peak = (alt, t_us);
+                }
+                if acc < 2.5 && alt < peak.0 - 10.0 {
+                    let since = *below_since.get_or_insert(t);
+                    if t - since >= 0.5 {
+                        said_apogee = true;
+                        let cm = (peak.0 * 100.0).round() as i32;
+                        w.append(rec::REC_EVENT, ms, &rec::pack_event(t_us, peak.1, cm, rec::EVENT_APOGEE, rec::EVENT_WHY_BARO));
+                    }
+                } else {
+                    below_since = None;
+                }
+            }
             let az = acc + rng.gauss(0.0, 0.02);
             let spin = if launched { 20.0 } else { 0.0 };
             let gyro = [raw_gyro(rng.gauss(0.0, 0.5), fg), raw_gyro(rng.gauss(0.0, 0.5), fg), raw_gyro(rng.gauss(0.0, 0.5) + spin, fg)];

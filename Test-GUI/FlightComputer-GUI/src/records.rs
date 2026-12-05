@@ -31,6 +31,79 @@ pub const IMU_SIZE: usize = 18;
 pub const HIGHG_SIZE: usize = 7;
 pub const BARO_SIZE: usize = 12;
 pub const GNSS_SIZE: usize = 49;
+pub const EVENT_SIZE: usize = 14;
+
+/// rec_event_t kinds and `why` bits (records.h): what the board's detector
+/// (flight_detect.c) thinks happened. Recorded only: the board acts on none.
+pub const EVENT_LAUNCH: u8 = 1;
+pub const EVENT_APOGEE: u8 = 2;
+pub const EVENT_LANDING: u8 = 3;
+pub const EVENT_WHY_ACCEL: u8 = 0x01;
+pub const EVENT_WHY_BARO: u8 = 0x02;
+
+/// A detected launch, apogee or landing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Event {
+    /// When the detector decided (board_time us).
+    pub t_us: u32,
+    /// When it thinks it happened: launch, the first sample of the run;
+    /// apogee, the peak; landing, when the altitude settled.
+    pub at_us: u32,
+    /// Barometric altitude above the pad at `at_us`.
+    pub alt_m: f64,
+    pub kind: u8,
+    pub why: u8,
+}
+
+impl Event {
+    pub fn decode(d: &[u8]) -> Option<Event> {
+        if d.len() != EVENT_SIZE {
+            return None;
+        }
+        let mut r = Rd::new(d);
+        let (t_us, at_us, alt_cm) = (r.u32().ok()?, r.u32().ok()?, r.i32().ok()?);
+        let (kind, why) = (r.u8().ok()?, r.u8().ok()?);
+        Some(Event { t_us, at_us, alt_m: alt_cm as f64 / 100.0, kind, why })
+    }
+
+    pub fn kind_name(&self) -> String {
+        match self.kind {
+            EVENT_LAUNCH => "launch".into(),
+            EVENT_APOGEE => "apogee".into(),
+            EVENT_LANDING => "landing".into(),
+            k => format!("event {k}"),
+        }
+    }
+
+    pub fn sensor(&self) -> &'static str {
+        match self.why & (EVENT_WHY_ACCEL | EVENT_WHY_BARO) {
+            EVENT_WHY_ACCEL => "accel",
+            EVENT_WHY_BARO => "baro",
+            0 => "",
+            _ => "accel+baro",
+        }
+    }
+
+    /// One line for events.csv and the flight list.
+    pub fn text(&self) -> String {
+        format!(
+            "{} detected ({}): at t_us {}, {:.1} m above the pad; decided at t_us {}",
+            self.kind_name(),
+            self.sensor(),
+            self.at_us,
+            self.alt_m,
+            self.t_us
+        )
+    }
+}
+
+pub fn pack_event(t_us: u32, at_us: u32, alt_cm: i32, kind: u8, why: u8) -> Vec<u8> {
+    let mut v = t_us.to_le_bytes().to_vec();
+    v.extend_from_slice(&at_us.to_le_bytes());
+    v.extend_from_slice(&alt_cm.to_le_bytes());
+    v.extend_from_slice(&[kind, why]);
+    v
+}
 
 /// The sensor records that get a CSV, in export order.
 pub const SENSORS: [u8; 4] = [REC_IMU, REC_HIGHG, REC_BARO, REC_GNSS];
@@ -279,6 +352,23 @@ mod tests {
         assert_eq!(pack_highg(0, [0; 3]).len(), HIGHG_SIZE);
         assert_eq!(pack_baro(0, 0, 0).len(), BARO_SIZE);
         assert_eq!(pack_gnss(0, 0, 0, 0, 0, 0, [0; 3], 0, 0, 0, 0, 0, 0).len(), GNSS_SIZE);
+        assert_eq!(pack_event(0, 0, 0, 0, 0).len(), EVENT_SIZE);
+    }
+
+    #[test]
+    fn event_record_as_the_firmware_writes_it() {
+        // rec_event_t bytes by hand: t_us 10_510_000, at_us 5_420_000,
+        // alt_cm 185_912, kind 2 (apogee), why 0x02 (baro)
+        let raw = [0xB0, 0x5E, 0xA0, 0x00, 0xE0, 0xB3, 0x52, 0x00, 0x38, 0xD6, 0x02, 0x00, 0x02, 0x02];
+        let e = Event::decode(&raw).expect("14 bytes");
+        assert_eq!((e.t_us, e.at_us, e.kind, e.why), (10_510_000, 5_420_000, EVENT_APOGEE, EVENT_WHY_BARO));
+        assert!((e.alt_m - 1859.12).abs() < 1e-9);
+        assert_eq!(e.text(), "apogee detected (baro): at t_us 5420000, 1859.1 m above the pad; decided at t_us 10510000");
+        assert_eq!(Event::decode(&raw[..13]), None);
+        let mut neg = pack_event(1, 2, -250, EVENT_LANDING, EVENT_WHY_BARO);
+        assert_eq!(Event::decode(&neg).unwrap().alt_m, -2.5);
+        neg[13] = 0;
+        assert_eq!(Event::decode(&neg).unwrap().sensor(), "");
     }
 
     #[test]

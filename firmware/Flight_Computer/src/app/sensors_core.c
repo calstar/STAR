@@ -97,6 +97,11 @@ sensors_settings_t sensors_settings(const fc_config_t* c) {
                                                 : 0x01U;
     uint8_t odr = odr_code(c->imu_odr_hz);
     s.imu_ctrl1_xl = (uint8_t)(odr << 4 | fs_xl << 2);
+    /* 0.061/0.122/0.244/0.488 mg/LSB at 2/4/8/16 g (Table 2, p.10) */
+    s.imu_accel_ug = fs_xl == 0U   ? 61U
+                     : fs_xl == 2U ? 122U
+                     : fs_xl == 3U ? 244U
+                                   : 488U;
     s.imu_ctrl2_g = (uint8_t)(odr << 4 | fs_g);
     s.imu_period_us = (1000000UL + c->imu_odr_hz / 2U) / c->imu_odr_hz;
     /* Wake about once a millisecond, whatever the rate. */
@@ -123,6 +128,15 @@ void sensors_core_init(sensors_core_t* c, uint32_t now_us) {
     init_imu(c, now_us);
     init_highg(c, now_us);
     init_baro(c, now_us);
+}
+
+void sensors_core_detect(sensors_core_t* c, bool on) {
+    if (on && !c->detect_on) {
+        flight_detect_params_t p = flight_detect_defaults();
+        uint32_t ug = c->settings.imu_accel_ug;
+        flight_detect_reset(&c->detect, &p, ug ? ug : 488U);
+    }
+    c->detect_on = on;
 }
 
 void sensors_core_stop(sensors_core_t* c) {
@@ -179,6 +193,10 @@ static bool imu_emit(sensors_core_t* c) {
     c->imu_latest = r;
     succeeded(&c->imu);
     emit(c, REC_IMU, &r, sizeof(r));
+    rec_event_t ev;
+    if (c->detect_on && flight_detect_imu(&c->detect, &r, &ev)) {
+        emit(c, REC_EVENT, &ev, sizeof(ev));
+    }
     return stamped;
 }
 
@@ -305,6 +323,10 @@ static void step_baro(sensors_core_t* c, uint32_t now_us) {
             c->baro_latest = r;
             succeeded(&c->baro);
             emit(c, REC_BARO, &r, sizeof(r));
+            rec_event_t ev;
+            if (c->detect_on && flight_detect_baro(&c->detect, &r, &ev)) {
+                emit(c, REC_EVENT, &ev, sizeof(ev));
+            }
         }
         next = ++c->baro_since_temp >= SENSORS_BARO_TEMP_EVERY - 1U ? 2 : 1;
     }

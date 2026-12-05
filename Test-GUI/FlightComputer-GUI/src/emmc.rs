@@ -135,8 +135,21 @@ impl Session {
                 }
                 Err(e) => self.events.push((t_ms, format!("unreadable config record: {e}"))),
             },
+            rec::REC_EVENT => {
+                match rec::Event::decode(d) {
+                    Some(e) => self.events.push((t_ms, e.text())),
+                    None => self.events.push((t_ms, format!("unreadable event record ({} bytes)", d.len()))),
+                }
+                self.records.entry(t).or_default().push((t_ms, d.to_vec()));
+            }
             _ => self.records.entry(t).or_default().push((t_ms, d.to_vec())),
         }
+    }
+
+    /// The board's launch/apogee/landing records, in log order.
+    pub fn flight_events(&self) -> Vec<(u32, rec::Event)> {
+        let rows = self.records.get(&rec::REC_EVENT).map(Vec::as_slice).unwrap_or(&[]);
+        rows.iter().filter_map(|(t_ms, d)| rec::Event::decode(d).map(|e| (*t_ms, e))).collect()
     }
 
     pub fn count(&self, t: u8) -> usize {
@@ -188,7 +201,8 @@ pub fn decode_blocks<'a>(
     out
 }
 
-/// One CSV per sensor plus events.csv and session.txt. Every row ends with a
+/// One CSV per sensor plus events.csv and session.txt, and flight_events.csv
+/// when the board detected a launch, apogee or landing. Every row ends with a
 /// `source` column naming the card it was read from (`emmc` or `sdnand`).
 /// Returns the files written.
 pub fn export_csv(s: &Session, dir: &Path, p0_pa: f64, source: &str) -> io::Result<Vec<PathBuf>> {
@@ -215,6 +229,17 @@ pub fn export_csv(s: &Session, dir: &Path, p0_pa: f64, source: &str) -> io::Resu
     }
     fs::write(&path, text)?;
     written.push(path);
+
+    let detected = s.flight_events();
+    if !detected.is_empty() {
+        let path = dir.join("flight_events.csv");
+        let mut text = String::from("t_ms,event,happened_t_us,decided_t_us,altitude_m,sensor,source\n");
+        for (t, e) in &detected {
+            let _ = writeln!(text, "{t},{},{},{},{:.2},{},{source}", e.kind_name(), e.at_us, e.t_us, e.alt_m, e.sensor());
+        }
+        fs::write(&path, text)?;
+        written.push(path);
+    }
 
     let path = dir.join("session.txt");
     let mut text = format!("session {}\nblocks {}\ndropped records {}\nconfig ({}):\n", s.session, s.blocks, s.dropped, s.config_source);

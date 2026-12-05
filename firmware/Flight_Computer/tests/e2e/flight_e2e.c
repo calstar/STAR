@@ -16,6 +16,7 @@
  * Usage: flight_e2e [--list] [--only=id,id]
  * Exit 0 only if every selected check passed.
  */
+#include <math.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -442,6 +443,8 @@ static void fly(world_t* w) {
             change_state(w, FLIGHT_LAUNCHED);
         if (phase_at(w->now) == DESCENT && w->state == FLIGHT_LAUNCHED)
             change_state(w, FLIGHT_RECOVERY);
+        /* as sensors_task: detection while the log records */
+        sensors_core_detect(&w->core, flight_state_logs_to_emmc(w->state));
         sensors_core_step(&w->core, ev, w->edge_highg, w->now);
         if (diff(w->now, w->next_gps_us) >= 0) { /* gnss_task, 1 ms */
             uint8_t buf[512];
@@ -761,6 +764,55 @@ static void check_gps(void) {
     world_free(&w);
 }
 
+/* Launch, apogee and landing, read back off the card. The profile's steps
+ * are what the detector must find: 8 g and +440 m at 2 s, burnout at 4 s,
+ * a 1.8 km coast, back to the pad at 10 s. Altitudes from kBaro by the
+ * ISA formula in double precision here, not the detector's. */
+static double isa_m(int32_t p, int32_t p0) {
+    return 44330.77 * (1.0 - pow((double)p / p0, 0.190263));
+}
+
+static void check_flight_events(void) {
+    nominal();
+    rec_event_t ev[4];
+    unsigned n = 0;
+    for (unsigned i = 0; i < IMG.n; ++i) {
+        if (IMG.recs[i].type != REC_EVENT)
+            continue;
+        EXPECT(IMG.recs[i].len == sizeof(rec_event_t), "event of %u bytes",
+               IMG.recs[i].len);
+        EXPECT(n < 4, "more than 3 events");
+        memcpy(&ev[n++], IMG.recs[i].data, sizeof(rec_event_t));
+    }
+    EXPECT(n == 3, "%u events on the card, not 3", n);
+    EXPECT(ev[0].kind == REC_EVENT_LAUNCH && ev[1].kind == REC_EVENT_APOGEE &&
+               ev[2].kind == REC_EVENT_LANDING,
+           "kinds %u %u %u", ev[0].kind, ev[1].kind, ev[2].kind);
+    /* launch: whichever saw the step first, within 110 ms of it */
+    EXPECT(ev[0].at_us >= T_LAUNCH_US && ev[0].t_us <= T_LAUNCH_US + 110000U &&
+               ev[0].why != 0,
+           "launch at %u us, decided %u us, why %u", ev[0].at_us, ev[0].t_us,
+           ev[0].why);
+    double coast = isa_m(kBaro[COAST].p, kBaro[PAD].p);
+    double apo = ev[1].alt_cm / 100.0;
+    EXPECT(ev[1].at_us >= T_BURNOUT_US && ev[1].at_us <= T_RECOVERY_US &&
+               ev[1].t_us >= T_RECOVERY_US + 500000U &&
+               ev[1].t_us < T_RECOVERY_US + 700000U && fabs(apo - coast) < 1.0,
+           "apogee at %u us, decided %u us, %.1f m (coast %.1f m)", ev[1].at_us,
+           ev[1].t_us, apo, coast);
+    EXPECT(ev[2].at_us >= T_RECOVERY_US &&
+               ev[2].at_us < T_RECOVERY_US + 1000000U &&
+               ev[2].t_us - ev[2].at_us >= 5000000U &&
+               ev[2].t_us - ev[2].at_us < 5100000U && abs(ev[2].alt_cm) <= 300,
+           "landing at %u us, decided %u us, %d cm", ev[2].at_us, ev[2].t_us,
+           ev[2].alt_cm);
+    note(
+        "launch %.3f s, apogee %.2f s %.0f m (decided %.2f s), landing "
+        "%.2f s (decided %.2f s)",
+        ev[0].at_us / 1e6, ev[1].at_us / 1e6, apo, ev[1].t_us / 1e6,
+        ev[2].at_us / 1e6, ev[2].t_us / 1e6);
+}
+
 typedef struct {
     const char* id;
     const char* what;
@@ -785,6 +837,9 @@ static const check_t checks[] = {
      check_emmc_stall},
     {"gps", "GNSS cold start 9600 -> 115200, 10 Hz fixes = truth, PPS-stamped",
      check_gps},
+    {"flight_events",
+     "launch, apogee, landing detected once each and on the card (log only)",
+     check_flight_events},
     {"fault_imu_silent",
      "IMU dead 0.5 s: dropped, retried, recovered; others ok",
      check_fault_imu_silent},

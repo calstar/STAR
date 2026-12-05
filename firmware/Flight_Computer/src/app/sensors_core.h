@@ -33,6 +33,7 @@
 #include "dev_bus.h"
 #include "dev_ms5611.h"
 #include "fc_config.h"
+#include "flight_detect.h"
 #include "records.h"
 
 #ifdef __cplusplus
@@ -77,7 +78,8 @@ typedef struct {
 typedef struct {
     uint8_t imu_ctrl1_xl, imu_ctrl2_g, highg_ctrl1, baro_osr_step;
     uint32_t imu_period_us, highg_period_us, baro_step_us;
-    uint32_t imu_batch; /* EV_IMU every this many edges (board_exti_ring) */
+    uint32_t imu_batch;    /* EV_IMU every this many edges (board_exti_ring) */
+    uint32_t imu_accel_ug; /* accel sensitivity, ug/LSB (61 at 2 g .. 488) */
 } sensors_settings_t;
 
 sensors_settings_t sensors_settings(const fc_config_t* c);
@@ -108,6 +110,10 @@ typedef struct {
     bool baro_have_d2;
     uint32_t baro_due_us;
     uint32_t baro_d2;
+    /* Launch/apogee/landing, recorded only (flight_detect.h): fed every IMU
+     * and barometer sample while detect_on (sensors_core_detect). */
+    bool detect_on;
+    flight_detect_t detect;
     /* Latest sample of each, for low-rate readers (telemetry). */
     rec_imu_t imu_latest;
     rec_highg_t highg_latest;
@@ -121,6 +127,10 @@ void sensors_core_init(sensors_core_t* core, uint32_t now_us);
  * conversion; the MS5611 is in standby whenever it is not converting.
  * sensors_core_init() starts everything again. */
 void sensors_core_stop(sensors_core_t* core);
+
+/* Launch/apogee/landing detection on or off. Turned on, it starts afresh
+ * (a new arming); its REC_EVENT records go to the sink with the samples. */
+void sensors_core_detect(sensors_core_t* core, bool on);
 
 /* Handle events (SENSORS_EV_*), then any timeouts. The IMU's edge times
  * come from core->imu_edges; the high-g's from highg_edge_us. */

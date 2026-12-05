@@ -258,8 +258,16 @@ flight at ~50 kB/s (~30 MB) downloads in about 30–40 s.
 ## 7. Record types in SAMPLE and in the log
 
 `src/app/records.h`: 0x10 IMU (18 B), 0x11 high-g (7 B), 0x12 baro (12 B), 0x13 GNSS
-(49 B), 0x14 health and 0x15 event (layouts not defined yet), plus the proposed
-0x16 config (§5). The log's own records are 0x01–0x04 (`emmc_log.h`). One
+(49 B), 0x14 health (25 B), 0x15 event (14 B), plus the proposed 0x16 config (§5).
+
+0x15 event is what the board's detector (`src/app/flight_detect.c`) thinks
+happened. It is recorded only: the board changes no state and fires nothing on
+it. `u32 t_us` (when it decided), `u32 at_us` (when it thinks it happened:
+launch, the first sample of the thrust run; apogee, the peak; landing, when the
+altitude settled), `i32 alt_cm` (barometric altitude above the pad at `at_us`),
+`u8 kind` (1 launch, 2 apogee, 3 landing), `u8 why` (bit 0 accelerometer, bit 1
+barometer). At most one of each per arming, in that order. A download writes
+them to `events.csv` as text and to `flight_events.csv` as columns. The log's own records are 0x01–0x04 (`emmc_log.h`). One
 decoder (`src/records.rs`) serves both the live plots and downloaded flights.
 
 ## 8. The receiver (ground station) and the radio frames

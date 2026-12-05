@@ -12,8 +12,9 @@
  *
  * This file is only the transition table: which event moves which state
  * where. It does no I/O and owns no timers, so it runs unchanged on a laptop
- * (tests/emmc) and on the board. Launch and apogee detection do not exist
- * yet; nothing raises those events today.
+ * (tests/emmc) and on the board. Nothing raises LAUNCH_DETECTED or
+ * APOGEE_DETECTED today: flight_detect.c detects launch, apogee and landing
+ * but only records them (REC_EVENT), so the board stays ARMED in flight.
  */
 
 #include <stdbool.h>
