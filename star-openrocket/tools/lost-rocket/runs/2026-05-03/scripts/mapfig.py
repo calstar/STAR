@@ -11,7 +11,8 @@ from physics.dispersion import stats as S
 BASE = '/home/user/STAR/star-openrocket/tools/lost-rocket/runs/2026-05-03'
 RUN = BASE + ('/' + sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else '')
 LEAN = sys.argv[2] if len(sys.argv) > 2 else 'leaning with or into the wind'
-FRAME = [RUN] if 'final' in RUN else ([BASE + '/rail-downwind', BASE + '/rail-into-wind'] if len(sys.argv) > 1 else [RUN])
+import os
+FRAME = [BASE + '/' + d for d in os.environ['MAP_FRAME'].split(',')] if os.environ.get('MAP_FRAME') else [RUN] if 'final' in RUN else ([BASE + '/rail-downwind', BASE + '/rail-into-wind'] if len(sys.argv) > 1 else [RUN])
 r = json.load(open(RUN + '/result.json'))
 lat0, lon0 = r['site']['lat'], r['site']['lon']
 smp = r['samples']; st = r['stats']
@@ -101,7 +102,8 @@ handles += [Line2D([], [], ls='', marker='X', ms=9, mfc='#ec4647', mec='#333333'
             Line2D([], [], ls='', marker='^', ms=9, mfc='white', mec='#333333', label='Pad')]
 ax.legend(handles=handles, loc='upper left', fontsize=8.5, framealpha=0.92, title='2000 simulated landings', title_fontsize=9)
 fig.suptitle(('Where the rocket landed: rail into the wind (confirmed)' if 'final' in RUN else 'Where the rocket landed: rail ' + LEAN) + ', 3 May 2026', x=0.06, ha='left', fontsize=14, fontweight='bold', y=0.975)
-ax.set_title(('12:58 PDT. 60 in + 48 in Iris Ultra at apogee (48 in keeps 30-100 % of its drag in the 60 in wake),\n' if 'final' in RUN else '60 in + 48 in Iris Ultra at apogee, ') + '18,000 ft ±15 %, 40 lb ±10 %, rail 5° ' + LEAN + ', HRRR winds.\n'
+SUB = os.environ.get('MAP_SUB')
+ax.set_title((SUB + '\n' if SUB else '12:58 PDT. 60 in + 48 in Iris Ultra at apogee (48 in keeps 30-100 % of its drag in the 60 in wake),\n' if 'final' in RUN else '60 in + 48 in Iris Ultra at apogee, ') + '18,000 ft ±15 %, ' + os.environ.get('MAP_MASS', '40') + ' lb ±10 %, rail 5° ' + LEAN + ', HRRR winds.\n'
              'Simulated (Monte Carlo); search the solid line first, then dashed, then dotted.', loc='left', fontsize=9, color='#444444')
 fig.text(0.99, 0.008, 'Imagery: Esri, Maxar, Earthstar Geographics', ha='right', fontsize=7, color='#666666')
 fig.tight_layout()
