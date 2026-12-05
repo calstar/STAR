@@ -59,9 +59,14 @@ Things we also need and have to guess or ask about:
 
 - **Launch site.** I assumed FAR, because it is the only site the code models.
   Please confirm.
-- **Descent mass** (from the airframe size or build records). The descent rate
-  goes as √(m / CdS).
+- **Descent mass: now the biggest unknown.** With the chute areas known, the
+  descent rate goes as √(m / CdS), so a 20 % mass error moves descent time, and
+  therefore drift, by about 10 %. Until a number is found, estimate it from
+  airframe size and materials or a similar STAR rocket and sample about ±20 %.
 - **Stability:** how strongly it weathercocks into the wind on the rail.
+
+Deploying at apogee keeps the rocket under canopy from apogee to the ground,
+the longest possible drift, so plan for a large search area.
 
 ### 2.2 Winds for that day
 
@@ -273,7 +278,8 @@ fetchers are tested against saved fixture files.
 3. Where the apogee estimate came from (altimeter, sim, or a guess), and how
    confident we are in it.
 4. Parachutes: canopy type or maker of each, so Cd can be pinned down.
-5. Rough mass and diameter of the rocket.
+5. Descent mass after burnout: build records, a weigh-in sheet, or a similar
+   rocket to compare? This is now the biggest unknown.
 6. Was there a tracker? A GPS or radio packet received partway through the
    flight shrinks the search enormously. Also, were there any sightings:
    direction last seen, or "chute seen"?
