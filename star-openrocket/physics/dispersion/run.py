@@ -320,8 +320,13 @@ class DispersionResult:
         return int(self.x.size)
 
 
-def run_dispersion(spec: DispersionSpec, workers=1, on_progress=None):
-    """Run the whole thing. `workers` > 1 flies samples in processes."""
+def run_dispersion(spec: DispersionSpec, workers=1, on_progress=None, mp_context=None):
+    """Run the whole thing. `workers` > 1 flies samples in processes.
+
+    `mp_context` is passed to the process pool; the API passes "spawn" because
+    it runs this inside a server thread, and forking a threaded process can
+    copy a lock someone else holds. The CLI's default fork is fine.
+    """
     t_start = time.time()
     ctx = Context(spec)
     rng = np.random.default_rng(spec.seed)
@@ -329,8 +334,10 @@ def run_dispersion(spec: DispersionSpec, workers=1, on_progress=None):
 
     pool = None
     if workers and workers > 1:
+        import multiprocessing
+        ctx_mp = multiprocessing.get_context(mp_context) if mp_context else None
         pool = ProcessPoolExecutor(max_workers=workers, initializer=_worker_init,
-                                   initargs=(spec.model_dump_json(),))
+                                   initargs=(spec.model_dump_json(),), mp_context=ctx_mp)
     try:
         res = fly_all(ctx, d, workers, on_progress, "flying", pool)
         ok = np.array([r["ok"] for r in res], bool)

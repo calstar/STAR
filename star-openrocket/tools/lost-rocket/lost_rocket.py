@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import sys
 from datetime import datetime, timezone
@@ -43,7 +42,7 @@ sys.path.insert(0, APP)
 from physics.dispersion import DispersionSpec, run_dispersion  # noqa: E402
 from physics.dispersion.export import write_all  # noqa: E402
 from physics.dispersion.run import _top_apogee, default_workers  # noqa: E402
-from physics.dispersion.spec import WindSource, WindUncertainty  # noqa: E402
+from physics.dispersion.spec import WindUncertainty  # noqa: E402
 from physics.site import FAR_ELEV_M  # noqa: E402
 
 
@@ -75,108 +74,28 @@ def resolve_mass(doc, notes):
 
 
 def resolve_wind(doc, notes, fetch=True):
-    """Turn the wind recipe into resolved sources + uncertainty."""
+    """Turn the wind recipe into resolved sources + uncertainty
+    (physics.winds.resolve; the API uses the same function)."""
+    from physics.winds.resolve import load_files, resolve
+
     w = doc.get("wind") or {}
-    if "sources" in w and w["sources"] and isinstance(w["sources"][0], dict):
+    if w.get("sources") and isinstance(w["sources"][0], dict):
         return  # already resolved
     when = _parse_time(doc.get("launch_time_utc"))
-    wanted = w.get("sources") or ["auto"]
-    station = w.get("surface_station", "MHV")
-    window = float(w.get("igra_window_h", 6.0))
-    unc = w.get("uncertainty", "auto")
+    wanted = [s for s in (w.get("sources") or ["auto"]) if not s.startswith("file:")]
+    files = load_files([s[5:] for s in (w.get("sources") or []) if s.startswith("file:")], load)
+    if not fetch:
+        wanted = ["climatology"]
     top = _top_apogee(DispersionSpec.model_validate(_with_dummy_wind(doc))) + 1500.0 + FAR_ELEV_M
-
-    sources, tried = [], []
-
-    def attempt(name, fn):
-        try:
-            got = fn()
-            got = got if isinstance(got, list) else [got]
-            if got:
-                sources.extend(got)
-                tried.append("%s: used %s" % (name, ", ".join(s.label for s in got)))
-            else:
-                tried.append("%s: nothing for this time" % name)
-        except Exception as exc:  # noqa: BLE001 -- every reason goes in the report
-            tried.append("%s: not used (%s: %s)" % (name, type(exc).__name__, exc))
-
-    auto = "auto" in wanted
-    if when is None and any(s != "climatology" and not s.startswith("file:") for s in wanted):
-        raise SystemExit("wind sources other than climatology need launch_time_utc")
-    if fetch and (auto or "hrrr" in wanted):
-        from physics.winds import hrrr
-        attempt("HRRR", lambda: hrrr.bracketing(when, top))
-    have_model = any(s.label.startswith("HRRR") for s in sources)
-    if fetch and ("era5" in wanted or (auto and not have_model)):
-        from physics.winds import era5
-        attempt("ERA5", lambda: era5.analysis(when, top))
-    if fetch and (auto or "igra" in wanted):
-        from physics.winds import igra
-        attempt("IGRA soundings within %g h" % window,
-                lambda: igra.soundings_near(when, window_h=window))
-    for s in wanted:
-        if s.startswith("file:"):
-            path = s[5:]
-            attempt("file %s" % path, lambda p=path: [WindSource.model_validate(x)
-                                                     for x in _as_list(load(p))])
-
-    clim_unc = None
-    if not sources or "climatology" in wanted:
-        from physics.winds import climatology
-        month = (when or datetime.now(timezone.utc)).month
-        src, clim_unc = climatology.monthly(month)
-        sources.append(src)
-        tried.append("climatology: used month %d (no day-of source)" % month
-                     if len(sources) == 1 else "climatology: used month %d" % month)
-
-    if fetch and station and when is not None and not (len(sources) == 1 and clim_unc):
-        from physics.winds import metar
-        try:
-            sw = metar.surface_wind(station, when)
-            if sw is None:
-                tried.append("surface %s: no observation within 30 min" % station)
-            else:
-                anchored = []
-                for s in sources:
-                    if s.label.startswith(("HRRR", "ERA5")):
-                        s = metar.anchor(s, sw[0], sw[1], FAR_ELEV_M,
-                                         label="K%s (%d obs, %.1f m/s)" % (
-                                             station, sw[2], math.hypot(sw[0], sw[1])))
-                    anchored.append(s)
-                sources = anchored
-                tried.append("surface K%s: %.1f m/s from %03.0f, anchors the lowest 300 m"
-                             % (station, math.hypot(sw[0], sw[1]),
-                                (math.degrees(math.atan2(-sw[0], -sw[1]))) % 360))
-        except Exception as exc:  # noqa: BLE001
-            tried.append("surface %s: not used (%s)" % (station, exc))
-
-    if unc == "auto":
-        if clim_unc is not None and len(sources) == 1:
-            u = clim_unc
-        else:
-            from physics.winds.uncertainty import from_sources
-            same_time = _nearest_group(sources, when)
-            u = from_sources(same_time, FAR_ELEV_M, top - FAR_ELEV_M)
-    else:
-        u = WindUncertainty.model_validate(unc)
+    sources, unc, tried = resolve(when if fetch else None, top, wanted or ["auto"],
+                                  w.get("surface_station", "MHV"),
+                                  float(w.get("igra_window_h", 6.0)), files)
+    if w.get("uncertainty", "auto") != "auto":
+        unc = WindUncertainty.model_validate(w["uncertainty"])
     doc["wind"] = {"sources": [s.model_dump(mode="json") for s in sources],
-                   "uncertainty": u.model_dump(mode="json")}
+                   "uncertainty": unc.model_dump(mode="json")}
     notes.append("Wind sources tried:")
     notes.extend("  - " + t for t in tried)
-
-
-def _nearest_group(sources, when):
-    """The sources nearest the launch time, one per kind, for sizing the
-    error from their disagreement."""
-    if when is None:
-        return sources
-    best = {}
-    for s in sources:
-        kind = s.label.split()[0] + (s.label.split()[1] if s.label.startswith("IGRA") else "")
-        dt = abs((s.time_utc - when).total_seconds()) if s.time_utc else 1e12
-        if kind not in best or dt < best[kind][0]:
-            best[kind] = (dt, s)
-    return [s for _, s in best.values()]
 
 
 def _as_list(x):
