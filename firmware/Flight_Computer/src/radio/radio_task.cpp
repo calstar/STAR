@@ -25,8 +25,6 @@ constexpr uint32_t kEvConfig = 1u << 1;
 constexpr uint32_t kBusyTimeoutMs = 20;  // > calibrate 3.5 ms + TCXO 5 ms
 constexpr uint32_t kFrameTimeoutMs = 10;
 constexpr uint32_t kSetupRetryMs = 5000;
-// Proposal pending review, like the key and window in arm_gate.h.
-constexpr uint8_t kTargetId = 0x01;
 
 // Ryan's SpiBus over board_spi (SPI1, CS PC4, BUSY PC5).
 class BoardBus : public SpiBus {
