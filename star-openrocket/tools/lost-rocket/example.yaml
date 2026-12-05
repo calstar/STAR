@@ -1,0 +1,56 @@
+# The lost rocket. Replace every PLACEHOLDER with what the team knows, and say
+# where each number came from in its `source` -- the report prints them all.
+#
+#   python3 tools/lost-rocket/lost_rocket.py tools/lost-rocket/example.yaml -o out/
+#
+# A Dist is {dist: fixed|normal|truncnormal|uniform|circular|discrete, ...,
+# source: "..."}; see physics/dispersion/dists.py.
+
+name: Lost rocket search
+launch_time_utc: "2024-03-01T18:30:00Z"   # PLACEHOLDER: date and time of the launch
+launch_time_sigma_min: 15                  # how sure we are of that time, minutes
+
+vehicle:
+  mass: {dist: normal, mean: 15.0, sd_frac: 0.03, unit: kg,
+         source: "PLACEHOLDER: recorded mass; 3 % weighing tolerance"}
+  propellant_kg: 0.0       # set to the motor's propellant mass if weighed loaded
+  d_body: 0.1016           # m, PLACEHOLDER
+  l_body: 2.0              # m, PLACEHOLDER
+
+parachutes:
+  - name: main
+    area: 2.27             # m^2, PLACEHOLDER: the maker's quoted area
+    cd: {dist: uniform, low: 1.3, high: 2.2,
+         source: "PLACEHOLDER: Cd range for the canopy type; use the maker's Cd +-5 % if known"}
+    m_c: 0.3
+    trigger: {kind: TIME, value: 0.0}      # opened at apogee
+
+rail:
+  inclination: {dist: normal, mean: 85, sd: 1, unit: deg,
+                source: "PLACEHOLDER: rail angle, read off the launcher"}
+  heading: {dist: circular, unit: deg, source: "not recorded: any bearing"}
+
+ascent:
+  model: arc
+  apogee: {dist: normal, mean: 3000, sd_frac: 0.15, unit: m,
+           source: "pre-flight simulation (not measured); 15 % rule of thumb"}
+
+wind:
+  sources: [auto]          # or any of: hrrr, era5, igra, climatology, file:<path.json>
+  surface_station: MHV     # Mojave airport, anchors the lowest 300 m
+  igra_window_h: 6
+  uncertainty: auto        # from the sources' disagreement, floored at 2 m/s / 15 deg
+
+scenarios:
+  - {name: deployed at apogee, kind: nominal, weight: 0.75, source: "team: believed"}
+  - name: partial opening or tangle
+    kind: partial
+    weight: 0.10
+    factor: {dist: uniform, low: 0.3, high: 0.7, source: "30-70 % of full drag area"}
+    source: team judgement
+  - {name: one canopy only, kind: single, weight: 0.10, source: team judgement}
+  - {name: ballistic, kind: ballistic, weight: 0.05, source: team judgement}
+
+n: 2000
+seed: 1
+search_cell_m: 100
