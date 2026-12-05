@@ -11,7 +11,8 @@ Two kinds of area, because they answer different questions:
   eigenvalues. Cheap, comparable across runs, and wrong when the cloud is
   not elliptical (two scenarios, or a banana).
 * **Highest-density region** -- the smallest region holding p of the points,
-  from a Gaussian KDE. The threshold is the (1-p) quantile of the density at
+  from a Gaussian KDE whose kernel is sized from a robust spread, so a far
+  failure cluster does not blur the nominal one (see `hdr`). The threshold is the (1-p) quantile of the density at
   the samples themselves (Hyndman 1996), so it needs no grid integration;
   the grid is only for drawing the contour and measuring its area.
 
@@ -91,7 +92,27 @@ def sigma_summary(x, y):
 
 # -- highest-density regions --------------------------------------------------
 
-GRID_N = 160
+#: Grid cells per axis are chosen so a cell is at most a third of the kernel
+#: width, between these bounds.
+GRID_MIN, GRID_MAX = 64, 512
+
+
+def _robust_frame(x, y):
+    """Centre, principal axes and a robust 1-sigma along each.
+
+    The scale along each axis is the smaller of the standard deviation and
+    1.4826 x MAD. For one cloud the two agree; for a nominal cluster plus a
+    far failure cluster the standard deviation is the distance between them,
+    and a kernel that wide smears both clusters over the field between.
+    """
+    pts = np.vstack([x, y])
+    centre = np.median(pts, axis=1)
+    _, vec = np.linalg.eigh(np.cov(pts))
+    proj = vec.T @ (pts - centre[:, None])
+    sd = proj.std(axis=1)
+    mad = 1.4826 * np.median(np.abs(proj - np.median(proj, axis=1)[:, None]), axis=1)
+    s = np.where(mad > 0.0, np.minimum(sd, mad), sd)
+    return centre, vec, s
 
 
 def hdr(x, y, levels):
@@ -100,8 +121,13 @@ def hdr(x, y, levels):
     Returns {"levels": [{p, area_m2, contours}], "note"}. A cloud with no
     spread (every sample on one point, or on a line) has no density to
     contour; that comes back with empty contours and a note, not an error.
+
+    The density is a binned Gaussian KDE in coordinates whitened by
+    `_robust_frame`, with Scott's factor n^(-1/6) (two dimensions): an
+    isotropic kernel there is an ellipse along the cloud's own axes in
+    metres, as wide as one cluster's spread, not the whole cloud's.
     """
-    from scipy.stats import gaussian_kde
+    from scipy.ndimage import gaussian_filter, map_coordinates
 
     x = np.asarray(x, float)
     y = np.asarray(y, float)
@@ -109,26 +135,43 @@ def hdr(x, y, levels):
     if x.size < 10:
         out["note"] = "too few samples to estimate a density"
         return out
-    pts = np.vstack([x, y])
-    lam = np.linalg.eigvalsh(np.cov(pts))
+    lam = np.linalg.eigvalsh(np.cov(np.vstack([x, y])))
     if lam[0] <= 1e-9 * max(lam[1], 1e-12) or lam[1] <= 1e-9:
         out["note"] = "the landing points have no 2-D spread; no density contour"
         return out
-    kde = gaussian_kde(pts)
-    dens_at = kde(pts)
-    bw = float(np.sqrt(kde.covariance.diagonal()).max())
-    pad = 3.0 * bw
-    xs = np.linspace(x.min() - pad, x.max() + pad, GRID_N)
-    ys = np.linspace(y.min() - pad, y.max() + pad, GRID_N)
-    X, Y = np.meshgrid(xs, ys)
-    F = kde(np.vstack([X.ravel(), Y.ravel()])).reshape(X.shape)
-    cell = (xs[1] - xs[0]) * (ys[1] - ys[0])
+    centre, vec, s = _robust_frame(x, y)
+    if s.min() <= 1e-9 * s.max():
+        out["note"] = "the landing points have no 2-D spread; no density contour"
+        return out
+    u, v = (vec.T @ (np.vstack([x, y]) - centre[:, None])) / s[:, None]
+    n = x.size
+    h = n ** (-1.0 / 6.0)
+    pad = 4.0 * h
+
+    def axis(a):
+        lo, hi = a.min() - pad, a.max() + pad
+        m = int(min(GRID_MAX, max(GRID_MIN, math.ceil((hi - lo) / (h / 3.0)))))
+        return np.linspace(lo, hi, m + 1)
+
+    eu, ev = axis(u), axis(v)
+    du, dv = eu[1] - eu[0], ev[1] - ev[0]
+    H, _, _ = np.histogram2d(v, u, bins=[ev, eu])          # rows v, columns u
+    F = gaussian_filter(H, sigma=(h / dv, h / du), mode="constant") / (n * du * dv)
+    cu = 0.5 * (eu[:-1] + eu[1:])
+    cv = 0.5 * (ev[:-1] + ev[1:])
+    dens_at = map_coordinates(F, [(v - cv[0]) / dv, (u - cu[0]) / du], order=1)
+    jac = float(s[0] * s[1])                              # whitened area -> m^2
+
+    def to_xy(line):
+        q = np.asarray(line, float) * s
+        return (centre + q @ vec.T).tolist()
+
     for p in levels:
         thr = float(np.quantile(dens_at, 1.0 - p))
-        area = float((F >= thr).sum() * cell)
-        out["levels"].append({"p": p, "threshold": thr, "area_m2": area,
-                              "contours": contour(xs, ys, F, thr)})
-    out["bandwidth_m"] = bw
+        area = float((F >= thr).sum() * du * dv * jac)
+        out["levels"].append({"p": p, "threshold": thr / jac, "area_m2": area,
+                              "contours": [to_xy(c) for c in contour(cu, cv, F, thr)]})
+    out["bandwidth_m"] = float(h * s.max())
     return out
 
 

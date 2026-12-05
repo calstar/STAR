@@ -62,17 +62,28 @@ def decode_messages(blobs, lat, lon):
 
 
 def _split(data):
-    """Split concatenated GRIB messages."""
-    import eccodes
-    import io
-    f = io.BytesIO(data)
-    msgs = []
+    """Split concatenated GRIB messages by their own length fields.
+
+    Not eccodes' file reader: that needs a real file descriptor and refuses a
+    BytesIO. GRIB2 carries the total length in octets 9-16 of section 0,
+    GRIB1 in octets 5-7.
+    """
+    msgs, i = [], 0
     while True:
-        h = eccodes.codes_new_from_file(f, eccodes.CODES_PRODUCT_GRIB)
-        if h is None:
+        i = data.find(b"GRIB", i)
+        if i < 0 or i + 16 > len(data):
             break
-        msgs.append(eccodes.codes_get_message(h))
-        eccodes.codes_release(h)
+        edition = data[i + 7]
+        if edition == 2:
+            n = int.from_bytes(data[i + 8:i + 16], "big")
+        elif edition == 1:
+            n = int.from_bytes(data[i + 4:i + 7], "big")
+        else:
+            raise ValueError("GRIB edition %d at byte %d" % (edition, i))
+        if n < 16 or i + n > len(data) or data[i + n - 4:i + n] != b"7777":
+            raise ValueError("truncated or corrupt GRIB message at byte %d" % i)
+        msgs.append(data[i:i + n])
+        i += n
     return msgs
 
 

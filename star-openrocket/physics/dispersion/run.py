@@ -23,7 +23,7 @@ import numpy as np
 
 from physics.dispersion import stats as S
 from physics.dispersion.ascent import arc_apogee, rocketpy_apogee
-from physics.dispersion.spec import DispersionSpec
+from physics.dispersion.spec import APOGEE_DETECT_S, DispersionSpec
 from physics.dispersion.windpert import BaseWind, Perturber, height_grid
 from physics.schema import Config, Device, ProfileWind, Trigger, TriggerKind
 from physics.schema import Vehicle as DescentVehicle
@@ -193,7 +193,7 @@ def _devices(ctx, i, d, h, warn):
             # An altimeter set above the apogee reached fires on the way down
             # past apogee -- i.e. at once. Clamped rather than refused, and
             # counted, because a sampled low apogee is not a broken config.
-            trig = Trigger(kind="TIME", value=0.0)
+            trig = Trigger(kind="TIME", value=APOGEE_DETECT_S)
             warn.append("%s altitude above sampled apogee: opened at apogee" % p.name)
         out.append(Device(name=p.name, CdS=cds, D0=p.diameter, m_c=p.m_c,
                           trigger=trig, delay=p.delay))
@@ -243,6 +243,11 @@ def fly_one(ctx: Context, d: Draws, i: int):
         run = integrate(config, which, resample=False)
     except (ValueError, RuntimeError) as exc:
         return {"ok": False, "message": str(exc)}
+    for dev, st in zip(devices, run.states):
+        if dev is _BALLISTIC:
+            continue
+        if not st.stretched or st.t_d + st.t_f > run.t_ground:
+            warn.append("%s did not inflate before landing" % dev.name)
     xd = float(run.traj.x[-1]) if len(run.traj.x) else 0.0
     yd = float(run.traj.y[-1]) if len(run.traj.y) else 0.0
     return {"ok": True, "x": a.x + xd, "y": a.y + yd, "ax": a.x, "ay": a.y,

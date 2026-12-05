@@ -29,6 +29,13 @@ STRICT = ConfigDict(extra="forbid", allow_inf_nan=False)
 N_MAX = 20000
 
 
+#: "Deployed at apogee" fires after the altimeter detects apogee, not at the
+#: instant: ~1 s for a barometric altimeter's descent-confirmation window
+#: (placeholder -- typical, not measured for a STAR altimeter). It also keeps
+#: the solver off a zero-airspeed line stretch, which it refuses.
+APOGEE_DETECT_S = 1.0
+
+
 def _default(src):
     return "default placeholder -- %s; replace with a measured value" % src
 
@@ -50,8 +57,9 @@ class Parachute(BaseModel):
                                 "the filling distance; defaults to the "
                                 "diameter of `area`.")
     m_c: float = Field(default=0.0, ge=0.0, description="Canopy + lines mass, kg.")
-    trigger: Trigger = Field(default_factory=lambda: Trigger(kind="TIME", value=0.0),
-                             description="Default: opens at apogee.")
+    trigger: Trigger = Field(default_factory=lambda: Trigger(kind="TIME", value=APOGEE_DETECT_S),
+                             description="Default: at apogee, after the "
+                             "altimeter's apogee-detect lag.")
     delay: float = Field(default=0.0, ge=0.0)
 
     @model_validator(mode="after")
