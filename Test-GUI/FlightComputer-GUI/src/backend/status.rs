@@ -64,7 +64,7 @@ pub struct StatusView {
 /// receiver does not start (ground_task.h), and on a Heltec its constant ones.
 fn idle_on_the_ground(name: &str, station: bool) -> bool {
     const ALWAYS: [&str; 2] = ["state", "stream_rate_hz"];
-    const FC_TASKS: [&str; 7] = ["battery", "idle_", "adc_", "gnss_", "emmc", "nand", "sensor_errors"];
+    const FC_TASKS: [&str; 7] = ["battery", "idle_", "adc_", "gnss_", "emmc", "nand", "sensor_"];
     ALWAYS.contains(&name) || (!station && FC_TASKS.iter().any(|p| name.starts_with(p)))
 }
 

@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "dev_ism330dhcx.h"
 #include "emmc_log.h"
 #include "fake_baro.h"
 #include "fake_gnss.h"
@@ -51,12 +52,13 @@ static int phase_at(uint32_t t) {
 }
 
 /* IMU raw: accel z by phase (1 g = 2049 LSB at 0.488 mg), the rest varies
- * with time so a reordered or stale sample cannot pass. */
+ * with time so a reordered or stale sample cannot pass. The temperature
+ * moves slowly (the chip's own is 52 Hz): it is read once per batch. */
 static void imu_truth(uint32_t t, int16_t out[7]) {
     static const int16_t accel_z[] = {2049, 16393, 0, 2049}; /* 1, 8, 0, 1 g */
     uint32_t ms = t / 1000U;
-    out[0] = (int16_t)(ms % 256U);  /* temp */
-    out[1] = (int16_t)(ms % 1000U); /* gyro x */
+    out[0] = (int16_t)((t / 100000U) % 256U); /* temp, every 0.1 s */
+    out[1] = (int16_t)(ms % 1000U);           /* gyro x */
     out[2] = (int16_t)-(int16_t)(ms % 700U);
     out[3] = (int16_t)(t % 30011U);
     out[4] = (int16_t)(ms % 97U); /* accel x */
@@ -103,7 +105,7 @@ static void gps_truth(uint32_t t, ubx_pvt_t* v) {
 
 #define BS EMMC_BLOCK_SIZE
 #define DATA_START EMMC_LOG_DEFAULT_DATA_START
-#define CAPACITY (DATA_START + 8192U)
+#define CAPACITY (DATA_START + 32768U) /* 16 MB: 20 s at ~176 kB/s */
 
 typedef struct {
     uint8_t* blocks;
@@ -211,7 +213,8 @@ static void read_image(const card_t* card, image_t* img, unsigned max) {
 /* ------------------------------------------------------------------ */
 /* The simulated board.                                               */
 
-#define MAX_RECS 40000U
+#define MAX_RECS 160000U /* 20 s: 133k IMU, 8k high-g, 2k baro, GNSS */
+#define LOG_CHUNKS 12U   /* as emmc_stm32.c */
 #define WAKE_LATENCY_US 37U
 
 typedef struct {
@@ -227,15 +230,20 @@ typedef struct {
     gnss_core_t gnss;
     uint32_t next_gps_us, next_pps_us;
     unsigned n_gnss;
-    uint32_t chunk_start_ms;         /* first record of the chunk now filling */
-    uint32_t sealed_before_stall_ms; /* chunk_start_ms when the card stalled */
+    uint32_t chunk_start_ms; /* first record of the chunk now filling */
+    uint32_t chunk_open_ms[LOG_CHUNKS]; /* first record of each chunk slot */
+    uint32_t written_before_ms; /* records before this were on the card */
     bool stall_seen;
     card_t card;
     emmc_log_t log;
-    emmc_log_chunk_t chunks[4];
+    emmc_log_chunk_t chunks[LOG_CHUNKS];
     uint8_t scratch[BS];
     flight_state_t state;
-    uint32_t now, next_imu, next_highg, edge_imu, edge_highg, next_service;
+    uint32_t now, next_imu, next_highg, edge_highg, next_service;
+    /* The board's IMU edge ring (board_exti_ring) */
+    volatile uint32_t imu_ring[SENSORS_EDGE_RING];
+    volatile uint32_t imu_count;
+    uint32_t imu_posted;
     rec_t* produced; /* everything the core emitted while recording */
     unsigned n_produced, n_type[3];
     uint32_t first_t[3], last_t[3], backwards[3];
@@ -259,11 +267,6 @@ static void sink(void* ctx, uint8_t type, const void* data, uint8_t len) {
         w->n_type[i]++;
     }
     uint32_t now_ms = w->now / 1000U;
-    if (!w->stall_seen && w->faults.card_fail_until_ms &&
-        now_ms >= w->faults.card_fail_from_ms) {
-        w->stall_seen = true;
-        w->sealed_before_stall_ms = w->chunk_start_ms;
-    }
     bool had = w->log.has_fill;
     uint8_t c = w->log.fill_chunk, blk = w->log.fill_block;
     uint16_t off = w->log.fill_offset;
@@ -271,7 +274,8 @@ static void sink(void* ctx, uint8_t type, const void* data, uint8_t len) {
     if (w->log.has_fill &&
         (!had || w->log.fill_chunk != c || w->log.fill_block < blk ||
          (w->log.fill_block == blk && w->log.fill_offset < off)))
-        w->chunk_start_ms = now_ms; /* this record opened a new chunk */
+        w->chunk_open_ms[w->log.fill_chunk] = w->chunk_start_ms =
+            now_ms; /* this record opened a new chunk */
     if (ok) {
         w->appended++;
     } else {
@@ -286,13 +290,40 @@ static void sink(void* ctx, uint8_t type, const void* data, uint8_t len) {
     }
 }
 
+static int32_t diff(uint32_t a, uint32_t b) {
+    return (int32_t)(a - b);
+}
+
+/* One ODR tick of the IMU at t: its gyro and accel words into the FIFO
+ * (TAG_CNT the slot modulo 4), and its data-ready edge into the ring. */
+static void imu_tick(world_t* w, uint32_t t) {
+    int16_t v[7];
+    imu_truth(t, v);
+    uint8_t cnt = (uint8_t)(t / SENSORS_IMU_PERIOD_US) & 3U;
+    fake_regs_fifo_push(&w->imu, ISM330_TAG_GYRO, cnt, &v[1]);
+    fake_regs_fifo_push(&w->imu, ISM330_TAG_ACCEL, cnt, &v[4]);
+    w->imu_ring[w->imu_count % SENSORS_EDGE_RING] = t;
+    w->imu_count++;
+}
+
+static void imu_until(world_t* w, uint32_t t) {
+    while (diff(w->next_imu, t) <= 0) {
+        imu_tick(w, w->next_imu);
+        w->next_imu += SENSORS_IMU_PERIOD_US;
+    }
+}
+
+/* The edge that raises EV_IMU: every SENSORS_IMU_BATCH (board_exti). */
+static uint32_t next_post(const world_t* w) {
+    uint32_t left = SENSORS_IMU_BATCH - w->imu_count % SENSORS_IMU_BATCH;
+    return w->next_imu + (left - 1U) * SENSORS_IMU_PERIOD_US;
+}
+
 static void set_chips(world_t* w, uint32_t t) {
     int16_t v[7];
     imu_truth(t, v);
-    for (int i = 0; i < 7; ++i) {
-        w->imu.regs[0x20 + 2 * i] = (uint8_t)v[i];
-        w->imu.regs[0x21 + 2 * i] = (uint8_t)((uint16_t)v[i] >> 8);
-    }
+    w->imu.regs[0x20] = (uint8_t)v[0]; /* OUT_TEMP, as of now */
+    w->imu.regs[0x21] = (uint8_t)((uint16_t)v[0] >> 8);
     int8_t g[3];
     highg_truth(t, g);
     w->highg.regs[0x29] = (uint8_t)g[0];
@@ -324,17 +355,21 @@ static void world_init(world_t* w, const faults_t* faults) {
     w->card.fail_until_ms = w->faults.card_fail_until_ms;
     fake_regs_init(&w->imu, false);
     w->imu.regs[0x0F] = 0x6B;
+    w->imu.fifo = true;
     fake_regs_init(&w->highg, true);
     w->highg.regs[0x0F] = 0x32;
     memcpy(w->baro.prom, fake_baro_datasheet_prom, sizeof(w->baro.prom));
 
     static const emmc_port_t port = {c_start, c_read, c_write, NULL, NULL};
     emmc_log_config_t cfg = emmc_log_default_config();
-    emmc_log_init(&w->log, &port, &w->card, &cfg, w->chunks, 4, w->scratch);
+    emmc_log_init(&w->log, &port, &w->card, &cfg, w->chunks, LOG_CHUNKS,
+                  w->scratch);
 
     w->core.imu_bus = fake_regs_bus(&w->imu);
     w->core.highg_bus = fake_regs_bus(&w->highg);
     w->core.baro_bus = fake_baro_bus(&w->baro);
+    w->core.imu_edges.t_us = w->imu_ring;
+    w->core.imu_edges.count = &w->imu_count;
     w->core.sink.record = sink;
     w->core.sink.ctx = w;
     set_chips(w, 0);
@@ -355,6 +390,15 @@ static void world_init(world_t* w, const faults_t* faults) {
 
 static void service_card(world_t* w) {
     w->card.now_ms = w->now / 1000U;
+    if (!w->stall_seen && w->faults.card_fail_until_ms &&
+        w->card.now_ms >= w->faults.card_fail_from_ms) {
+        /* The first write to meet the stall: everything before the oldest
+         * chunk still waiting for the card had been written. */
+        w->stall_seen = true;
+        w->written_before_ms = emmc_log_backlog(&w->log)
+                                   ? w->chunk_open_ms[w->log.write_chunk]
+                                   : w->chunk_start_ms;
+    }
     for (int i = 0; i < 4; ++i) { /* the writer loops while there is work */
         emmc_log_service(&w->log, w->now / 1000U);
         if (emmc_log_backlog(&w->log) == 0)
@@ -362,28 +406,25 @@ static void service_card(world_t* w) {
     }
 }
 
-static int32_t diff(uint32_t a, uint32_t b) {
-    return (int32_t)(a - b);
-}
-
 static void fly(world_t* w) {
     while (diff(FLIGHT_US, w->now) > 0) {
         uint32_t wake = w->now + sensors_core_wait_us(&w->core, w->now);
         if (wake == w->now)
             wake++;
-        if (diff(w->next_imu, wake) < 0)
-            wake = w->next_imu;
+        if (diff(next_post(w), wake) < 0)
+            wake = next_post(w);
         if (diff(w->next_highg, wake) < 0)
             wake = w->next_highg;
         if (diff(w->next_service, wake) < 0)
             wake = w->next_service;
         if (diff(w->next_gps_us, wake) < 0)
             wake = w->next_gps_us;
+        imu_until(w, wake);
         uint32_t ev = 0;
-        if (diff(w->next_imu, wake) <= 0) {
+        if (w->imu_count / SENSORS_IMU_BATCH !=
+            w->imu_posted / SENSORS_IMU_BATCH) {
             ev |= SENSORS_EV_IMU;
-            w->edge_imu = w->next_imu;
-            w->next_imu += SENSORS_IMU_PERIOD_US;
+            w->imu_posted = w->imu_count;
         }
         if (diff(w->next_highg, wake) <= 0) {
             ev |= SENSORS_EV_HIGHG;
@@ -393,13 +434,15 @@ static void fly(world_t* w) {
         uint32_t now = ev ? wake + WAKE_LATENCY_US : wake;
         if (diff(now, w->now) > 0)
             w->now = now;
-        /* Chips latch a sample at its data-ready edge. */
-        set_chips(w, ev & SENSORS_EV_IMU ? w->edge_imu : w->now);
+        /* The IMU keeps sampling while the task wakes; the high-g latches
+         * its sample at its edge. */
+        imu_until(w, w->now);
+        set_chips(w, ev & SENSORS_EV_HIGHG ? w->edge_highg : w->now);
         if (phase_at(w->now) == BOOST && w->state == FLIGHT_ARMED)
             change_state(w, FLIGHT_LAUNCHED);
         if (phase_at(w->now) == DESCENT && w->state == FLIGHT_LAUNCHED)
             change_state(w, FLIGHT_RECOVERY);
-        sensors_core_step(&w->core, ev, w->edge_imu, w->edge_highg, w->now);
+        sensors_core_step(&w->core, ev, w->edge_highg, w->now);
         if (diff(w->now, w->next_gps_us) >= 0) { /* gnss_task, 1 ms */
             uint8_t buf[512];
             if (diff(w->now, w->next_pps_us) >= 0) {
@@ -470,9 +513,15 @@ static void check_sensor_rates(void) {
     nominal();
     double s = FLIGHT_US / 1e6;
     double imu = W.n_type[0] / s, hg = W.n_type[1] / s, baro = W.n_type[2] / s;
-    EXPECT(imu > 833.3 * 0.99 && imu < 833.3 * 1.01, "IMU %.1f Hz", imu);
+    double odr = 1e6 / SENSORS_IMU_PERIOD_US;
+    EXPECT(imu > odr * 0.99 && imu < odr * 1.01, "IMU %.1f Hz", imu);
     EXPECT(hg > 400 * 0.99 && hg < 400 * 1.01, "high-g %.1f Hz", hg);
-    EXPECT(baro > 49 && baro < 51, "baro %.1f Hz", baro);
+    /* 9 pressures per 10 conversions of 9.04 ms: 99.6 Hz */
+    EXPECT(baro > 98 && baro < 100, "baro %.1f Hz", baro);
+    EXPECT(W.core.imu_overruns == 0 && W.core.imu_resyncs == 0 &&
+               W.core.imu.missed_drdy == 0,
+           "IMU FIFO: %u overruns, %u resyncs, %u unstamped",
+           W.core.imu_overruns, W.core.imu_resyncs, W.core.imu.missed_drdy);
     note("IMU %.1f Hz, high-g %.1f Hz, baro %.1f Hz over %.0f s", imu, hg, baro,
          s);
 }
@@ -491,7 +540,14 @@ static void check_sample_values(void) {
             imu_truth(t, v);
             int16_t got[7] = {s.temp,     s.gyro[0],  s.gyro[1], s.gyro[2],
                               s.accel[0], s.accel[1], s.accel[2]};
-            EXPECT(memcmp(v, got, sizeof(v)) == 0,
+            /* The temperature is the batch's, read up to two batches and
+             * a wake after the sample: it may be the next 0.1 s's. */
+            int16_t later[7];
+            imu_truth(t + 2U * SENSORS_IMU_BATCH * SENSORS_IMU_PERIOD_US +
+                          WAKE_LATENCY_US,
+                      later);
+            EXPECT(memcmp(&v[1], &got[1], 6 * sizeof(v[0])) == 0 &&
+                       (got[0] == v[0] || got[0] == later[0]),
                    "IMU sample at t=%u us differs from the profile", t);
         } else if (r->type == REC_HIGHG) {
             rec_highg_t s;
@@ -504,11 +560,13 @@ static void check_sample_values(void) {
             rec_baro_t s;
             memcpy(&s, r->data, sizeof(s));
             int p = phase_at(t);
-            /* A D1/D2 pair that straddles a phase change (D1 before it, D2
-             * after) mixes two vectors; it must still be a sane pressure. */
+            /* A pressure is compensated with the last temperature, up to
+             * ten conversions before it: one that straddles a phase change
+             * mixes two vectors; it must still be a sane pressure. */
             bool exact =
                 s.temp_c100 == kBaro[p].temp && s.pressure_pa == kBaro[p].p;
-            bool boundary = phase_at(t + 2U * SENSORS_BARO_STEP_US) != p &&
+            bool boundary = phase_at(t - (SENSORS_BARO_TEMP_EVERY + 1U) *
+                                             SENSORS_BARO_STEP_US) != p &&
                             s.pressure_pa >= 70000 && s.pressure_pa <= 110000;
             EXPECT(exact || boundary,
                    "baro at t=%u us: %d.%02d C %d Pa, expected %d Pa", t,
@@ -591,25 +649,26 @@ static void check_emmc_stall(void) {
     EXPECT(w.card.failed_writes > 0, "the stall never hit a write");
     EXPECT(w.log.stats.write_errors > 0, "log did not report the failures");
     /* The sensors never waited on the card. */
-    EXPECT(w.n_type[0] > 833 * 20 * 99 / 100, "IMU fell to %u samples",
+    EXPECT(w.n_type[0] > 6666 * 20 * 99 / 100, "IMU fell to %u samples",
            w.n_type[0]);
     static image_t img;
     read_image(&w.card, &img, MAX_RECS);
     EXPECT(img.super_ok && img.bad_blocks == 0, "card image damaged");
-    /* Every record in a chunk sealed before the stall is on the card. The
-     * chunk still open when the card stalled is not covered: the log latches
-     * FAULT and drops it (the eMMC log's owner is changing that to retry);
-     * its loss is reported in the detail. */
-    uint32_t cut = w.sealed_before_stall_ms;
+    /* Every record the card had taken before it stalled is still on it. The
+     * chunks not yet written when it stalled (the one filling, and at this
+     * rate often one sealed within the last writer pass) are not covered:
+     * the log latches FAULT and drops them (the eMMC log's owner is
+     * changing that to retry); their loss is reported in the detail. */
+    uint32_t cut = w.written_before_ms;
     EXPECT(w.stall_seen && cut >= 2000U,
-           "no sealed history before the stall (cut %u ms)", cut);
+           "no written history before the stall (cut %u ms)", cut);
     unsigned before = 0, on_card = 0, open_lost = 0;
     for (unsigned i = 0; i < w.n_produced; ++i)
         before += w.produced[i].t_ms < cut;
     for (unsigned i = 0; i < img.n; ++i)
         on_card +=
             img.recs[i].type >= EMMC_REC_USER_FIRST && img.recs[i].t_ms < cut;
-    EXPECT(on_card == before, "%u of %u sealed pre-stall records on the card",
+    EXPECT(on_card == before, "%u of %u written pre-stall records on the card",
            on_card, before);
     for (unsigned i = 0; i < w.n_produced; ++i) {
         uint32_t t = w.produced[i].t_ms;
@@ -622,9 +681,9 @@ static void check_emmc_stall(void) {
         open_lost += !found;
     }
     note(
-        "%u writes timed out; sensors kept full rate; sealed data (< %u ms) "
-        "intact; open chunk lost %u records; disk %s, %u dropped, %u chunks "
-        "lost",
+        "%u writes timed out; sensors kept full rate; written data (< %u ms) "
+        "intact; unwritten chunks lost %u records; disk %s, %u dropped, %u "
+        "chunks lost",
         w.card.failed_writes, cut, open_lost,
         w.log.disk == EMMC_DISK_FAULT ? "FAULT" : "mounted",
         w.log.stats.dropped, w.log.stats.chunks_lost);
@@ -651,11 +710,12 @@ static void check_fault_imu_silent(void) {
             gap = t - prev;
         prev = t;
     }
-    EXPECT(gap <= 500000U + SENSORS_RETRY_US + 2 * SENSORS_IMU_PERIOD_US,
+    EXPECT(gap <= 500000U + SENSORS_RETRY_US +
+                      3U * SENSORS_IMU_BATCH * SENSORS_IMU_PERIOD_US,
            "IMU gap %u us", gap);
     EXPECT(w.n_type[1] == 400 * 20, "high-g disturbed: %u samples",
            w.n_type[1]);
-    EXPECT(w.n_type[2] >= 49 * 20, "baro disturbed: %u", w.n_type[2]);
+    EXPECT(w.n_type[2] >= 98 * 20, "baro disturbed: %u", w.n_type[2]);
     note("IMU gap %.2f s, recovered after %u inits; high-g and baro unaffected",
          gap / 1e6, w.core.imu.inits);
     world_free(&w);
@@ -709,7 +769,7 @@ typedef struct {
 
 static const check_t checks[] = {
     {"sensor_rates",
-     "IMU 833 Hz, high-g 400 Hz, baro ~50 Hz over a 20 s flight",
+     "IMU 6667 Hz via its FIFO, high-g 400 Hz, baro ~100 Hz over 20 s",
      check_sensor_rates},
     {"sample_values", "every sample equals the flight profile (raw, exact)",
      check_sample_values},
@@ -721,7 +781,7 @@ static const check_t checks[] = {
      "card image: superblock, block CRCs, one session, states",
      check_emmc_roundtrip},
     {"emmc_stall",
-     "card times out 0.5 s: sensors unaffected, sealed data intact",
+     "card times out 0.5 s: sensors unaffected, written data intact",
      check_emmc_stall},
     {"gps", "GNSS cold start 9600 -> 115200, 10 Hz fixes = truth, PPS-stamped",
      check_gps},

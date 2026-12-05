@@ -3,6 +3,8 @@
 #include <stddef.h>
 
 enum {
+    REG_FIFO_CTRL3 = 0x09,
+    REG_FIFO_CTRL4 = 0x0A,
     REG_COUNTER_BDR_REG1 = 0x0B,
     REG_INT1_CTRL = 0x0D,
     REG_WHO_AM_I = 0x0F,
@@ -11,7 +13,14 @@ enum {
     REG_CTRL3_C = 0x12,
     REG_CTRL4_C = 0x13,
     REG_OUT_TEMP_L = 0x20,
+    REG_FIFO_STATUS1 = 0x3A,
+    REG_FIFO_DATA_OUT_TAG = 0x78,
 };
+
+#define FIFO_MODE_BYPASS 0x00U
+#define FIFO_MODE_CONTINUOUS 0x06U
+#define FIFO_STATUS2_OVR_IA 0x40U      /* p.70 */
+#define FIFO_STATUS2_OVR_LATCHED 0x08U /* p.70, cleared by the read */
 
 #define SPI_READ 0x80U       /* bit 7 = 1: read (p.21) */
 #define CTRL3_SW_RESET 0x01U /* self-clearing (p.51) */
@@ -46,7 +55,28 @@ int ism330_init(const dev_bus_t* bus) {
     return ism330_init_with(bus, 0x74, 0x71);
 }
 
+static int configure(const dev_bus_t* bus, uint8_t ctrl1_xl, uint8_t ctrl2_g,
+                     int fifo);
+
 int ism330_init_with(const dev_bus_t* bus, uint8_t ctrl1_xl, uint8_t ctrl2_g) {
+    return configure(bus, ctrl1_xl, ctrl2_g, 0);
+}
+
+int ism330_init_fifo(const dev_bus_t* bus, uint8_t ctrl1_xl, uint8_t ctrl2_g) {
+    return configure(bus, ctrl1_xl, ctrl2_g, 1);
+}
+
+static int write_verified(const dev_bus_t* bus, uint8_t reg, uint8_t want) {
+    uint8_t value = 0;
+    if (write_reg(bus, reg, want) != DEV_OK ||
+        read_reg(bus, reg, &value) != DEV_OK) {
+        return DEV_ERR_BUS;
+    }
+    return value == want ? DEV_OK : DEV_ERR_VERIFY;
+}
+
+static int configure(const dev_bus_t* bus, uint8_t ctrl1_xl, uint8_t ctrl2_g,
+                     int fifo) {
     if (!bus || !bus->xfer || !bus->delay_ms) {
         return DEV_ERR_PARAM;
     }
@@ -74,14 +104,44 @@ int ism330_init_with(const dev_bus_t* bus, uint8_t ctrl1_xl, uint8_t ctrl2_g) {
         uint8_t want = config[i].reg == REG_CTRL1_XL  ? ctrl1_xl
                        : config[i].reg == REG_CTRL2_G ? ctrl2_g
                                                       : config[i].value;
-        if (write_reg(bus, config[i].reg, want) != DEV_OK ||
-            read_reg(bus, config[i].reg, &value) != DEV_OK) {
-            return DEV_ERR_BUS;
-        }
-        if (value != want) {
-            return DEV_ERR_VERIFY;
+        int err = write_verified(bus, config[i].reg, want);
+        if (err != DEV_OK) {
+            return err;
         }
     }
+    if (!fifo) {
+        return DEV_OK;
+    }
+    /* BDR = ODR for both: the FIFO's rate codes are the ODR codes (p.44). */
+    uint8_t bdr = (uint8_t)((ctrl2_g & 0xF0U) | (ctrl1_xl >> 4));
+    int err = write_verified(bus, REG_FIFO_CTRL3, bdr);
+    return err != DEV_OK
+               ? err
+               : write_verified(bus, REG_FIFO_CTRL4, FIFO_MODE_CONTINUOUS);
+}
+
+int ism330_fifo_reset(const dev_bus_t* bus) {
+    if (!bus) {
+        return DEV_ERR_PARAM;
+    }
+    if (write_reg(bus, REG_FIFO_CTRL4, FIFO_MODE_BYPASS) != DEV_OK ||
+        write_reg(bus, REG_FIFO_CTRL4, FIFO_MODE_CONTINUOUS) != DEV_OK) {
+        return DEV_ERR_BUS;
+    }
+    return DEV_OK;
+}
+
+int ism330_fifo_status(const dev_bus_t* bus, uint16_t* words, int* overrun) {
+    if (!bus || !words || !overrun) {
+        return DEV_ERR_PARAM;
+    }
+    const uint8_t tx[3] = {(uint8_t)(SPI_READ | REG_FIFO_STATUS1), 0, 0};
+    uint8_t rx[3];
+    if (bus->xfer(bus->ctx, tx, rx, sizeof(tx)) != DEV_OK) {
+        return DEV_ERR_BUS;
+    }
+    *words = (uint16_t)(rx[1] | (uint16_t)(rx[2] & 0x03U) << 8);
+    *overrun = (rx[2] & (FIFO_STATUS2_OVR_IA | FIFO_STATUS2_OVR_LATCHED)) != 0U;
     return DEV_OK;
 }
 
@@ -115,5 +175,36 @@ int ism330_read(const dev_bus_t* bus, ism330_sample_t* out) {
         out->gyro[i] = le16(&rx[3 + 2 * i]);
         out->accel[i] = le16(&rx[9 + 2 * i]);
     }
+    return DEV_OK;
+}
+
+int ism330_fifo_word(const dev_bus_t* bus, ism330_fifo_word_t* out) {
+    if (!bus || !out) {
+        return DEV_ERR_PARAM;
+    }
+    const uint8_t tx[8] = {(uint8_t)(SPI_READ | REG_FIFO_DATA_OUT_TAG)};
+    uint8_t rx[8];
+    if (bus->xfer(bus->ctx, tx, rx, sizeof(tx)) != DEV_OK) {
+        return DEV_ERR_BUS;
+    }
+    /* TAG_SENSOR[7:3], TAG_CNT[2:1], TAG_PARITY[0] (Table 158, p.85) */
+    out->tag = (uint8_t)(rx[1] >> 3);
+    out->cnt = (uint8_t)((rx[1] >> 1) & 0x03U);
+    for (int i = 0; i < 3; ++i) {
+        out->xyz[i] = le16(&rx[2 + 2 * i]);
+    }
+    return DEV_OK;
+}
+
+int ism330_read_temp(const dev_bus_t* bus, int16_t* out) {
+    if (!bus || !out) {
+        return DEV_ERR_PARAM;
+    }
+    const uint8_t tx[3] = {(uint8_t)(SPI_READ | REG_OUT_TEMP_L), 0, 0};
+    uint8_t rx[3];
+    if (bus->xfer(bus->ctx, tx, rx, sizeof(tx)) != DEV_OK) {
+        return DEV_ERR_BUS;
+    }
+    *out = le16(&rx[1]);
     return DEV_OK;
 }

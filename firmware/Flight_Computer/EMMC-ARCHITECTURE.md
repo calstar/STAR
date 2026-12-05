@@ -191,25 +191,25 @@ sensor tasks ──append──► [chunk 0][chunk 1][chunk 2][chunk 3] ──wr
   `flush_interval_ms` (default 1 s), on Un-arm, or on `emmc_log_flush()`.
   That bounds how much a power cut can lose to ~1 s plus the chunk in flight.
 
-### 5.4 Sizing (assumed data rates; replace with the real sensor configs)
+### 5.4 Sizing (the default sensor settings, `fc_config_defaults()`)
 
 ```
-IMU        1.66 kHz × (6 B header + 12 B) ≈ 30 kB/s
-high-g     1 kHz    × (6 + 6)             ≈ 12 kB/s
-baro       100 Hz   × (6 + 8)             ≈  1.4 kB/s
-GNSS       10 Hz    × (6 + ~40)           ≈  0.5 kB/s
-block overhead 24/512 ≈ 5 %               → ≈ 46 kB/s, call it 50 kB/s
+IMU        6667 Hz × (6 B header + 18 B) ≈ 160 kB/s   (FIFO, every sample)
+high-g     400 Hz  × (6 + 7)             ≈   5.2 kB/s
+baro       ~100 Hz × (6 + 12)            ≈   1.8 kB/s (OSR 4096)
+GNSS       10 Hz   × (6 + ~40)           ≈   0.5 kB/s
+block overhead 24/512 ≈ 5 %              → ≈ 176 kB/s
 ```
 
 | Quantity | Arithmetic | Result |
 |---|---|---|
-| RAM for the log | 4 chunks × 16 KB + 512 B scratch | ≈ 65 KB of the 320 KB AXI SRAM |
-| Card stall it rides out | 64 KB ÷ 50 kB/s | ≈ 1.3 s |
-| Bus time per chunk | 16 KB ÷ (21.5 MHz × 4 bit ÷ 8) ≈ 16 KB ÷ 10.75 MB/s | ≈ 1.5 ms |
-| Recording time on 4 GB | 3.95 GB ÷ 50 kB/s | ≈ 79,000 s ≈ 22 h of armed time |
+| RAM for the log | 12 chunks × 16 KB + 512 B scratch | ≈ 193 KB of the 320 KB AXI SRAM (the NAND backup log takes 5 more, 80 KB) |
+| Card stall it rides out | 192 KB ÷ 176 kB/s | ≈ 1.1 s |
+| Bus time per chunk | 16 KB ÷ (21.5 MHz × 4 bit ÷ 8) ≈ 16 KB ÷ 10.75 MB/s | ≈ 1.5 ms, every ~93 ms |
+| Recording time on 4 GB | 3.95 GB ÷ 176 kB/s | ≈ 22,400 s ≈ 6 h of armed time |
 | Padding cost at a 1 s flush when nearly idle | ≤ 16 KB/s | still days of capacity |
 
-When the card fills, recording stops (FULL) instead of wrapping around. 22 h
+When the card fills, recording stops (FULL) instead of wrapping around. 6 h
 is many flights, and the log is wiped deliberately with a new epoch, not by
 overwriting.
 

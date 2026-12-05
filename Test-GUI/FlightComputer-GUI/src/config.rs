@@ -207,10 +207,10 @@ static FIELDS: [Field; N] = [
         .source("u-blox M10 interface description, CFG-SIGNAL-*_ENA; the module's default, which the firmware does not change yet (firmware src/app/fc_config.c)")
         .help("Which satellite systems to track. Fixed at the module's default until the firmware sends CFG-SIGNAL."),
     // ---- IMU (ISM330DHCX)
-    Field::new(14, "imu_odr_hz", "IMU", "Output data rate", Ty::U16, 833, "Hz")
-        .choices(&[26, 52, 104, 208, 416, 833])
-        .source("ST ISM330DHCX datasheet DS13012 Rev 7 p.49 Table 43 (ODR_XL) / p.50 Table 46 (ODR_G); up to 833 Hz, the rate the sensor task and eMMC log are tested at (firmware src/app/fc_config.c)")
-        .help("IMU sample rate, for both accel and gyro."),
+    Field::new(14, "imu_odr_hz", "IMU", "Output data rate", Ty::U16, 6667, "Hz")
+        .choices(&[26, 52, 104, 208, 416, 833, 1666, 3332, 6667])
+        .source("ST ISM330DHCX datasheet DS13012 Rev 7 p.49 Table 43 (ODR_XL) / p.50 Table 46 (ODR_G); 6667 Hz is the chip's top rate, read from its FIFO in ~1 ms batches with every sample stamped at its own data-ready edge (firmware src/app/sensors_core.c, src/app/fc_config.c)")
+        .help("IMU sample rate, for both accel and gyro. The noise per √Hz is the same at every rate; a higher rate sees faster motion and fills the log faster (~160 kB/s at 6667 Hz)."),
     Field::new(15, "imu_accel_fs_g", "IMU", "Accel range", Ty::U8, 16, "g")
         .choices(&[2, 4, 8, 16])
         .labels(&[(2, "±2 g"), (4, "±4 g"), (8, "±8 g"), (16, "±16 g")])
@@ -231,7 +231,7 @@ static FIELDS: [Field; N] = [
         .choices(&[256, 512, 1024, 2048, 4096])
         .labels(&[(256, "256 (0.6 ms)"), (512, "512 (1.2 ms)"), (1024, "1024 (2.3 ms)"), (2048, "2048 (4.5 ms)"), (4096, "4096 (9.0 ms)")])
         .source("TE MS5611-01BA03 datasheet p.3 (max conversion time per OSR)")
-        .help("Barometer oversampling. Higher is less noise but slower."),
+        .help("Barometer oversampling. Higher is less noise but slower. Pressure comes once per conversion (the temperature it needs is re-read every tenth): ~100 Hz at 4096."),
     // ---- what this board is
     Field::new(19, "role", "Board", "Role", Ty::U8, 0, "")
         .choices(&[0, 1])
@@ -490,10 +490,10 @@ mod tests {
 
     #[test]
     fn defaults_match_the_firmware_today() {
-        // chips/dev_ism330dhcx.c: CTRL1_XL 0x74 (833 Hz, ±16 g), CTRL2_G 0x71 (833 Hz, ±4000 dps);
+        // app/fc_config.c: the IMU at 6667 Hz (CTRL1_XL 0xA4, CTRL2_G 0xA1), ±16 g, ±4000 dps;
         // app/sensors_core.h: high-g 400 Hz; app/gnss_core.h: 100 ms, airborne 4g.
         let d = defaults();
-        assert_eq!((d["imu_odr_hz"], d["imu_accel_fs_g"], d["imu_gyro_fs_dps"]), (833, 16, 4000));
+        assert_eq!((d["imu_odr_hz"], d["imu_accel_fs_g"], d["imu_gyro_fs_dps"]), (6667, 16, 4000));
         assert_eq!(d["highg_odr_hz"], 400);
         assert_eq!((d["gnss_rate_ms"], d["gnss_dyn_model"]), (100, 8));
         // radio/sx1262_setup.h kDefaultLora and bringup_task.c, as fc_config_defaults().

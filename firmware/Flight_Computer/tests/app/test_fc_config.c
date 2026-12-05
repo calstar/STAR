@@ -114,11 +114,13 @@ static void test_unreadable_slot_is_skipped(void) {
 }
 
 static void test_sensor_registers_from_the_settings(void) {
-    /* The defaults are exactly the old constants (0x74, 0x71, 0x37, ...). */
+    /* The defaults: the IMU at its top ODR, 6667 Hz (1010), +-16 g and
+     * +-4000 dps as before; the rest the old constants (0x37, ...). */
     fc_config_t c = fc_config_defaults();
     sensors_settings_t s = sensors_settings(&c);
-    CHECK(s.imu_ctrl1_xl == 0x74 && s.imu_ctrl2_g == 0x71);
+    CHECK(s.imu_ctrl1_xl == 0xA4 && s.imu_ctrl2_g == 0xA1);
     CHECK(s.imu_period_us == SENSORS_IMU_PERIOD_US);
+    CHECK(s.imu_batch == SENSORS_IMU_BATCH);
     CHECK(s.highg_ctrl1 == 0x37 &&
           s.highg_period_us == SENSORS_HIGHG_PERIOD_US);
     CHECK(s.baro_osr_step == 4 && s.baro_step_us == SENSORS_BARO_STEP_US);
@@ -130,9 +132,14 @@ static void test_sensor_registers_from_the_settings(void) {
     c.baro_osr = 512;
     s = sensors_settings(&c);
     CHECK(s.imu_ctrl1_xl == 0x48 && s.imu_ctrl2_g == 0x40);
-    CHECK(s.imu_period_us == 9615);
+    CHECK(s.imu_period_us == 9615 && s.imu_batch == 1);
     CHECK(s.highg_ctrl1 == 0x27 && s.highg_period_us == 20000);
-    CHECK(s.baro_osr_step == 1 && s.baro_step_us == 2000);
+    CHECK(s.baro_osr_step == 1 && s.baro_step_us == 1170); /* its maximum */
+    /* The old 833 Hz is still a choice, one sample per wake. */
+    c.imu_odr_hz = 833;
+    s = sensors_settings(&c);
+    CHECK((s.imu_ctrl1_xl >> 4) == 7 && s.imu_period_us == 1200);
+    CHECK(s.imu_batch == 1);
 }
 
 int main(void) {

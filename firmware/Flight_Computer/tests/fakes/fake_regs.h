@@ -27,9 +27,25 @@ typedef struct {
     uint8_t write_reg[64];
     uint8_t write_val[64];
     unsigned delays_ms;
+    /* ISM330DHCX FIFO (fifo = true): words go in with fake_regs_fifo_push
+     * while FIFO_CTRL4 (0Ah) says Continuous; a read frame from 78h pops one
+     * word, FIFO_STATUS1/2 (3Ah) give the count and the latched overrun,
+     * Bypass empties it. Full: the oldest word is overwritten (p.45). */
+    bool fifo;
+    uint8_t fifo_word[438][7];
+    unsigned fifo_head, fifo_n;
+    bool fifo_ovr_latched;
+    unsigned fifo_pushed, fifo_popped;
+    /* Called after every register write (a test's hook into "the chip took
+     * another sample while the bus was busy"). */
+    void (*on_write)(void* ctx, uint8_t reg, uint8_t value);
+    void* on_write_ctx;
 } fake_regs_t;
 
 void fake_regs_init(fake_regs_t* f, bool ms_bit);
 dev_bus_t fake_regs_bus(fake_regs_t* f);
+/* One FIFO word: tag (TAG_SENSOR), time slot cnt (0..3), x, y, z. */
+void fake_regs_fifo_push(fake_regs_t* f, uint8_t tag, uint8_t cnt,
+                         const int16_t xyz[3]);
 
 #endif
