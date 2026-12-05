@@ -57,9 +57,15 @@ Ground tab's **Ground stations** card, pick the other's port and press *Connect*
   only counts toward that station's share. The card shows, per station, frames heard,
   share of what the rocket sent, frames no other station heard, and signal. It also shows
   how many frames every station lost.
-- **Only the yagi arms.** Arm and Un-arm go out on whichever link is the yagi. A monopole
-  alone cannot arm; the button is greyed out and says why. *Set yagi* / *Set monopole*
-  sets a station's antenna (STATION_SET), as holding the board's PRG button for 3 s does.
+- **Either one alone works**, Arm included: one station, on either antenna, receives,
+  tracks and arms by itself.
+- **With both, the yagi arms.** Arm and Un-arm go out on the station set as the yagi.
+- **Which is which** is each board's own setting, kept in its flash: nothing on the board
+  can tell what is screwed into its antenna port. A new board says monopole. *Set yagi* /
+  *Set monopole* changes it (STATION_SET), as holding the board's PRG button for 3 s does
+  (the LED then blinks once for monopole, twice for yagi). The app learns it from the
+  board's INFO (`heltec yagi`) and its `antenna` row. If both boards say the same, Arm is
+  greyed out and says which to change: the app does not guess.
 - **Same radio settings.** The card lists any radio field (frequency, SF, bandwidth, CR,
   sync word) that differs between the stations. One button gives the second station the
   first one's settings and saves them. The Config tab edits the first station.

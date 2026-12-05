@@ -320,16 +320,49 @@ fn a_sensor_turned_back_on_resumes_after_a_gap() {
 }
 
 #[test]
-fn two_stations_heard_as_one_and_only_the_yagi_arms() {
+fn either_station_alone_hears_arms_and_tracks() {
+    for port in [SIM_MONOPOLE, SIM_YAGI] {
+        let r = Rig::on(port);
+        let name = if port == SIM_YAGI { "yagi" } else { "monopole" };
+        assert!(r.wait(8.0, |v| v.ground.stations.len() == 1 && !v.ground.merged.is_empty()), "{port}: {:?}", r.b.view().ground.merged);
+        assert!(r.b.view().ground.can_arm, "{port}: {}", r.b.view().ground.arm_via);
+        assert_eq!(r.b.view().ground.arm_via, format!("Arm and Un-arm go out on the {name} station"));
+        r.send(Command::GroundArm);
+        assert!(r.wait(15.0, |v| v.ground.command.starts_with("Armed")), "{port}: {}", r.b.view().ground.command);
+        assert!(r.wait(20.0, |_| r.b.ground_track().points.iter().any(|p| p.alt > 610.0 + 500.0)), "{port}: track");
+        let g = r.b.view().ground;
+        assert!(g.stations[0].arms && g.stations[0].name == name);
+    }
+}
+
+#[test]
+fn two_stations_heard_as_one_and_the_yagi_arms() {
     let r = Rig::on(SIM_MONOPOLE);
     let v = r.b.view();
     assert!(v.link.station, "a Heltec: the window hides the Flights tab");
-    assert!(!v.ground.can_arm && v.ground.arm_via.contains("No yagi"), "{}", v.ground.arm_via);
+    assert_eq!(v.ground.arm_via, "Arm and Un-arm go out on the monopole station", "alone, it arms");
 
     r.send(Command::StationConnect { port: SIM_YAGI.into() });
     assert!(r.wait(5.0, |v| v.ground.second.ready && v.ground.can_arm), "{:?}", r.b.view().ground.second);
     assert_eq!(r.b.view().ground.arm_via, "Arm and Un-arm go out on the yagi station");
     assert!(r.b.view().ground.second.mismatch.is_empty(), "both on the defaults");
+
+    // Each board's antenna is its own setting: two that say the same are refused
+    // rather than guessed at, until one is set right.
+    r.send(Command::StationAntenna { second: true, antenna: 0 });
+    assert!(r.wait(5.0, |v| !v.ground.can_arm), "{}", r.b.view().ground.arm_via);
+    assert!(
+        r.b.view().ground.arm_via.starts_with("Neither station is set as the yagi (monopole and monopole)"),
+        "{}",
+        r.b.view().ground.arm_via
+    );
+    r.send(Command::StationAntenna { second: false, antenna: 1 });
+    r.send(Command::StationAntenna { second: true, antenna: 1 });
+    assert!(r.wait(5.0, |v| v.ground.arm_via.starts_with("Both stations are set as the yagi")), "{}", r.b.view().ground.arm_via);
+    assert!(!r.b.view().ground.can_arm);
+    r.send(Command::StationAntenna { second: false, antenna: 0 });
+    assert!(r.wait(5.0, |v| v.ground.can_arm), "{}", r.b.view().ground.arm_via);
+    assert_eq!(r.b.view().ground.arm_via, "Arm and Un-arm go out on the yagi station");
     assert!(r.wait(8.0, |v| v.ground.stations.len() == 2 && !v.ground.merged.is_empty()));
 
     // The monopole is the first link; Arm goes out on the second.

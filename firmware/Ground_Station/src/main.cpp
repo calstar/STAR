@@ -1,7 +1,7 @@
-// The ground station on a Heltec WiFi LoRa 32 V4: one board per antenna (the
-// yagi one arms the rocket, the monopole one only listens). Everything the
-// station decides is in ground_core.cpp; this file is the board: SPI and the
-// SX1262's pins, the front end, flash (NVS), USB and the PRG button.
+// The ground station on a Heltec WiFi LoRa 32 V4: one board per antenna, yagi
+// or monopole (the app sends Arm through the yagi when it has both). Everything
+// the station decides is in ground_core.cpp; this file is the board: SPI and
+// the SX1262's pins, the front end, flash (NVS), USB and the PRG button.
 //
 // PRG held 3 s switches the station between monopole and yagi and saves it;
 // the LED then blinks once (monopole) or twice (yagi). The app can do the

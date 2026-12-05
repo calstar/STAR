@@ -375,12 +375,23 @@ impl Controller {
         if !self.sh.client.is_ready() || !self.receiver() {
             return Err("No receiver connected".into());
         }
-        if self.second.as_ref().is_some_and(|s| s.client.is_ready() && s.name() == "yagi") {
-            return Ok(Link::Second);
+        if !self.second.as_ref().is_some_and(|s| s.client.is_ready()) {
+            return Ok(Link::Primary); // one station, whichever antenna it is on
         }
-        match self.station_name(Link::Primary).as_str() {
-            "yagi" | "receiver" => Ok(Link::Primary),
-            _ => Err("No yagi station connected: only the yagi sends Arm and Un-arm".into()),
+        // Two: the yagi sends, pointed at the rocket. The antenna is each board's
+        // own setting, so two boards can claim the same one; then nothing is sent
+        // until that is put right, rather than guess which board is which.
+        let names = [self.station_name(Link::Primary), self.station_name(Link::Second)];
+        match (names[0] == "yagi", names[1] == "yagi") {
+            (true, false) => Ok(Link::Primary),
+            (false, true) => Ok(Link::Second),
+            (true, true) => {
+                Err("Both stations are set as the yagi: set the one on the monopole with Set monopole (or hold its PRG button 3 s)".into())
+            }
+            (false, false) => Err(format!(
+                "Neither station is set as the yagi ({} and {}): set the one on the yagi with Set yagi (or hold its PRG button 3 s)",
+                names[0], names[1]
+            )),
         }
     }
 

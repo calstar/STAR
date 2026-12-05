@@ -5,10 +5,11 @@ on its own USB port of the laptop running FlightComputer-GUI:
 
 | station | antenna | what it does |
 |---|---|---|
-| **yagi** | directional, pointed at the rocket | receives, and is the only one that sends Arm / Un-arm |
-| **monopole** | omni, next to the yagi | receives only: coverage when the yagi is off-target |
+| **yagi** | directional, pointed at the rocket | receives, and sends Arm / Un-arm |
+| **monopole** | omni, next to the yagi | receives: coverage when the yagi is off-target |
 
-The GUI merges what both hear by the radio frame's sequence number.
+The GUI merges what both hear by the radio frame's sequence number. Either board works
+alone, Arm included. With both connected, the GUI sends Arm and Un-arm through the yagi only.
 
 Each board speaks the flight computer's USB protocol as a receiver
 (`Test-GUI/FlightComputer-GUI/PROTOCOL.md` §8.1). It also compiles the flight
@@ -36,7 +37,9 @@ reproducibility gate, and the core is tested with sanitizers).
 
 ## Using it
 
-- **Which station a board is:** hold PRG for 3 s to toggle. The LED then blinks once
+- **Which station a board is:** a setting, not something the board can sense. Nothing on
+  the board knows what is screwed into its antenna port. A new board starts as the
+  monopole. Hold PRG for 3 s to toggle. The LED then blinks once
   for the monopole and twice for the yagi. The app can also set it (STATION_SET). The
   choice is kept in flash and reported in INFO (`heltec yagi`) and in the `antenna`
   value row.
@@ -47,7 +50,7 @@ reproducibility gate, and the core is tested with sanitizers).
 - **Arm power:** constant at the SX1262's lowest setting, -9 dBm (`kArmPowerDbm`).
   That is about +4 dBm at the antenna on a V4.3 and about -9 dBm on a V4.2. The rocket
   is a few hundred feet away when armed, and full power into a yagi would put about
-  +10 dBm into the monopole station's front end next to it.
+  +10 dBm into the other station's front end next to it.
 
 ## Hardware assumptions to check on the bench
 

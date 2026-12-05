@@ -304,10 +304,11 @@ decodes cannot drift from the rocket's.
 - **Which antenna.** INFO's `fw_git` reads `heltec yagi` or `heltec monopole` (16 B field), and
   the `antenna` VALUE row says the same (0 monopole, 1 yagi). STATION_SET changes it;
   holding the board's PRG button 3 s toggles it. Kept in NVS.
-- **Arming is the yagi's.** RADIO_ARM and RADIO_UNARM on the monopole station answer
-  ACK result 0xFE (not the arming station) and send nothing. The yagi sends them at the
-  SX1262's lowest power (-9 dBm at the chip; about +4 dBm out of a V4.3, -9 dBm out of
-  a V4.2), whatever `radio_tx_dbm` says, because the monopole station sits beside it.
+- **Arming.** Either station sends RADIO_ARM and RADIO_UNARM. The app picks which: the
+  yagi when both are connected, the only one otherwise; it sends nothing while both say
+  the same antenna. They go out at the SX1262's lowest power (-9 dBm at the chip; about
+  +4 dBm out of a V4.3, -9 dBm out of a V4.2), whatever `radio_tx_dbm` says, because the
+  other station sits beside it.
 - **Not there:** the LOG_* commands, LOG_SELECT, ENTER_DFU and the self-test answer
   NOT_IMPLEMENTED (SET_STREAM is accepted; nothing streams); the GUI hides the tabs that
   need them. Firmware goes on over USB-C with `pio run -e heltec_v4 -t upload`.
