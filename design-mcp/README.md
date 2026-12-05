@@ -100,6 +100,8 @@ agent ──HTTPS──▶ Cloudflare ──▶ caddy (mcp.*: no cookie gate, X-
 | `openrocket_design_requests(design_id)` | the exact request bodies that design runs with (per-part masses, faces, motor, site, wind, devices); a big model's as a link plus a summary |
 | `openrocket_flight_dynamics`, `openrocket_stability`, `openrocket_recovery`, `openrocket_export_ork` | the same runs from a body built from scratch (for a saved design, `openrocket_run_design(changes=)` is the what-if) |
 | `openrocket_recovery_devices` | the parachute catalog |
+| `openrocket_dispersion(spec, winds_job_id)`, `openrocket_dispersion_status(openrocket_job_id)` | a Monte Carlo landing dispersion from a `DispersionSpec` (star-openrocket's own job, polled through to the app, not `job_status`): median landing (lat/lon, distance, bearing), 1σ major/minor/radial, density and ellipse areas per probability, search-grid cells for 50/90 % and the top 10, scenarios, sensitivity, convergence, warnings, input sources; KML, grid CSV, landing-points CSV and report as links |
+| `openrocket_historical_winds` | HRRR / ERA5 / IGRA / climatology winds for a launch time (a job, same status tool): each source found and why others were not; `openrocket_dispersion(winds_job_id=)` runs with them |
 | `feedtwin_list_runs`, `feedtwin_get_run`, `feedtwin_diff_runs` | cockpit run records and what differs between two |
 | `feedtwin_session_csv(session_id)` | a live cockpit session's whole trace as the Plots tab's CSV (the app's `history.csv`), as a link |
 
