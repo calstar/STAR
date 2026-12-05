@@ -26,6 +26,17 @@ pub mod frame_type {
 }
 
 impl RadioRx {
+    /// The RADIO_RX payload this came from (the radio log stores it).
+    pub fn pack(&self) -> Vec<u8> {
+        let mut v = vec![self.ty];
+        v.extend(self.seq.to_le_bytes());
+        v.extend(((self.rssi_dbm * 2.0).round() as i16).to_le_bytes());
+        v.extend(((self.snr_db * 4.0).round() as i16).to_le_bytes());
+        v.push(self.payload.len() as u8);
+        v.extend(&self.payload);
+        v
+    }
+
     /// RADIO_RX: u8 type, u16 seq, i16 rssi_x2, i16 snr_x4, u8 len, payload.
     pub fn unpack(b: &[u8]) -> Result<Self, String> {
         let mut r = Rd::new(b);

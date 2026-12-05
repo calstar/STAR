@@ -115,7 +115,7 @@ export interface FlightsView {
 export interface View {
   ports: { dev: string; label: string }[];
   port: string;
-  link: { open: boolean; ready: boolean; text: string; heartbeat_lost: boolean };
+  link: { open: boolean; ready: boolean; text: string; heartbeat_lost: boolean; station: boolean };
   state: Toned | null;
   notices: Notice[];
   status: StatusView;
@@ -176,10 +176,16 @@ export type Command =
   | { cmd: "ground_station_from_fix" }
   | { cmd: "ground_station_set"; text: string }
   | { cmd: "ground_station_clear" }
-  | { cmd: "self_test" };
+  | { cmd: "self_test" }
+  | { cmd: "station_connect"; port: string }
+  | { cmd: "station_disconnect" }
+  | { cmd: "station_antenna"; second: boolean; antenna: number }
+  | { cmd: "station_copy_radio" }
+  | { cmd: "ground_replay_speed"; speed: number }
+  | { cmd: "ground_replay_stop" };
 
 /** Native file dialogs (Rust side); the chosen path goes straight to the backend. */
-export type Pick = "config_import" | "config_export" | "flight_folder" | "flight_csv";
+export type Pick = "config_import" | "config_export" | "flight_folder" | "flight_csv" | "radio_log";
 
 /** A box of current values on the Live tab (see live.rs `Reading`). */
 export interface Reading {
@@ -221,10 +227,37 @@ export interface GroundView {
   place: string;
   where_note: string;
   track: [number, number][];
+  track_rev: number;
+  stations: StationView[];
+  merged: string;
+  second: { open: boolean; ready: boolean; port: string; text: string; mismatch: string[] };
+  arm_via: string;
+  can_arm: boolean;
+  log_file: string;
+  replay: string | null;
   gps: GpsView;
-  log: { t: string; kind: string; seq: number; rssi: string; summary: string }[];
+  log: { t: string; station: string; kind: string; seq: number; rssi: string; summary: string }[];
   command: string;
   busy: boolean;
+}
+
+/** One ground station's reception (stations.rs StationView). */
+export interface StationView {
+  name: string;
+  port: string;
+  heard: string;
+  share: string;
+  alone: string;
+  signal: string;
+  last: string;
+  stale: boolean;
+  arms: boolean;
+}
+
+/** Every fix of the flight on the Ground tab (ground.rs Track), fetched when `track_rev` changes. */
+export interface Track {
+  rev: number;
+  points: { t: number; lat: number; lon: number; alt: number; state: number }[];
 }
 
 /** The GPS card (ground.rs GpsView). Course is direction of travel from

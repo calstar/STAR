@@ -45,6 +45,32 @@ a Mac or `COMn` on Windows, and the port list puts ST's USB IDs first.
 | **Flights** | The eMMC as a file list: one row per flight (Arm to Un-arm) with start time (UTC, if GPS had a fix), length and size. *Download* saves a folder per flight under `Documents/STAR Flights/` with the raw blocks, CSVs per sensor and an events file, then plots it. *Wipe card* needs you to type WIPE. |
 | **Ground** | Only on a board whose Role is Receiver. The rocket as the receiver hears it: state, signal, last Status report (each chip's value read back vs expected, every ADC count with volts), the frames heard newest first, and **Arm / Un-arm**, sent again until the rocket's own frames show the new state (there is no radio ACK). The rocket's telemetry draws the Live tab. PROTOCOL.md section 8. |
 
+### Two ground stations
+
+The field station is two Heltec WiFi LoRa 32 V4 boards, a yagi and a monopole, each on its
+own USB port (`firmware/Ground_Station`, PROTOCOL.md 8.1). Connect one as usual. On the
+Ground tab's **Ground stations** card, pick the other's port and press *Connect*. Then:
+
+- **One stream.** Every frame either station hears goes through one merge, keyed by the
+  radio frame's sequence number and content. The first copy is the rocket's; a second copy
+  only counts toward that station's share. The card shows, per station, frames heard,
+  share of what the rocket sent, frames no other station heard, and signal. It also shows
+  how many frames every station lost.
+- **Only the yagi arms.** Arm and Un-arm go out on whichever link is the yagi. A monopole
+  alone cannot arm; the button is greyed out and says why. *Set yagi* / *Set monopole*
+  sets a station's antenna (STATION_SET), as holding the board's PRG button for 3 s does.
+- **Same radio settings.** The card lists any radio field (frequency, SF, bandwidth, CR,
+  sync word) that differs between the stations. One button gives the second station the
+  first one's settings and saves them. The Config tab edits the first station.
+- **Radio log.** Every copy, duplicates included, is written as it arrives to
+  `Documents/STAR Flights/Radio <date time>.jsonl`. Flights → *Replay a radio log…* plays
+  one back through the Ground tab at 1x, 4x or 16x and runs the same merge again.
+- A Heltec keeps no flight log, so its Flights tab is hidden.
+
+The port list offers a simulated pair (*Simulated ground station (yagi)* and *(monopole)*).
+They share one rocket that flies a few seconds after it is armed, and they lose 10 % and
+30 % of its frames.
+
 ## How it works
 
 ```text
@@ -102,9 +128,11 @@ src/lora.rs          time on air, sensitivity estimate
 src/records.rs       records.h structs -> units (one decoder for live and logs)
 src/emmc.rs          eMMC log block checks, sessions, CSV export
 src/fake_board.rs    simulated board
+src/fake_station.rs  simulated Heltec ground stations (yagi, monopole) and the rocket they share
 src/transport.rs     serial port / simulator, port listing
 src/link.rs          link thread + request/reply client
-src/backend/         controller thread, Command, View; status, live, config, flights
+src/backend/         controller thread, Command, View; status, live, config, flights, ground,
+                     stations (two-station merge, radio log, replay)
 src-tauri/           the Tauri app: main.rs (entry point, --sim, --sim-flash), config, icons (made from icons/source.png with `npx tauri icon`)
 ui/                  the window: main.ts (layout), plots.ts (uPlot), api.ts, types.ts, style.css
 tests/backend.rs     the whole app minus the window, against the simulator
@@ -120,6 +148,9 @@ cargo test        # Rust: needs no webview
 npm run e2e       # the window in Chromium (npx playwright install chromium, once)
 ```
 
+Where the machine has no IPv6, run the harness on 127.0.0.1
+(`cargo run --example serve -- --port 5179 --host 127.0.0.1`).
+
 Unit tests sit next to the code they check (CRC check value, COBS vectors,
 payload sizes against PROTOCOL.md, config ranges, LoRa time on air against
 published values, ISA altitude, block rejection, plot decimation, the simulated
@@ -127,7 +158,9 @@ board's DTR gate and armed refusals). `tests/backend.rs` drives the backend the
 way the window does, against the simulated board: connect, live stream scaled
 with the board's config, download a flight to disk, save a config and read it
 back from the board's flash after a power cycle, Apply refused with a bad value
-even when sent anyway, wipe refused without the word.
+even when sent anyway, wipe refused without the word, and two simulated ground
+stations merged into one stream with Arm going out on the yagi, logged and
+replayed.
 
 `e2e/app.spec.ts` (Playwright) loads the real window in Chromium, connected to
 the real backend over a WebSocket (`examples/serve.rs`, a fresh simulated board

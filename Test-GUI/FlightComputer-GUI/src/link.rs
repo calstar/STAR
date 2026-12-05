@@ -160,6 +160,10 @@ impl<P: Clone> Client<P> {
         self.waker = Some(w);
     }
 
+    pub fn waker(&self) -> Option<Waker> {
+        self.waker.clone()
+    }
+
     pub fn is_open(&self) -> bool {
         self.link.is_some()
     }
