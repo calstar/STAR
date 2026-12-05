@@ -160,6 +160,10 @@ export interface View {
 export interface RecordingView {
   phase: "waiting" | "recording" | "stopped";
   text: string;
+  /** The CSV being written as it records (Documents/STAR Flights/Flight data ….csv). */
+  path: string | null;
+  /** Writing the file failed: the recording is in memory only. */
+  error: string | null;
   can_stop: boolean;
   can_save: boolean;
 }

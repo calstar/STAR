@@ -56,7 +56,12 @@ mode's tabs. The mode is named in the top bar, so a tab is never mistaken for a 
 | **Flights** | bench | The eMMC as a file list: one row per flight (Arm to Un-arm) with start time (UTC, if GPS had a fix), length and size. *Download* saves a folder per flight under `Documents/STAR Flights/` with the raw blocks, CSVs per sensor and an events file, then plots it. *Wipe card* needs you to type WIPE. |
 | **Map** | both | The rocket's GPS track on an offline map: on the bench the flight open on the Flights tab, on the ground the one heard over the radio (live or replayed). The newest fix's coordinates and height sit beside its dot (in 3D, at its height); the ground station's set position and the FAR launch site are pinned. **2D** is the path on the ground; **3D** tilts the view, raises the pack's terrain and draws the path at its altitude with a curtain to the ground. *Follow* keeps the rocket in view while it moves; *Fit* frames the whole flight. Without a map pack the track is drawn on a grid. See [Map packs](#map-packs). |
 
-A recording (from Arm to *Stop*, saved as one CSV) shows in the top bar, from every tab.
+A recording (from Arm to *Stop*) shows in the top bar, from every tab. It is written as it
+goes to `Documents/STAR Flights/Flight data <date time>.csv` (UTC) and flushed to disk at
+least every half second, so a crash, a closed window or a forgotten button loses at most
+that much. Hover the bar for the file. *Stop* closes it; *Save a copy* writes it elsewhere
+too. If the folder cannot be written, the bar turns red, a notice says why, and the
+recording goes on in memory: press *Stop*, then *Save a copy*.
 
 ### Two ground stations
 
