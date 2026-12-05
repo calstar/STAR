@@ -10,7 +10,7 @@
  * Datasheet facts this file relies on (KIOXIA rev 1.0, 2021-10-07):
  *   - Identification at <= 400 kHz; data <= 26 MHz until CMD6 selects
  *     high-speed timing (p. 17). We stay in legacy timing: 129 MHz / (2 x 3)
- *     = 21.5 MHz x 4 bits ~ 10 MB/s, far above the ~60 kB/s the log needs.
+ *     = 21.5 MHz x 4 bits ~ 10 MB/s, far above the ~176 kB/s the log needs.
  *   - HS200/HS400 need VCCQ = 1.8 V; this board's VCCQ is 3V3, so 52 MHz
  *     SDR/DDR is the ceiling anyway (pp. 2, 12).
  *   - RST_n_FUNCTION (EXT_CSD[162]) ships 0: the RST_n pin is ignored. PA8
@@ -40,7 +40,7 @@ extern MMC_HandleTypeDef hmmc1;
 #define LEGACY_MAX_HZ 26000000UL
 #define AXI_SRAM_START 0x24000000UL
 #define AXI_SRAM_END 0x24050000UL /* 320 KB with the default TCM split */
-#define LOG_CHUNKS 4U             /* 64 KB: ~1 s of card stall at ~60 kB/s */
+#define LOG_CHUNKS 12U /* 192 KB: ~1.1 s of card stall at ~176 kB/s */
 
 /* DMA buffers. They must be in AXI SRAM: CubeMX's GCC script puts .bss in
  * DTCM, which the SDMMC IDMA cannot reach. BOARD_DMA_BUFFER (board.h) puts

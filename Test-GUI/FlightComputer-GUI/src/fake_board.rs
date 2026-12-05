@@ -31,7 +31,7 @@ pub const DATA_START: u32 = 8192;
 pub const CAPACITY: u32 = 0x76_0000; // blocks, THGBMTG5D1LBAIL user area (EMMC-ARCHITECTURE.md §1)
 pub const BLOCKS_PER_TICK: u32 = 64; // LOG_READ pacing: 64 blocks per 10 ms tick = 3.2 MB/s
 const MAX_STREAM_HZ: u16 = 200;
-const BARO_PERIOD_S: f64 = 0.02;
+const BARO_PERIOD_S: f64 = 0.01;
 const GNSS_PERIOD_S: f64 = 0.1;
 
 /// SplitMix64 with Box-Muller: deterministic noise, no dependency.
@@ -594,6 +594,9 @@ impl FakeBoard {
             ("emmc_blocks_total", U32, if rx { 0 } else { CAPACITY - DATA_START }, "", ""),
             ("emmc_dropped", U32, 0, "", ""),
             ("sensor_errors", U32, 0, "", ""),
+            ("sensor_imu_overruns", U32, 0, "", ""),
+            ("sensor_imu_resyncs", U32, 0, "", ""),
+            ("sensor_imu_unstamped", U32, 0, "", ""),
             ("stream_rate_hz", U16, self.stream_rate as u32, "Hz", ""),
         ];
         let count = rows.len() as u8;
@@ -725,7 +728,8 @@ impl FakeBoard {
             frames.push((rec::REC_HIGHG, rec::pack_highg(t_us, [0, 0, 1])));
         }
         // Like the board, a sensor is sent only when it has a new sample: the
-        // baro at ~50 Hz (OSR 4096, two 10 ms conversions), GNSS at 10 Hz.
+        // baro at ~100 Hz (OSR 4096: 9.04 ms conversions, one in ten a
+        // temperature), GNSS at 10 Hz.
         if m & p::STREAM_BARO != 0 && now >= self.next_baro {
             self.next_baro = (self.next_baro + BARO_PERIOD_S).max(now - BARO_PERIOD_S);
             let pr = pressure(0.0) - 8000.0 + r.gauss(0.0, 2.0);

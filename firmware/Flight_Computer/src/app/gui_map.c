@@ -75,6 +75,9 @@
     X(U32, nand->capacity,                        "nand_blocks_total",   "",       "")      \
     X(U32, nand->stats.dropped,                   "nand_dropped",        "",       "")      \
     X(U32, sensor_errors(),                       "sensor_errors",       "",       "")      \
+    X(U32, sensors.imu_overruns,                  "sensor_imu_overruns", "",       "")      \
+    X(U32, sensors.imu_resyncs,                   "sensor_imu_resyncs",  "",       "")      \
+    X(U32, sensors.imu.missed_drdy,               "sensor_imu_unstamped", "",      "")      \
     X(U16, usb_link_rate_hz(),                    "stream_rate_hz",      "Hz",     "")
 /* clang-format on */
 

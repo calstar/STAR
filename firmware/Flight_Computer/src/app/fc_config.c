@@ -26,7 +26,7 @@ fc_config_t fc_config_defaults(void) {
         .gnss_rate_ms = 100,
         .gnss_dyn_model = 8,
         .gnss_constellations = 0x1F,
-        .imu_odr_hz = 833,
+        .imu_odr_hz = 6667, /* the ISM330DHCX's top ODR, via its FIFO */
         .imu_accel_fs_g = 16,
         .imu_gyro_fs_dps = 4000,
         .highg_odr_hz = 400,
@@ -106,7 +106,7 @@ uint8_t fc_config_check(const fc_config_t* c) {
         return 12;
     if (c->gnss_constellations != 0x1F)
         return 13;
-    if (!ONE_OF(c->imu_odr_hz, 26, 52, 104, 208, 416, 833))
+    if (!ONE_OF(c->imu_odr_hz, 26, 52, 104, 208, 416, 833, 1666, 3332, 6667))
         return 14;
     if (!ONE_OF(c->imu_accel_fs_g, 2, 4, 8, 16))
         return 15;

@@ -152,7 +152,7 @@ register codes. The GUI's allowed sets (and their datasheet citations) are
 | 11 | gnss_rate_ms | u16 | 100, 125, 200, 250, 500, 1000 | 100 |
 | 12 | gnss_dyn_model | u8 | 0, 2 … 8 (CFG-NAVSPG-DYNMODEL) | 8 (airborne <4g) |
 | 13 | gnss_constellations | u8 | bits: 0 GPS, 1 SBAS, 2 Galileo, 3 BeiDou, 4 QZSS, 5 GLONASS. Only 0x1F (the module's default) until the firmware sends CFG-SIGNAL | 0x1F |
-| 14 | imu_odr_hz | u16 | 26, 52, 104, 208, 416, 833 | 833 |
+| 14 | imu_odr_hz | u16 | 26, 52, 104, 208, 416, 833, 1666, 3332, 6667 (above 833 read from the chip's FIFO) | 6667 |
 | 15 | imu_accel_fs_g | u8 | 2, 4, 8, 16 | 16 |
 | 16 | imu_gyro_fs_dps | u16 | 125, 250, 500, 1000, 2000, 4000 | 4000 |
 | 17 | highg_odr_hz | u16 | 50, 100, 400 (no 1000 Hz normal mode) | 400 |

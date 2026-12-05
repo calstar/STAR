@@ -13,6 +13,9 @@
 #define EV_MODE (1U << 4) /* sensors_task_set_active() */
 
 static sensors_core_t core;
+/* Every IMU data-ready edge's time, written by the EXTI ISR. */
+static volatile uint32_t imu_edge_t[SENSORS_EDGE_RING];
+static volatile uint32_t imu_edge_count;
 static osMutexId_t snapshot_lock;
 static osThreadId_t thread;
 static volatile bool want_active; /* written by the mode, read here */
@@ -30,6 +33,8 @@ static void to_emmc(void* ctx, uint8_t type, const void* data, uint8_t len) {
 static void sensors_task(void* argument) {
     (void)argument;
     osThreadId_t self = osThreadGetId();
+    board_exti_ring(IMU_INT1_Pin, imu_edge_t, SENSORS_EDGE_RING - 1U,
+                    &imu_edge_count, SENSORS_IMU_BATCH);
     board_exti_route(IMU_INT1_Pin, self, SENSORS_EV_IMU);
     board_exti_route(ACCEL_INT_1_Pin, self, SENSORS_EV_HIGHG);
 
@@ -37,6 +42,8 @@ static void sensors_task(void* argument) {
     core.highg_bus = board_devbus(BOARD_SPI_HIGH_G);
     core.baro_bus = board_devbus(BOARD_SPI_BARO);
     core.sink.record = to_emmc;
+    core.imu_edges.t_us = imu_edge_t;
+    core.imu_edges.count = &imu_edge_count;
 
     bool active = false; /* chips sit in power-down until the first start */
     for (;;) {
@@ -57,6 +64,9 @@ static void sensors_task(void* argument) {
             restart = false;
             fc_config_t cfg = board_config_get(); /* this arming's settings */
             core.settings = sensors_settings(&cfg);
+            /* The IMU is powered down here: no edge while the ring moves. */
+            board_exti_ring(IMU_INT1_Pin, imu_edge_t, SENSORS_EDGE_RING - 1U,
+                            &imu_edge_count, core.settings.imu_batch);
             sensors_core_init(&core, board_time_us());
             osMutexRelease(snapshot_lock);
             active = true;
@@ -75,8 +85,8 @@ static void sensors_task(void* argument) {
             active = false; /* re-init at the top, with the chips as left */
             continue;
         }
-        sensors_core_step(&core, flags, board_exti_last_us(IMU_INT1_Pin),
-                          board_exti_last_us(ACCEL_INT_1_Pin), board_time_us());
+        sensors_core_step(&core, flags, board_exti_last_us(ACCEL_INT_1_Pin),
+                          board_time_us());
         osMutexRelease(snapshot_lock);
         health_task_beat(HEALTH_SENSORS);
     }

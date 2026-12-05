@@ -17,6 +17,7 @@ typedef struct {
     int fail;        /* every transfer fails while set */
     unsigned transfers;
     uint8_t last_cmd;
+    unsigned converts_d1, converts_d2; /* conversion commands, any OSR */
 } fake_baro_t;
 
 dev_bus_t fake_baro_bus(fake_baro_t* f);

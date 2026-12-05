@@ -19,7 +19,8 @@ use crate::records::{self as rec, Decoded, P0_PA};
 /// Up to the board's MAX_RATE_HZ (200, usb_link.c). A pass is at most ~120
 /// bytes (four SAMPLE frames), so 200 Hz is ~24 kB/s: nothing for USB.
 pub const RATES: [u16; 9] = [0, 1, 2, 5, 10, 25, 50, 100, 200];
-/// 50 Hz: smooth charts; the baro (OSR 4096) and GNSS (10 Hz) are slower anyway.
+/// 50 Hz: smooth charts; the baro (~100 Hz at OSR 4096) and the IMU are
+/// decimated to it, GNSS (10 Hz) is slower anyway.
 pub const DEFAULT_RATE: u16 = 50;
 /// Seconds of history the window keeps on screen.
 pub const WINDOW_S: f64 = 30.0;

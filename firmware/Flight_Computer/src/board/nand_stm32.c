@@ -7,7 +7,7 @@
  *   - SPI mode: CS low during CMD0; >= 74 clocks with CS high after power-up
  *     (p. 16, 8.1). Init flow CMD0, CMD8, ACMD41, CMD58 (p. 9, 6.2.2).
  *   - Up to 50 MHz in SD mode; SPI mode runs default speed (<= 25 MHz). We
- *     use <= 8 MHz: ~1 MB/s, ~35x what the log needs (~28 kB/s).
+ *     use <= 8 MHz: ~1 MB/s, ~6x what the log needs (~176 kB/s).
  *   - Single-block erase is not allowed (CSD ERASE_BLK_EN, p. 14). The log
  *     never erases: it only ever writes forward.
  *   - 15-30 mA reading or writing, 150 uA standby (p. 10).
@@ -27,7 +27,7 @@
 extern SPI_HandleTypeDef hspi4;
 
 #define DEV BOARD_SPI_NAND
-#define LOG_CHUNKS 3U         /* 48 KB: ~1.7 s of NAND stall at ~28 kB/s */
+#define LOG_CHUNKS 5U         /* 80 KB: ~0.45 s of NAND stall at ~176 kB/s */
 #define DATA_MAX_HZ 8000000UL /* SPI4 after init */
 #define INIT_MAX_HZ 400000UL  /* identification */
 #define INIT_MS 1000U         /* ACMD41 loop (SD spec: 1 s) */
