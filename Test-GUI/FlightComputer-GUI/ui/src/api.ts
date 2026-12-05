@@ -2,7 +2,7 @@
 // browser tests it is a WebSocket to the test harness (examples/serve.rs),
 // which runs the same backend. Same calls, same events, either way.
 
-import type { Batch, Command, FlightPlot, Pick, Track, View } from "./types";
+import type { Batch, Command, FlightPlot, MapPack, Pick, Track, View } from "./types";
 
 export interface Listener {
   view(v: View): void;
@@ -14,6 +14,9 @@ export interface Api {
   view(): Promise<View | null>;
   flightPlot(): Promise<FlightPlot | null>;
   groundTrack(): Promise<Track | null>;
+  mapPacks(): Promise<MapPack[]>;
+  /** Bytes of a map pack's archive (maps.rs read). */
+  mapRead(pack: string, file: string, offset: number, length: number): Promise<Uint8Array>;
   pick(what: Pick): Promise<void>;
   listen(l: Listener): Promise<void>;
 }
@@ -26,6 +29,8 @@ async function tauri(): Promise<Api> {
     view: () => invoke("view"),
     flightPlot: () => invoke("flight_plot"),
     groundTrack: () => invoke("ground_track"),
+    mapPacks: () => invoke("map_packs"),
+    mapRead: async (pack, file, offset, length) => new Uint8Array(await invoke<ArrayBuffer>("map_read", { pack, file, offset, length })),
     pick: (what) => invoke("pick", { what }),
     listen: async (l) => {
       await listen<View>("view", (e) => l.view(e.payload));
@@ -67,6 +72,13 @@ function websocket(url: string): Api {
     view: () => call("view"),
     flightPlot: () => call("flight_plot"),
     groundTrack: () => call("ground_track"),
+    mapPacks: () => call("map_packs"),
+    mapRead: async (pack, file, offset, length) => {
+      const hex = await call<string>("map_read", { pack, file, offset, length });
+      const out = new Uint8Array(hex.length / 2);
+      for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+      return out;
+    },
     pick: (what) => call("pick", { what }),
     listen: async (l) => {
       listener = l;

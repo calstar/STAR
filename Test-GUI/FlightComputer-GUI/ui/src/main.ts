@@ -7,18 +7,21 @@
 import { html, nothing, render, type TemplateResult } from "lit-html";
 import { connect, type Api } from "./api";
 import { FlightPlots, LivePlots } from "./plots";
-import type { Command, Reading, ConfigView, FieldView, FlightsView, GroundView, GpsView, HeartbeatRow, Pick, Row, StatusView, Tone, Toned, View } from "./types";
+import type { TrackMap } from "./map";
+import { summary } from "./track";
+import type { Command, MapPack, TrackPoint, Reading, ConfigView, FieldView, FlightsView, GroundView, GpsView, HeartbeatRow, Pick, Row, StatusView, Tone, Toned, View } from "./types";
 import "./style.css";
 import logoBlue from "./assets/star-logo-blue.png";
 import logoWhite from "./assets/star-logo-white.png";
 
-type Tab = "status" | "live" | "config" | "flights" | "ground";
+type Tab = "status" | "live" | "config" | "flights" | "ground" | "map";
 const TABS: [Tab, string][] = [
   ["status", "Status"],
   ["live", "Live"],
   ["config", "Config"],
   ["flights", "Flights"],
   ["ground", "Ground"],
+  ["map", "Map"],
 ];
 
 const ui = {
@@ -32,6 +35,18 @@ const ui = {
   secondPort: "", // the second ground station's port, as picked
   copied: "", // which coordinate was just copied
   selfTestBusy: false,
+  mapSource: "ground" as "ground" | "flight", // the Map tab: live/replayed track or the flight being viewed
+  mapPack: "", // the chosen pack's id; "" is the first one, "none" is the grid
+  map3d: false,
+  mapFollow: true,
+};
+
+// The Map tab's data, fetched when it changes (not part of the view).
+const maps = {
+  packs: null as MapPack[] | null,
+  ground: { rev: -1, points: [] as TrackPoint[] },
+  flight: { id: 0, points: [] as TrackPoint[] },
+  busy: false,
 };
 
 let api: Api;
@@ -40,6 +55,7 @@ const live = new LivePlots(30);
 // The browser tests (the ?ws= harness, never the app) read the chart data.
 if (new URLSearchParams(location.search).has("ws")) (window as unknown as { live: LivePlots }).live = live;
 const flight = new FlightPlots();
+let trackMap: TrackMap | null = null;
 const root = document.getElementById("app")!;
 
 const send = (c: Command) => void api.send(c);
@@ -599,6 +615,101 @@ function groundTab(g: GroundView, v: View) {
   </div>`;
 }
 
+// ---------------------------------------------------------------- map
+
+function mapPack(): MapPack | null {
+  if (!maps.packs || ui.mapPack === "none") return null;
+  return maps.packs.find((p) => p.id === ui.mapPack) ?? maps.packs[0] ?? null;
+}
+
+function mapPoints(): TrackPoint[] {
+  return ui.mapSource === "ground" ? maps.ground.points : maps.flight.points;
+}
+
+function mapTab(v: View) {
+  const packs = maps.packs ?? [];
+  const pack = mapPack();
+  const flightName = v.flights.shown ? `Flight being viewed` : "Flight being viewed (none open)";
+  return html`<div class="toolbar">
+      <label class="field-inline">
+        <span>Track</span>
+        <select aria-label="Track" @change=${(e: Event) => set({ mapSource: (e.target as HTMLSelectElement).value as "ground" | "flight" })}>
+          <option value="ground" ?selected=${ui.mapSource === "ground"}>Ground station (live or replay)</option>
+          <option value="flight" ?selected=${ui.mapSource === "flight"}>${flightName}</option>
+        </select>
+      </label>
+      <label class="field-inline">
+        <span>Map</span>
+        <select aria-label="Map pack" @change=${(e: Event) => set({ mapPack: (e.target as HTMLSelectElement).value })}>
+          ${packs.map((p) => html`<option value=${p.id} ?selected=${pack?.id === p.id}>${p.name}${p.terrain ? "" : " (no terrain)"}</option>`)}
+          <option value="none" ?selected=${!pack}>No map (grid)</option>
+        </select>
+      </label>
+      <button class="ghost" title="Look again for map packs" @click=${() => void loadPacks()}>Rescan maps</button>
+      <span class="map-view" role="group" aria-label="View">
+        <button aria-pressed=${ui.map3d ? "false" : "true"} @click=${() => set({ map3d: false })}>2D</button>
+        <button aria-pressed=${ui.map3d ? "true" : "false"} @click=${() => set({ map3d: true })}>3D</button>
+      </span>
+      <label class="toggle" title="Keep the newest fix in the middle as it arrives">
+        <input type="checkbox" .checked=${ui.mapFollow} @change=${(e: Event) => set({ mapFollow: (e.target as HTMLInputElement).checked })} />
+        <span>Follow</span>
+      </label>
+      <button @click=${() => trackMap?.fit()}>Fit</button>
+    </div>
+    <p class="muted" data-testid="map-summary">${summary(mapPoints())}</p>
+    ${maps.packs && !packs.length
+      ? html`<p class="notice-inline">
+          No map packs installed, so the track is drawn on a grid. Make one with internet before the trip:
+          <code>python3 scripts/make_map_pack.py --name FAR --center 35.3466,-117.8085 --radius-km 15</code>
+        </p>`
+      : nothing}
+    ${ui.map3d && !pack?.terrain ? html`<p class="muted">3D without terrain: the ground is flat, and the path is drawn from the height of its first fix.</p>` : nothing}
+    <div class="map" data-testid="map"></div>`;
+}
+
+async function loadPacks() {
+  maps.packs = await api.mapPacks().catch(() => []);
+  draw();
+}
+
+/** Fetch whichever track changed, then bring the map up to date (Map tab only). */
+async function syncMap(v: View) {
+  if (ui.tab !== "map") return;
+  if (maps.packs === null) {
+    maps.packs = [];
+    void loadPacks();
+    return;
+  }
+  if (!maps.busy) {
+    maps.busy = true;
+    try {
+      let fetched = false;
+      if (ui.mapSource === "ground" && v.ground.track_rev !== maps.ground.rev) {
+        const t = await api.groundTrack();
+        maps.ground = { rev: t?.rev ?? v.ground.track_rev, points: t?.points ?? [] };
+        fetched = true;
+      }
+      const id = v.flights.shown?.plot_id ?? 0;
+      if (ui.mapSource === "flight" && id !== maps.flight.id) {
+        const p = id ? await api.flightPlot() : null;
+        maps.flight = { id, points: p?.id === id ? p.track : [] };
+        fetched = true;
+      }
+      if (fetched) return drawSoon(); // the summary line too; the next draw syncs the map
+    } finally {
+      maps.busy = false;
+    }
+  }
+  const el = root.querySelector<HTMLElement>("[data-testid=map]");
+  if (!el) return;
+  if (!trackMap) {
+    const { TrackMap } = await import("./map"); // MapLibre is most of the bundle: load it on first use
+    trackMap ??= new TrackMap((pack, file, offset, length) => api.mapRead(pack, file, offset, length));
+    if (new URLSearchParams(location.search).has("ws")) (window as unknown as { trackMap: TrackMap }).trackMap = trackMap;
+  }
+  trackMap.sync(el, { pack: mapPack(), points: mapPoints(), threeD: ui.map3d, follow: ui.mapFollow });
+}
+
 // ---------------------------------------------------------------- flights
 
 function flightsTab(f: FlightsView) {
@@ -729,6 +840,7 @@ function page(v: View): TemplateResult {
       <div class="panel" ?hidden=${ui.tab !== "config"}>${configTab(v.config)}</div>
       <div class="panel" ?hidden=${ui.tab !== "flights"}>${flightsTab(v.flights)}</div>
       <div class="panel" ?hidden=${ui.tab !== "ground" || !v.ground.show}>${groundTab(v.ground, v)}</div>
+      <div class="panel map-panel" ?hidden=${ui.tab !== "map"}>${mapTab(v)}</div>
     </main>
     ${noticeDialog(v)}`;
 }
@@ -769,6 +881,7 @@ function draw() {
   syncInputs();
   live.mount(view.live.plots, [...root.querySelectorAll<HTMLElement>("[data-live]")]);
   void showFlight(view.flights.shown?.plot_id ?? 0);
+  void syncMap(view);
 }
 
 /** Hover text for anything with `data-tip`. Drawn here because WebView2 does

@@ -9,6 +9,7 @@ pub mod fake_board;
 pub mod fake_station;
 pub mod link;
 pub mod lora;
+pub mod maps;
 pub mod protocol;
 pub mod radio;
 pub mod records;

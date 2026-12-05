@@ -146,6 +146,8 @@ export interface FlightPlot {
   charts: { title: string; unit: string; lines: { name: string; x: number[]; y: number[] }[] }[];
   events: [number, string][];
   x_label: string;
+  /** GNSS fixes for the Map tab (state is 255: the log does not carry it). */
+  track: TrackPoint[];
 }
 
 export type Command =
@@ -257,7 +259,29 @@ export interface StationView {
 /** Every fix of the flight on the Ground tab (ground.rs Track), fetched when `track_rev` changes. */
 export interface Track {
   rev: number;
-  points: { t: number; lat: number; lon: number; alt: number; state: number }[];
+  points: TrackPoint[];
+}
+
+/** One GNSS fix: seconds, degrees, metres above sea level, flight state. */
+export interface TrackPoint {
+  t: number;
+  lat: number;
+  lon: number;
+  alt: number;
+  state: number;
+}
+
+/** An offline map pack (maps.rs MapPack). */
+export interface MapPack {
+  id: string;
+  name: string;
+  bbox: [number, number, number, number];
+  center: [number, number];
+  basemap: boolean;
+  terrain: boolean;
+  basemap_maxzoom: number;
+  terrain_maxzoom: number;
+  attribution: string[];
 }
 
 /** The GPS card (ground.rs GpsView). Course is direction of travel from

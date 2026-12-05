@@ -43,6 +43,7 @@ a Mac or `COMn` on Windows, and the port list puts ST's USB IDs first.
 | **Live** | The board sends its newest sample of each sensor at 1–200 Hz (default 50); plots of accel, gyro, high-g, baro altitude and GNSS altitude, last 30 s. A debug view: the full-rate data goes to the eMMC. |
 | **Config** | Every setting with the value on the board next to it: LoRa (frequency, SF, bandwidth, coding rate, power, preamble, sync word, heartbeat intervals), GNSS (rate, dynamic model, constellations), IMU (ODR, accel and gyro range), high-g ODR, baro oversampling. *Apply* runs it, *Save to flash* makes the board boot with it. Shows LoRa time on air, duty and sensitivity as you edit. Import/export as JSON. |
 | **Flights** | The eMMC as a file list: one row per flight (Arm to Un-arm) with start time (UTC, if GPS had a fix), length and size. *Download* saves a folder per flight under `Documents/STAR Flights/` with the raw blocks, CSVs per sensor and an events file, then plots it. *Wipe card* needs you to type WIPE. |
+| **Map** | The rocket's GPS track on an offline map: the Ground tab's (live or replayed) or the flight open on the Flights tab. **2D** is the path on the ground; **3D** tilts the view, raises the pack's terrain and draws the path at its altitude with a curtain to the ground. *Follow* keeps the rocket in view while it moves; *Fit* frames the whole flight. Without a map pack the track is drawn on a grid. See [Map packs](#map-packs). |
 | **Ground** | Only on a board whose Role is Receiver. The rocket as the receiver hears it: state, signal, last Status report (each chip's value read back vs expected, every ADC count with volts), the frames heard newest first, and **Arm / Un-arm**, sent again until the rocket's own frames show the new state (there is no radio ACK). The rocket's telemetry draws the Live tab. PROTOCOL.md section 8. |
 
 ### Two ground stations
@@ -70,6 +71,32 @@ Ground tab's **Ground stations** card, pick the other's port and press *Connect*
 The port list offers a simulated pair (*Simulated ground station (yagi)* and *(monopole)*).
 They share one rocket that flies a few seconds after it is armed, and they lose 10 % and
 30 % of its frames.
+
+### Map packs
+
+The Map tab works offline. Its tiles come from a *map pack*, a folder made before the trip
+on a machine with internet:
+
+```bash
+pip install pmtiles
+python3 scripts/make_map_pack.py --name FAR --center 35.3466,-117.8085 --radius-km 15
+```
+
+That writes `Documents/STAR Flights/Maps/FAR/`, where the app looks (set `STAR_FC_MAPS`
+to look elsewhere). The folder holds:
+
+- `basemap.pmtiles`: roads, water, land use and buildings, cut from the Protomaps daily
+  build of OpenStreetMap, to zoom 15.
+- `terrain.pmtiles`: elevation from the AWS Terrain Tiles, to zoom 12 (about 30 m).
+- `pack.json`: the pack's name, bounds and attribution.
+
+Only the tiles inside the box are fetched, by HTTP range requests. A 6 km radius is about
+3 MB and takes 10 s; 15 km is a few times that. Copy the folder to any other laptop's
+`Maps` folder and it works there too. *Rescan maps* picks up a pack added while the app is open.
+
+Place names are left off: drawing text needs font files from the web. The terrain and the
+GPS heights are both above sea level, so in 3D the path starts on the ground at the pad.
+Without terrain the ground is flat, and the path is drawn from its first fix's height.
 
 ## How it works
 
@@ -129,12 +156,14 @@ src/records.rs       records.h structs -> units (one decoder for live and logs)
 src/emmc.rs          eMMC log block checks, sessions, CSV export
 src/fake_board.rs    simulated board
 src/fake_station.rs  simulated Heltec ground stations (yagi, monopole) and the rocket they share
+src/maps.rs          offline map packs: list them, read their PMTiles archives by byte range
 src/transport.rs     serial port / simulator, port listing
 src/link.rs          link thread + request/reply client
 src/backend/         controller thread, Command, View; status, live, config, flights, ground,
                      stations (two-station merge, radio log, replay)
 src-tauri/           the Tauri app: main.rs (entry point, --sim, --sim-flash), config, icons (made from icons/source.png with `npx tauri icon`)
-ui/                  the window: main.ts (layout), plots.ts (uPlot), api.ts, types.ts, style.css
+ui/                  the window: main.ts (layout), plots.ts (uPlot), map.ts (MapLibre, 3D path), track.ts, api.ts, types.ts, style.css
+scripts/make_map_pack.py   builds a map pack for the Map tab (run with internet, before the trip)
 tests/backend.rs     the whole app minus the window, against the simulator
 tests/firmware_writer.rs + tests/c/write_image.c   decoder vs the firmware's emmc_log.c
 e2e/app.spec.ts      the window in Chromium against the real backend (Playwright)

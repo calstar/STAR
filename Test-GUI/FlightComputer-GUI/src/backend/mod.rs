@@ -868,6 +868,8 @@ pub struct Backend {
     view: Arc<Mutex<View>>,
     plot: Arc<Mutex<Option<flights::FlightPlot>>>,
     track: Arc<Mutex<ground::Track>>,
+    /// Map packs live here: `STAR_FC_MAPS` if set, else `Maps` in the flights folder.
+    maps_root: PathBuf,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -877,6 +879,7 @@ impl Backend {
         let view = Arc::new(Mutex::new(View::default()));
         let plot = Arc::new(Mutex::new(None));
         let track = Arc::new(Mutex::new(ground::Track::default()));
+        let maps_root = std::env::var_os("STAR_FC_MAPS").map_or_else(|| crate::maps::root(&opts.flights_root), PathBuf::from);
         let (view2, plot2, track2, wake_tx) = (view.clone(), plot.clone(), track.clone(), tx.clone());
         let thread = std::thread::Builder::new()
             .name("fc-controller".into())
@@ -934,7 +937,7 @@ impl Backend {
                 c.shutdown();
             })
             .expect("spawn controller");
-        Self { tx, view, plot, track, thread: Some(thread) }
+        Self { tx, view, plot, track, maps_root, thread: Some(thread) }
     }
 
     pub fn send(&self, c: Command) {
@@ -955,6 +958,20 @@ impl Backend {
     /// `view.ground.track_rev`.
     pub fn ground_track(&self) -> ground::Track {
         self.track.lock().unwrap().clone()
+    }
+
+    /// The offline map packs on this machine (maps.rs).
+    pub fn map_packs(&self) -> Vec<crate::maps::MapPack> {
+        crate::maps::list(&self.maps_root)
+    }
+
+    /// A byte range of a map pack's archive; the window's PMTiles reader asks.
+    pub fn map_read(&self, pack: &str, file: &str, offset: u64, length: u32) -> Result<Vec<u8>, String> {
+        crate::maps::read(&self.maps_root, pack, file, offset, length)
+    }
+
+    pub fn maps_folder(&self) -> PathBuf {
+        self.maps_root.clone()
     }
 
     pub fn stop(&mut self) {
