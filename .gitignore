@@ -33,6 +33,16 @@ venv/
 __pycache__/
 **/__pycache__/
 *.py[cod]
+*.egg-info/
+**/*.egg-info/
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+**/.mypy_cache/
+.ruff_cache/
+**/.ruff_cache/
+.coverage
+htmlcov/
 
 # Node / dependencies
 node_modules/
