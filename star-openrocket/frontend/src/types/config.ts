@@ -80,13 +80,22 @@ export function defaultViewerConfig(): ViewerConfig {
 
 import type { UiConfig } from '../recovery/types/schema'
 import { defaultUiConfig } from '../recovery/lib/serialise'
+import type { RocketDocument } from '@openrocket-web'
 
 export interface OrkConfig {
   version: 1
   cad: ViewerConfig
   recovery: UiConfig
+  /**
+   * The OpenRocket tab's document (openrocket-web's RocketDocument). Part of the
+   * design, so it is versioned with it, follows the design picker, and -- like
+   * everything else here -- only the checkout holder can change it. Null for a
+   * design whose OpenRocket tab has never been edited; the tab opens a new,
+   * empty rocket for it.
+   */
+  openrocket: RocketDocument | null
 }
 
 export function defaultOrkConfig(): OrkConfig {
-  return { version: 1, cad: defaultViewerConfig(), recovery: defaultUiConfig() }
+  return { version: 1, cad: defaultViewerConfig(), recovery: defaultUiConfig(), openrocket: null }
 }

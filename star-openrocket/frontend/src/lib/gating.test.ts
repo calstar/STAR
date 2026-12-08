@@ -191,6 +191,42 @@ describe('checkout gating (CAD half)', () => {
 })
 
 /**
+ * The OpenRocket tab is openrocket-web's workbench, compiled in from outside
+ * this app, so the audit above never sees its controls -- and it shipped with
+ * none of them gated: anyone could add components and edit the rocket without
+ * the checkout. Its controls are audited where they live
+ * (openrocket-web/frontend/src/workbench/{gating,readOnly}.test.*); what has to
+ * hold here is that App wires it to the checkout at all, and keeps its document
+ * in the design rather than in the browser.
+ */
+describe('the OpenRocket tab follows the checkout', () => {
+  const app = Object.values(files).find((src) => src.includes('<OpenRocketWorkbench')) ?? ''
+  const tag = openingTags(app, 'OpenRocketWorkbench')
+
+  it('mounts the workbench once', () => {
+    expect(tag.length).toBe(1)
+  })
+
+  it('makes it read-only without the checkout', () => {
+    expect(tag[0]).toMatch(/readOnly=\{!editable\}/)
+  })
+
+  it('keeps its document in the design, not in this browser', () => {
+    expect(tag[0]).toMatch(/autosave=\{false\}/)
+    expect(tag[0]).toMatch(/onDocumentChange=\{/)
+    expect(app).toMatch(/openrocket: orkDoc/)
+  })
+
+  it('gates Load CAD into OpenRocket, which replaces that document', () => {
+    const tab = Object.entries(files).find(([p]) => p.endsWith('/OrkVsCadTab.tsx'))?.[1] ?? ''
+    const load = openingTags(tab, 'Button').find((t) => t.includes('onLoadCadIntoOrk'))
+    expect(load, 'no Load CAD button found').toBeTruthy()
+    // `action` is what lets a recovery-ui Button stay live without the checkout.
+    expect(load).not.toMatch(/\saction(\s|$)/)
+  })
+})
+
+/**
  * The design bar's bootstrap must not combine a once-only ref guard with a
  * cleanup-set `cancelled` flag.
  *
@@ -214,6 +250,19 @@ describe('design bar bootstrap', () => {
 
   it('finds the bar', () => {
     expect(bar.length).toBe(1)
+  })
+
+  it('never lists the whole checkout object as an effect dependency', () => {
+    // useCheckout hands back a new object every render and ticks once a second
+    // while you hold the design (the countdown). An effect keyed on `checkout`
+    // re-ran every second, clearing the 1.5 s autosave debounce before it could
+    // fire: nothing a holder edited reached the server until the tab closed.
+    // Depend on `checkout.held` (or read it through a ref) instead.
+    for (const [path, src] of bar) {
+      const deps = [...src.matchAll(/\}, \[([^\]]*)\]\)/g)].map((m) => m[1])
+      const bare = deps.filter((d) => /(^|[\s,])checkout(\s*,|\s*$)/.test(d))
+      expect(bare, `${path} keys an effect on the whole checkout object`).toEqual([])
+    }
   })
 
   it('does not guard the bootstrap with both a ref and a cancelled flag', () => {
