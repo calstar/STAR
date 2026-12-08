@@ -155,7 +155,7 @@ OpenRocket's light look inside this app's dark shell on purpose.
 | API | openrocket-web's router (`orweb.api`), mounted at **`/api/ork`** by `backend/main.py` -- `/api/ork/health`, `/api/ork/analyze`, `/api/ork/ork/import`, ... (openrocket-web's `docs/SCHEMA.md`, with `/api` read as `/api/ork`) |
 | package | `orweb`, installed from `../openrocket-web` (`pip install -e "../openrocket-web[api]"`; setup.sh, dev.sh, CI and `Dockerfile.api` do it) |
 | UI | `<OpenRocketWorkbench/>`, compiled from source through the `@openrocket-web` Vite alias (`../../openrocket-web/frontend/src`), like `@stardesign-ui` |
-| state | its own: the open rocket autosaves per browser (`openrocket-web:document`), it is **not** part of a design, and the checkout does not gate it |
+| state | part of the design: the open rocket is the design's `openrocket` field, saved and versioned with it and swapped when the design is. Like every other tab it is **read-only without the checkout** -- the controls are disabled and the workbench refuses edits (`readOnly`), and its own per-browser autosave is off. Audited by `openrocket-web/frontend/src/workbench/{gating,readOnly}.test.*` and `frontend/src/lib/gating.test.ts` |
 
 The tab stays mounted once opened, so its document and undo history survive tab
 switches; its shortcuts (Ctrl+Z, Ctrl+S, ...) act only while it is the visible tab.
@@ -168,7 +168,8 @@ planform, with Δ = ORK − CAD and Δ % highlighted past 2 % / 5 % (0.1 / 0.25 
 the margin). Empty is compared with empty and with-motor with with-motor only. **Load
 CAD into OpenRocket tab** sends the CAD's own `.ork` export (the Export .ork file)
 through `/api/ork/ork/import` into the workbench, so a comparison can start from the
-CAD and show what was changed. The row logic is `frontend/src/lib/orkCompare.ts`.
+CAD and show what was changed. It replaces the design's OpenRocket document, so it
+needs the checkout. The row logic is `frontend/src/lib/orkCompare.ts`.
 
 **Licence.** The OpenRocket tab is GPLv3 code: `orweb` and the workbench are a
 derivative of OpenRocket (see [`openrocket-web/LICENSE`](../openrocket-web/LICENSE)).

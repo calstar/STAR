@@ -53,7 +53,7 @@ import type {
 import { applyOverrides, orkRequest } from './lib/designRequests'
 // The OpenRocket tab: openrocket-web's workbench, compiled from source (vite.config.ts
 // alias). GPLv3 -- see openrocket-web/LICENSE and the README's note.
-import { OpenRocketWorkbench, type WorkbenchLoad, type WorkbenchState } from '@openrocket-web'
+import { OpenRocketWorkbench, type RocketDocument, type WorkbenchLoad, type WorkbenchState } from '@openrocket-web'
 import { OrkVsCadTab } from './components/orkcompare/OrkVsCadTab'
 
 type Tab = 'cad' | 'openrocket' | 'orkvscad' | 'environment' | 'flight' | 'recovery' | 'fullflight' | 'units'
@@ -159,15 +159,27 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('cad')
 
   // The OpenRocket tab. Mounted the first time either it or ORK vs CAD is opened,
-  // then kept mounted (hidden on other tabs) so its document, undo history and
-  // selection survive a tab switch. Its document is NOT part of the design: it
-  // autosaves per browser (openrocket-web:document) like the standalone app.
+  // then kept mounted (hidden on other tabs) so its undo history and selection
+  // survive a tab switch. Its document is part of the design (`openrocket` in
+  // OrkConfig): saved and versioned with it, swapped when the design is, and
+  // editable only with the checkout, like every other tab.
   const [orkMounted, setOrkMounted] = useState(false)
   useEffect(() => {
     if (activeTab === 'openrocket' || activeTab === 'orkvscad') setOrkMounted(true)
   }, [activeTab])
   const [orkState, setOrkState] = useState<WorkbenchState | null>(null)
-  const [orkLoad, setOrkLoad] = useState<WorkbenchLoad | null>(null)
+  // The design's copy. Written only by the user's own edits in the workbench
+  // (onDocumentChange), by Load CAD, and by a restore -- never by the workbench
+  // merely opening a document, so viewing a design cannot make it dirty.
+  const [orkDoc, setOrkDoc] = useState<RocketDocument | null>(initialOrk.openrocket)
+  // What the workbench should show; a new key replaces its document. Seeded with
+  // the reload cache's copy so the first document is the design's, not a default.
+  const [orkLoad, setOrkLoad] = useState<WorkbenchLoad>(() => ({ key: 'initial', document: initialOrk.openrocket }))
+  const orkLoadSeq = useRef(0)
+  const loadIntoOrk = useCallback((document: RocketDocument | null, undoLabel?: string) => {
+    orkLoadSeq.current += 1
+    setOrkLoad({ key: orkLoadSeq.current, document, undoLabel })
+  }, [])
   const [orkLoadBusy, setOrkLoadBusy] = useState(false)
   const [orkLoadError, setOrkLoadError] = useState<string | null>(null)
 
@@ -372,9 +384,10 @@ export default function App() {
         hiddenKeys: [...hiddenKeys],
       },
       recovery,
+      openrocket: orkDoc,
     }),
     [modelId, overrides, outerFaces, finFaces, finCount, motorSel, railLength, flight, recovery,
-     hiddenKeys],
+     hiddenKeys, orkDoc],
   )
 
   // Debounced: `config` changes on every keystroke and this serialises it all.
@@ -402,8 +415,11 @@ export default function App() {
     setFlightState(cad.flight)
     setHiddenKeys(new Set(cad.hiddenKeys))
     setRecovery(recovery)
-    saveOrkConfig({ version: 1, cad, recovery })
-  }, [])
+    const openrocket = c?.openrocket ?? null
+    setOrkDoc(openrocket)
+    loadIntoOrk(openrocket)
+    saveOrkConfig({ version: 1, cad, recovery, openrocket })
+  }, [loadIntoOrk])
 
   // Effective mass per occurrence, sent to the backend so its CG matches exactly
   // what is on screen (material and typed-in overrides included). The backend is
@@ -550,13 +566,15 @@ export default function App() {
         modelId,
         orkRequest({ outerFaces, finFaces, finCount, motor: motorSel, railLength, flight }, recovery, massOverrides),
       )
-      setOrkLoad({ key: Date.now(), document })
+      setOrkDoc(document)
+      // Undoable in the workbench: Load CAD used to wipe the rocket beyond recall.
+      loadIntoOrk(document, 'Load CAD')
     } catch (exc) {
       setOrkLoadError(exc instanceof Error ? exc.message : String(exc))
     } finally {
       setOrkLoadBusy(false)
     }
-  }, [modelId, outerFaces, finFaces, finCount, massOverrides, motorSel, railLength, flight, recovery])
+  }, [modelId, outerFaces, finFaces, finCount, massOverrides, motorSel, railLength, flight, recovery, loadIntoOrk])
 
   const [motorFileError, setMotorFileError] = useState<string | null>(null)
   const handleDownloadMotorFile = useCallback(async () => {
@@ -932,9 +950,11 @@ export default function App() {
         </ReadOnlyProvider>
       )}
 
-      {/* The OpenRocket tab. Outside the design's ReadOnlyProvider: its document is
-          its own (not part of the design), so the checkout does not gate it. Its
-          OpenRocket light look is scoped to its own root (.orw). */}
+      {/* The OpenRocket tab. Its document is the design's `openrocket`, so it follows
+          the checkout like every other tab: read-only without it, and the workbench
+          refuses edits as well as greying the controls. Its own localStorage
+          autosave is off -- the design is where the document lives. Its OpenRocket
+          light look is scoped to its own root (.orw). */}
       {orkMounted && (
         <div
           className="relative min-h-0 flex-1"
@@ -948,6 +968,9 @@ export default function App() {
               active={activeTab === 'openrocket'}
               onState={setOrkState}
               load={orkLoad}
+              readOnly={!editable}
+              autosave={false}
+              onDocumentChange={setOrkDoc}
             />
           </div>
         </div>

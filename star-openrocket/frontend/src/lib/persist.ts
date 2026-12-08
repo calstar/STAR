@@ -66,6 +66,7 @@ export function reviveViewerConfig(raw: string | null): ViewerConfig | null {
 
 import type { OrkConfig } from '../types/config'
 import { defaultOrkConfig } from '../types/config'
+import type { RocketDocument } from '@openrocket-web'
 import { reviveUiConfig } from '../recovery/lib/persist'
 import { defaultUiConfig, toStoredConfig } from '../recovery/lib/serialise'
 
@@ -84,7 +85,7 @@ function revivedFlight(saved: unknown): FlightParams {
 
 export function reviveOrkConfig(raw: string | null): OrkConfig | null {
   if (!raw) return null
-  let saved: { cad?: unknown; recovery?: unknown }
+  let saved: { cad?: unknown; recovery?: unknown; openrocket?: unknown }
   try {
     saved = JSON.parse(raw)
   } catch {
@@ -93,7 +94,21 @@ export function reviveOrkConfig(raw: string | null): OrkConfig | null {
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return null
   const cad = reviveViewerConfig(saved.cad ? JSON.stringify(saved.cad) : null) ?? defaultViewerConfig()
   const recovery = reviveUiConfig(saved.recovery ? JSON.stringify(saved.recovery) : null) ?? defaultUiConfig()
-  return { version: 1, cad, recovery }
+  return { version: 1, cad, recovery, openrocket: revivedOpenRocket(saved.openrocket) }
+}
+
+/**
+ * The OpenRocket tab's document, whole, or null. Not merged onto defaults: it is
+ * openrocket-web's own format (docs/SCHEMA.md, versioned by its `version`), and
+ * the port's API judges it on load just as it judges an imported .ork. Only its
+ * shape is checked here, so a blob that is not a document at all reads as "none"
+ * rather than crashing the workbench.
+ */
+function revivedOpenRocket(saved: unknown): RocketDocument | null {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return null
+  const d = saved as Partial<RocketDocument>
+  if (!d.rocket || typeof d.rocket !== 'object' || !Array.isArray(d.motorConfigs)) return null
+  return d as RocketDocument
 }
 
 /**

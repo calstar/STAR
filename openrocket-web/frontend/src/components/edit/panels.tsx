@@ -3,6 +3,7 @@
  * Labels are messages.properties' strings.
  */
 import type { ReactNode } from 'react'
+import { useReadOnly } from '@stardesign-ui'
 import { Check, Combo, Group, Spinner } from '../swing'
 import {
   AutoCheck, CheckField, ComboField, MaterialCombo, MaterialGroup, NumField, PlacementGroup, Row, Rows, Spacer, useEdit,
@@ -308,6 +309,7 @@ export function RadiusRingGeneral({ inner }: { inner: boolean }) {
 
 export function RadialTab() {
   const e = useEdit()
+  const readOnly = useReadOnly()
   return (
     <Rows>
       <Row label="Radial distance:">
@@ -320,6 +322,7 @@ export function RadialTab() {
         <button
           type="button"
           className="orw-btn"
+          disabled={readOnly}
           onClick={() => e.setParams((p) => ({ ...p, radialposition: 0, radialdirection: 0 }), 'radial')}
         >
           Reset
@@ -682,13 +685,14 @@ function Deployment() {
 /** Parachute/streamer drag coefficient: auto stores {auto, value}; Reset returns to auto. */
 function CdField() {
   const e = useEdit()
+  const readOnly = useReadOnly()
   const v = e.c.params.cd
   const a = isAuto(v) ? v : { auto: false, value: typeof v === 'number' ? v : 0.8 }
   const shown = a.auto ? (e.resolved('cd') ?? a.value) : a.value
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <Spinner value={shown} min={0} width={70} step={0.05} onChange={(x) => e.set('cd', { auto: false, value: x })} ariaLabel="cd" />
-      <button type="button" className="orw-btn" onClick={() => e.set('cd', { auto: true, value: shown })}>
+      <button type="button" className="orw-btn" disabled={readOnly} onClick={() => e.set('cd', { auto: true, value: shown })}>
         Reset
       </button>
     </span>
@@ -819,11 +823,12 @@ export function PodGeneral() {
 
 export function RocketGeneral() {
   const e = useEdit()
+  const readOnly = useReadOnly()
   const text = (k: string, multi?: boolean) =>
     multi ? (
-      <textarea className="orw-field" rows={4} style={{ width: 460 }} value={str(e.c.params, k)} onChange={(ev) => e.set(k, ev.target.value)} />
+      <textarea className="orw-field" disabled={readOnly} rows={4} style={{ width: 460 }} value={str(e.c.params, k)} onChange={(ev) => e.set(k, ev.target.value)} />
     ) : (
-      <input className="orw-field" style={{ width: 460 }} value={str(e.c.params, k)} onChange={(ev) => e.set(k, ev.target.value)} />
+      <input className="orw-field" disabled={readOnly} style={{ width: 460 }} value={str(e.c.params, k)} onChange={(ev) => e.set(k, ev.target.value)} />
     )
   return (
     <Rows>
@@ -889,11 +894,13 @@ export function OverrideTab() {
 
 export function CommentTab() {
   const e = useEdit()
+  const readOnly = useReadOnly()
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, height: '100%' }}>
       <span>Comments on the {e.c.name}:</span>
       <textarea
         className="orw-field"
+        disabled={readOnly}
         style={{ flex: 1, minHeight: 200, width: '100%' }}
         value={str(e.c.params, 'comment')}
         onChange={(ev) => e.set('comment', ev.target.value || undefined)}

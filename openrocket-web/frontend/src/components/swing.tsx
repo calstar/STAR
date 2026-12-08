@@ -6,12 +6,13 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useModalFocus } from '@stardesign-ui'
+import { useGated } from '../workbench/readOnly'
 import { useUnits } from '../workbench/units'
 import { LENGTH_UNITS, MASS_UNITS, fmtSig, type Kind } from '../lib/units'
 import { pix } from '../workbench/icons'
 
 export function Btn({
-  children, icon, onClick, disabled, title, className = '', style, isDefault,
+  children, icon, onClick, disabled: own, title, className = '', style, isDefault, view,
 }: {
   children?: ReactNode
   icon?: string
@@ -21,7 +22,10 @@ export function Btn({
   className?: string
   style?: CSSProperties
   isDefault?: boolean
+  /** Changes only what is shown (or closes a dialog): stays live when read-only. */
+  view?: boolean
 }) {
+  const disabled = useGated(own, view)
   return (
     <button
       type="button"
@@ -38,17 +42,20 @@ export function Btn({
 }
 
 export function Check({
-  label, checked, onChange, disabled, title,
+  label, checked, onChange, disabled: own, title, view,
 }: {
   label: ReactNode
   checked: boolean
   onChange: (v: boolean) => void
   disabled?: boolean
   title?: string
+  /** A view toggle (Show CG/CP): stays live when read-only. */
+  view?: boolean
 }) {
+  const disabled = useGated(own, view)
   return (
     <label className={`orw-check ${disabled ? 'dis' : ''}`} title={title}>
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" checked={checked} disabled={disabled} aria-label={typeof label === 'string' ? label : undefined} onChange={(e) => onChange(e.target.checked)} />
       {label}
     </label>
   )
@@ -56,24 +63,26 @@ export function Check({
 
 /** A JRadioButton; group them by giving the same `name`. */
 export function Radio({
-  label, checked, onChange, disabled, name,
+  label, checked, onChange, disabled: own, name, view,
 }: {
   label: ReactNode
   checked: boolean
   onChange: () => void
   disabled?: boolean
   name: string
+  view?: boolean
 }) {
+  const disabled = useGated(own, view)
   return (
     <label className={`orw-check orw-radio ${disabled ? 'dis' : ''}`}>
-      <input type="radio" name={name} checked={checked} disabled={disabled} onChange={() => onChange()} />
+      <input type="radio" name={name} checked={checked} disabled={disabled} aria-label={typeof label === 'string' ? label : undefined} onChange={() => onChange()} />
       {label}
     </label>
   )
 }
 
 export function Combo<T extends string>({
-  value, options, onChange, disabled, style, className = '', title,
+  value, options, onChange, disabled: own, style, className = '', title, view,
 }: {
   value: T
   options: { value: T; label: string; disabled?: boolean }[]
@@ -82,7 +91,9 @@ export function Combo<T extends string>({
   style?: CSSProperties
   className?: string
   title?: string
+  view?: boolean
 }) {
+  const disabled = useGated(own, view)
   return (
     <select
       className={`orw-field ${className}`}
@@ -150,8 +161,8 @@ export function Tabs<T extends string>({
  * preference for that kind everywhere.
  */
 export function Spinner({
-  value, onChange, kind = 'none', min = -Infinity, max = Infinity, step, disabled, width = 64,
-  slider, sliderWidth = 80, scale = 1, title, ariaLabel,
+  value, onChange, kind = 'none', min = -Infinity, max = Infinity, step, disabled: own, width = 64,
+  slider, sliderWidth = 80, scale = 1, title, ariaLabel, view,
 }: {
   value: number
   onChange: (si: number) => void
@@ -168,7 +179,10 @@ export function Spinner({
   scale?: number
   title?: string
   ariaLabel?: string
+  /** An analysis condition (Mach, AoA), not part of the document: stays live when read-only. */
+  view?: boolean
 }) {
+  const disabled = useGated(own, view)
   const u = useUnits()
   const shownOf = (si: number) => u.toDisplay(kind, si * scale)
   // OpenRocket's spinners show three significant figures (40.3°, 5.08 cm).

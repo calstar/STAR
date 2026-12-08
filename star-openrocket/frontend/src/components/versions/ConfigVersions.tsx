@@ -191,6 +191,13 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
   })
 
   useEffect(() => { onEditableChange?.(checkout.held) }, [checkout.held, onEditableChange])
+  // useCheckout returns a new object every render, and while the checkout is held
+  // it re-renders every second (the countdown). An effect that lists `checkout`
+  // therefore re-runs every second -- which cleared the autosave debounce below
+  // before it could ever fire, so nothing autosaved while you were editing. Read
+  // it through a ref; depend on `checkout.held` alone.
+  const checkoutRef = useRef(checkout)
+  checkoutRef.current = checkout
 
   const select = useCallback((ref: DocRef) => {
     setActiveRef(ref)
@@ -288,12 +295,12 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
           // The checkout lapsed and somebody else took it. Drop to read-only
           // rather than retry into a void -- we still have access, we are just
           // not the editor any more.
-          checkout.lost()
+          checkoutRef.current.lost()
         }
       })
     }, AUTOSAVE_MS)
     return () => clearTimeout(t)
-  }, [config, activeRef, active, reloadAndFallBack, checkout])
+  }, [config, activeRef, active, reloadAndFallBack, checkout.held])
 
   // Best-effort flush on tab close, between the throttled microversions.
   useEffect(() => {
@@ -484,7 +491,9 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
 
         <button
           onClick={() => { setShowRelease(true); setRelLabel(nextLabel(releases)); setRelStatus('idle'); setRelError('') }}
-          disabled={!active}
+          // Publishing needs the checkout (the server refuses anyone else), so a
+          // read-only viewer should not be offered a dialog that can only fail.
+          disabled={!active || !checkout.held}
           className="inline-flex items-center gap-1 rounded border border-emerald-600/40 bg-emerald-600/10 px-2.5 py-1 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-600/20 disabled:opacity-40"
           title="Publish an immutable, named version (e.g. 0.1)"
         >
@@ -541,7 +550,7 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
               <p className="mb-2 text-2xs uppercase tracking-wider text-[var(--color-text-muted)]">Releases</p>
               {releases.length === 0 && <p className="pb-2 text-xs text-[var(--color-text-muted)]">No releases yet - Release publishes {nextLabel(releases)}.</p>}
               {releases.map(r => (
-                <button key={r.label} onClick={() => restoreRelease(r)} disabled={restoring === `rel:${r.label}`}
+                <button key={r.label} onClick={() => restoreRelease(r)} disabled={!checkout.held || restoring === `rel:${r.label}`}
                   className="mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-bg-tertiary)] disabled:opacity-50">
                   <span className="shrink-0 rounded border border-emerald-600/40 bg-emerald-600/10 px-1.5 py-0.5 text-2xs font-semibold text-emerald-400">{r.label}</span>
                   <span className="flex-1 text-2xs text-[var(--color-text-muted)]">{restoring === `rel:${r.label}` ? 'Restoring…' : relativeTime(r.savedAt)}</span>
@@ -551,7 +560,7 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
               <p className="mb-2 mt-3 text-2xs uppercase tracking-wider text-[var(--color-text-muted)]">Auto-saves (microversions)</p>
               {micro.length === 0 && <p className="py-2 text-xs text-[var(--color-text-muted)]">No auto-saves yet.</p>}
               {micro.map(v => (
-                <button key={v.versionId} onClick={() => restoreMicro(v)} disabled={restoring === v.versionId}
+                <button key={v.versionId} onClick={() => restoreMicro(v)} disabled={!checkout.held || restoring === v.versionId}
                   className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-bg-tertiary)] disabled:opacity-50">
                   <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-border)]" />
                   <span className="flex-1 truncate text-xs text-[var(--color-text-primary)]">{new Date(v.savedAt).toLocaleString()}</span>

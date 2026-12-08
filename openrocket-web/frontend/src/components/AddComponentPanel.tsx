@@ -4,6 +4,7 @@
  * and the button classes' addition rules) allows it under the selection.
  */
 import type { Component, ComponentType } from '../types'
+import { useReadOnly } from '@stardesign-ui'
 import { addTarget } from '../lib/rules'
 import { componentIcon } from '../workbench/icons'
 
@@ -60,6 +61,7 @@ export function AddComponentPanel({
   onAdd: (type: ComponentType) => void
   style?: React.CSSProperties
 }) {
+  const readOnly = useReadOnly()
   return (
     <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, ...style }}>
       <div style={{ fontWeight: 600, position: 'absolute', top: -2, left: 5, background: 'var(--or-bg)', padding: '0 1px', zIndex: 1 }}>
@@ -77,7 +79,7 @@ export function AddComponentPanel({
                     key={it.type}
                     type="button"
                     className="orw-addbtn"
-                    disabled={!enabled}
+                    disabled={readOnly || !enabled}
                     onClick={() => onAdd(it.type)}
                     data-testid={`add-${it.type}`}
                   >

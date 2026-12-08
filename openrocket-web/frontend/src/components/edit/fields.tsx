@@ -4,6 +4,7 @@
  */
 import { createContext, useContext } from 'react'
 import type { ReactNode } from 'react'
+import { useDisabled } from '@stardesign-ui'
 import type { Analysis, AxialMethod, Component, MaterialDb, MaterialType, ParamValue, Params, RocketDocument } from '../../types'
 import { Check, Combo, Group, Spinner } from '../swing'
 import { auto, isAuto, material, num, pos, str } from '../../lib/params'
@@ -175,9 +176,11 @@ export function MaterialCombo({ k, type, width = 348 }: { k: string; type: Mater
   const list = e.materials?.[type] ?? []
   const all = cur && !list.some((m) => m.name === cur.name) ? [{ name: cur.name, density: cur.density }, ...list] : list
   const label = (m: { name: string; density: number }) => `${m.name} (${u.fmt(densityKind(type), m.density)})`
+  const disabled = useDisabled()
   return (
     <select
       className="orw-field"
+      disabled={disabled}
       style={{ width }}
       value={cur?.name ?? ''}
       aria-label={k}
