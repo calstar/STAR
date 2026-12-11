@@ -3,6 +3,7 @@
   "built_by": "ci",
   "commits": [
     "15b5a0c53c534aa05d6c19592f89c25e9a469698",
+    "658e8a12ee5ef23bc2800087767dea5054d58cfa",
     "a79a20da3162750c29c7f498befeccf00486e69f",
     "b7c03767e8dcb9a2596999a5e6cf77d31614f35b"
   ],
@@ -18,8 +19,8 @@
   "pio_env": "bluetooth_switch",
   "platform": "espressif32 @ 7.1.3 (required: espressif32 @ 7.1.3)",
   "run_attempt": "1",
-  "run_id": "45616991958",
-  "run_url": "https://github.com/calstar/STAR/actions/runs/45616991958",
-  "subject": "Packet encoder fixes: ABORT_DONE version, sensor-data encoder bounds, DIABLO_COMMS_VERSION in controller/abort (#252)",
+  "run_id": "48755747203",
+  "run_url": "https://github.com/calstar/STAR/actions/runs/48755747203",
+  "subject": "Repo deep clean and gitignore QoL (#271)",
   "toolchains": "toolchain-esp32ulp @ 1.23800.240113,toolchain-esp32ulp @ ~1.23800.0) toolchain-riscv32-esp @ 8.4.0+2021r2-patch5,toolchain-riscv32-esp @ 8.4.0+2021r2-patch5)"
 }
