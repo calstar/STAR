@@ -67,6 +67,11 @@ export interface FeaturedState {
   /** The app runs the STAR collection: admins choose what everyone sees, and
    *  editing is by request. */
   curated?: boolean;
+  /** Curated and private (pid-designer): a non-admin sees only STAR, their own
+   *  and shared. False -- the other apps -- and everyone may open and copy
+   *  everything; the rest of the team's work is in browse. Absent from an
+   *  older server, which was private whenever it was curated. */
+  private?: boolean;
 }
 
 /** One user's designs in the view-only tree. */
@@ -74,7 +79,16 @@ export interface BrowseGroup {
   owner: string;
   ownerName: string;
   /** `editable` -- these open in place rather than only copy. */
-  designs: { id: string; name: string; updatedAt: string | null; editable?: boolean }[];
+  designs: {
+    id: string;
+    name: string;
+    updatedAt: string | null;
+    editable?: boolean;
+    /** Curated apps only. */
+    star?: boolean;
+    /** Curated apps only: have I asked to edit it? */
+    requestedByMe?: boolean;
+  }[];
 }
 
 export interface TeamUser {

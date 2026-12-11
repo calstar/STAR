@@ -95,6 +95,14 @@ The STAR collection
   ``GET /requests`` lists what the caller may answer.
 * "Can read" narrows to "can see": nobody copies a design they cannot open.
 
+``private`` (on by default, so ``curated`` alone is exactly the mode above) is
+what hides everything else. Turned off -- what EngineDesign, star-openrocket and
+feed-twin run -- the STAR set, the requests and the creator-or-admin share rule
+stay, but nothing is hidden: everyone may open and copy every design. The list
+is then the STAR set, your own and those shared with you; ``/browse`` holds
+everyone else's, where you may ask to edit one or copy it. Team designs head the
+list instead of hiding in somebody's folder, and nobody loses sight of anything.
+
 There is deliberately no delete endpoint: a design is editable by more than one
 person, so a delete button is one misclick away from destroying a group project
 with only a server-admin restore behind it. Cleanup is an admin operation on the
@@ -193,6 +201,11 @@ class DesignStore:
     #: everything. Editing is the creator, the share list and admins; anyone who
     #: can see a design may ask to edit it, and its creator or an admin approves.
     curated: bool = False
+    #: With ``curated``: hide everything outside the STAR set, your own and
+    #: those shared with you (admins still see everything). Off, every design
+    #: stays open and copyable by everyone; the rest of the team's work is in
+    #: ``/browse``, where anyone may ask to edit it.
+    private: bool = True
     #: Whether the caller is an admin. Nobody, unless the app says otherwise.
     is_admin: Callable[[Request], bool] = lambda request: False
     #: (owner, doc_id) -> monotonic time of the last microversion. In-process
@@ -650,6 +663,8 @@ def make_router(store: DesignStore, prefix: str, sub: str = "") -> APIRouter:
         doc_id = record.get("id")
         if access.is_main(owner, doc_id):
             return True
+        if store.curated and not store.private:
+            return True
         if store.curated and (access.is_star(owner, doc_id) or access.admin):
             return True
         return _can_edit(record, owner, access)
@@ -693,7 +708,7 @@ def make_router(store: DesignStore, prefix: str, sub: str = "") -> APIRouter:
         # only the source's name, so it must survive losing sight of it.
         # Curated, a design you cannot see is not yours to read or copy either:
         # "read" is only wider than "view" in the apps where everything is public.
-        if need == "read" and store.curated:
+        if need == "read" and store.curated and store.private:
             need = "view"
         if need in ("view", "manage") and not _can_view(record, owner_slug, access):
             raise HTTPException(status_code=403, detail="This design is not shared with you")
@@ -914,8 +929,17 @@ def make_router(store: DesignStore, prefix: str, sub: str = "") -> APIRouter:
         """
         if access.is_main(owner, record.get("id")):
             return True
-        if store.curated:
+        if store.curated and store.private:
             return _can_view(record, owner, access)
+        if store.curated:
+            # Open: the STAR set, your own and those shared with you. Not
+            # "everything an admin may edit" -- that is everyone's, and it is
+            # what ``/browse`` is for.
+            return (
+                access.is_star(owner, record.get("id"))
+                or owner == access.viewer
+                or _is_shared(record, access.viewer)
+            )
         if not _can_edit(record, owner, access):
             return False
         if cutoff is None or owner == access.viewer:
@@ -966,15 +990,24 @@ def make_router(store: DesignStore, prefix: str, sub: str = "") -> APIRouter:
         for owner, record in _scan_all():
             if _listed(record, owner, access, cutoff):
                 continue
-            # Curated, the list already holds all you may see; nothing is left.
+            # Curated and private, the list already holds all you may see;
+            # nothing is left.
             if store.curated and not _can_view(record, owner, access):
                 continue
-            groups.setdefault(owner, []).append({
+            row = {
                 "id": record["id"],
                 "name": record.get("name", record["id"]),
                 "updatedAt": record.get("updatedAt"),
                 "editable": _can_edit(record, owner, access),
-            })
+            }
+            if store.curated:
+                # What the Everyone tab needs to offer Request edit and the
+                # STAR mark without a second round trip per row.
+                row["star"] = access.is_star(owner, record.get("id"))
+                row["requestedByMe"] = any(
+                    r["email"] == access.viewer for r in _requests_of(record)
+                )
+            groups.setdefault(owner, []).append(row)
         return [
             {
                 "owner": owner,
@@ -1571,6 +1604,8 @@ def make_router(store: DesignStore, prefix: str, sub: str = "") -> APIRouter:
                 "recentDays": store.recent_days if store.open_to_all else None,
                 # So the UI knows to offer the STAR set and access requests.
                 "curated": store.curated,
+                # Curated but open: the dialog offers everyone's designs too.
+                "private": store.curated and store.private,
             }
 
         def _require_admin(request: Request) -> str:

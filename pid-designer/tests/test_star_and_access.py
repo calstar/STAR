@@ -64,6 +64,9 @@ def test_pid_ships_curated():
     one a fixture conjured."""
     s = documents.store
     assert (s.curated, s.featured, s.open_to_all, s.main_admin_only) == (True, True, False, False)
+    # Private: the STAR set, your own and shared are all a non-admin sees. The
+    # other apps run curated with this off (EngineDesign test_team_designs.py).
+    assert s.private is True
 
 
 def test_every_route_is_classified():
