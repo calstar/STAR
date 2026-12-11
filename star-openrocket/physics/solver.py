@@ -191,11 +191,19 @@ def _budgeted(deriv, label=""):
 
 
 def integrate(config, which="axial", devices=None, atm=None, label="",
-              CdS_body=None):
+              CdS_body=None, resample=True):
     """Run one descent. Returns a RunResult.
 
     `devices` overrides config.devices, which is how §11.5 builds its
     off-nominal cases without mutating the config.
+
+    `resample=False` skips the 5 ms load grid (§8.1) and returns the trajectory
+    at the integrator's own step points: t/z/v/x/y only, with `a`, `CdS` and
+    `F_T` left empty. The landing point, `t_ground` and `v_impact` are the
+    same either way -- they come from the integration, not the grid. It exists
+    for the landing-dispersion Monte Carlo, which needs thousands of landing
+    points and no loads; the grid is ~80% of a long descent's cost. Default
+    True: every existing caller is unchanged.
     """
     from physics.atmosphere import Atmosphere
 
@@ -386,9 +394,37 @@ def integrate(config, which="axial", devices=None, atm=None, label="",
                (v_impact / v_settled) ** 2)
         )
 
-    traj = _resample(segments, devices, states, m, m_b, CdS_body, atm, wind)
+    if resample:
+        traj = _resample(segments, devices, states, m, m_b, CdS_body, atm, wind)
+    else:
+        traj = _step_points(segments)
     return RunResult(traj, states, devices, atm, m, m_b, CdS_body,
                      t_ground, v_impact, warnings, label)
+
+
+def _step_points(segments):
+    """The trajectory at the integrator's own steps -- no load grid.
+
+    For `integrate(resample=False)`. Loads need the 5 ms grid (§8.1), so
+    `a`, `CdS` and `F_T` are empty here rather than wrong.
+    """
+    cols = [[] for _ in range(6)]
+    ts = []
+    for seg in segments:
+        if float(seg.t[-1]) <= float(seg.t[0]):
+            continue
+        ts.append(np.asarray(seg.t, dtype=float))
+        for k in range(6):
+            cols[k].append(np.asarray(seg.y[k], dtype=float))
+    empty = np.zeros(0)
+    if not ts:
+        return Trajectory(empty, empty, empty, empty, empty, empty,
+                          empty, empty, segments)
+    t = np.concatenate(ts)
+    z, v, x, _vx, y, _vy = (np.concatenate(c) for c in cols)
+    keep = np.concatenate(([True], np.diff(t) > 1e-12))
+    return Trajectory(t[keep], z[keep], v[keep], empty, x[keep], y[keep],
+                      empty, empty, segments)
 
 
 def _resample(segments, devices, states, m, m_b, CdS_body, atm, wind):

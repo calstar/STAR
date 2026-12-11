@@ -84,7 +84,11 @@ class DeviceState:
         self.t_d = t
         self.z_d = z
         self.v_s = (v * v + s_h * s_h) ** 0.5
-        if self.v_s <= 0.0:
+        # Not `<= 0`: a vehicle drifting with the wind at apogee has s_h =
+        # |v_x - u| ~ 1e-16 in floating point, which passed the old test and
+        # made t_f ~ 1e17 s -- a canopy that silently never opened. 1e-6 m/s
+        # is far below any real deployment speed, so no real case moves.
+        if self.v_s < 1e-6:
             raise ValueError(
                 "device %r reached line stretch at zero speed, so eq (10) "
                 "divides by zero and eq (23) returns a bound of zero for a "
