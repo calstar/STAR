@@ -16,7 +16,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 
 from physics.dispersion import stats as S
-from physics.dispersion.run import DISPERSION_VERSION, scalar_inputs
+from physics.dispersion.run import DISPERSION_VERSION, scalar_inputs, wake_active
 
 #: Per-scenario point colours (aabbggrr) and the contour colours by level.
 _SCEN_COLOURS = ["ff2f6feb", "ff3cb371", "ff00a5ff", "ff7a3fbf", "ff808080"]
@@ -192,6 +192,155 @@ def kml(r, max_points=3000, grid_cover=0.95):
     return "\n".join(out)
 
 
+# -- Google My Maps ------------------------------------------------------------------
+#
+# My Maps imports at most 2,000 features per layer, and the full KML above carries
+# every sample and grid cell (~3,200 features for a 2,000-sample run). These are the
+# small version: the highest-density areas as filled polygons, the most likely spot
+# and the pad. Landings go in as a second layer from landing_points.csv (it has
+# lat/lon columns) if wanted.
+
+#: My Maps' per-layer import limit.
+MYMAPS_MAX_FEATURES = 2000
+
+#: Per level: line (aabbggrr), fill, and what to do with it. 50 % red, 80 % orange,
+#: 95 % yellow -- the order a search walks them.
+_MYMAPS_LEVELS = {50: ("ff2b2bd6", "662b2bd6", "Search first"),
+                  80: ("ff1a8cf2", "441a8cf2", "Search second"),
+                  95: ("ff19d6f2", "2219d6f2", "Search last")}
+
+
+def as_dict(r):
+    """A result as the JSON dict (`to_json`, every sample); a dict passes through.
+    The My Maps and map builders take either, so a tool can feed them a saved
+    result.json."""
+    return r if isinstance(r, dict) else to_json(r)
+
+
+def nominal_index(d):
+    """The nominal scenario's index: the first of kind "nominal", else the
+    heaviest."""
+    sc = d["stats"].get("scenarios", [])
+    for i, s in enumerate(sc):
+        if s.get("kind") == "nominal":
+            return i
+    return max(range(len(sc)), key=lambda i: sc[i].get("weight", 0.0)) if sc else 0
+
+
+def most_likely(d):
+    """(lat, lon, x, y) of the most likely spot: the median landing of the
+    nominal scenario (the whole cloud's when no sample flew it). None with no
+    samples."""
+    smp = d["samples"]
+    x = np.asarray(smp["x"], float)
+    y = np.asarray(smp["y"], float)
+    if x.size == 0:
+        return None
+    m = np.asarray(smp["scenario"]) == nominal_index(d)
+    if not m.any():
+        m = np.ones(x.size, bool)
+    mx, my = float(np.median(x[m])), float(np.median(y[m]))
+    lat, lon = S.to_latlon(mx, my, d["site"]["lat"], d["site"]["lon"])
+    return float(lat), float(lon), mx, my
+
+
+def mymaps_areas(d):
+    """[(p_percent, part, n_parts, area_m2, ring)] for each density contour,
+    widest level first; ring is [(lon, lat), ...] closed. Contours too short to
+    be a polygon are dropped, and past the feature limit the smallest parts go."""
+    site = d["site"]
+    out = []
+    for lv in sorted(d["stats"].get("hdr", {}).get("levels", []), key=lambda l: -l["p"]):
+        cs = [c for c in lv["contours"] if len(c) >= 3]
+        for k, c in enumerate(cs):
+            p = np.asarray(c, float)
+            lat, lon = S.to_latlon(p[:, 0], p[:, 1], site["lat"], site["lon"])
+            ring = [(float(a), float(b)) for a, b in zip(lon, lat)]
+            if ring[0] != ring[-1]:
+                ring.append(ring[0])
+            out.append((int(round(100 * lv["p"])), k + 1, len(cs), lv["area_m2"], ring,
+                        S.polygon_area(c)))
+    room = MYMAPS_MAX_FEATURES - 2                  # the pad and the most likely spot
+    if len(out) > room:
+        keep = set(sorted(range(len(out)), key=lambda i: -out[i][5])[:room])
+        out = [a for i, a in enumerate(out) if i in keep]
+    return [a[:5] for a in out]
+
+
+def _area_text(pc, part, n_parts, area_m2):
+    what = _MYMAPS_LEVELS.get(pc, ("", "", "Search area"))[2]
+    name = "%d %% area" % pc + (" (part %d of %d)" % (part, n_parts) if n_parts > 1 else "")
+    desc = "%s. Holds %d %% of the simulated landings; %.2f km2 in all." % (
+        what, pc, area_m2 / 1e6)
+    return name, desc
+
+
+def mymaps_kml(r):
+    """KML for a Google My Maps import: search areas, most likely spot, pad."""
+    d = as_dict(r)
+    site = d["site"]
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>',
+           "<name>%s - search areas</name>" % escape(d.get("name") or "Dispersion")]
+    for pc, (line, fill, _) in _MYMAPS_LEVELS.items():
+        out.append('<Style id="a%d"><LineStyle><color>%s</color><width>3</width></LineStyle>'
+                   "<PolyStyle><color>%s</color></PolyStyle></Style>" % (pc, line, fill))
+    out.append('<Style id="aother"><LineStyle><color>ffffffff</color><width>2</width>'
+               "</LineStyle><PolyStyle><color>22ffffff</color></PolyStyle></Style>")
+    for pc, part, n_parts, area, ring in mymaps_areas(d):
+        name, desc = _area_text(pc, part, n_parts, area)
+        out.append("<Placemark><name>%s</name><description>%s</description>"
+                   "<styleUrl>#%s</styleUrl><Polygon><outerBoundaryIs><LinearRing>"
+                   "<coordinates>%s</coordinates></LinearRing></outerBoundaryIs></Polygon>"
+                   "</Placemark>" % (escape(name), escape(desc),
+                                     "a%d" % pc if pc in _MYMAPS_LEVELS else "aother",
+                                     " ".join("%.7f,%.7f,0" % q for q in ring)))
+    ml = most_likely(d)
+    if ml:
+        out.append("<Placemark><name>Most likely spot</name><description>%s</description>"
+                   "<Point><coordinates>%.7f,%.7f,0</coordinates></Point></Placemark>"
+                   % (escape(_ml_text(d, ml)), ml[1], ml[0]))
+    out.append("<Placemark><name>Pad</name><description>%s</description>"
+               "<Point><coordinates>%.7f,%.7f,0</coordinates></Point></Placemark>"
+               % (escape(site["name"]), site["lon"], site["lat"]))
+    out.append("</Document></kml>")
+    return "\n".join(out) + "\n"
+
+
+def _ml_text(d, ml):
+    sc = d["stats"].get("scenarios", [])
+    i = nominal_index(d)
+    nm = sc[i]["name"] if i < len(sc) else "nominal"
+    return "Median landing of the %s scenario: %.5f, %.5f" % (nm, ml[0], ml[1])
+
+
+def mymaps_kmz(r):
+    """The same KML zipped as doc.kml (what My Maps and Google Earth expect)."""
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("doc.kml", mymaps_kml(r))
+    return buf.getvalue()
+
+
+def mymaps_areas_csv(r):
+    """The same features as a WKT CSV (columns WKT, Name, Description), the
+    other format My Maps imports."""
+    d = as_dict(r)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["WKT", "Name", "Description"])
+    for pc, part, n_parts, area, ring in mymaps_areas(d):
+        name, desc = _area_text(pc, part, n_parts, area)
+        w.writerow(["POLYGON ((%s))" % ", ".join("%.7f %.7f" % q for q in ring), name, desc])
+    ml = most_likely(d)
+    if ml:
+        w.writerow(["POINT (%.7f %.7f)" % (ml[1], ml[0]), "Most likely spot", _ml_text(d, ml)])
+    w.writerow(["POINT (%.7f %.7f)" % (d["site"]["lon"], d["site"]["lat"]), "Pad",
+                d["site"]["name"]])
+    return buf.getvalue()
+
+
 # -- report ------------------------------------------------------------------------
 
 def _m(v):
@@ -287,6 +436,11 @@ def report(r, extra=None):
             s.label, s.source, ", " + s.time_utc.isoformat() if s.time_utc else "", s.weight))
     for s in sp.scenarios:
         L.append("| scenario: %s | %s, weight %g (%s) |" % (s.name, s.kind, s.weight, s.source))
+    if wake_active(sp):
+        L.append("| wake between canopies | model `%s` (physics/dispersion/wake.py); on the line: %s |" % (
+            sp.wake.model, ", ".join("%s at %g m" % (p.name, p.line_position_m)
+                                     for p in sorted(sp.parachutes, key=lambda p: p.line_position_m or 0)
+                                     if p.line_position_m is not None)))
 
     if r.warnings:
         L += ["", "## Warnings", ""] + ["- %s (%d samples)" % (w, c) for w, c in r.warnings.items()]

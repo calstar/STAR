@@ -8,8 +8,9 @@
  * library draws badly. Same convention as GroundTrack.
  */
 
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { DispersionResult } from '../../lib/dispersion'
+import { IMAGERY_ATTRIBUTION, imageryFor } from '../../lib/farImagery'
 import { useUnits } from '../../../lib/units/unitsContext'
 import { Toggle } from '../ui'
 
@@ -18,6 +19,11 @@ const CONTOUR_COLOURS: Record<string, string> = { '0.5': '#f8fafc', '0.8': '#fac
 
 const SIZE = 560
 const PAD = 44
+/** Dark outline under every mark, so the light contours and the points still read
+ *  over pale desert imagery. */
+const HALO = '#0b1220'
+/** SVG text with a dark outline painted under its fill. */
+const haloText = { stroke: HALO, strokeWidth: 3, strokeOpacity: 0.75, paintOrder: 'stroke' } as const
 
 export function DispersionMap({ r }: { r: DispersionResult }) {
   const { val, lab, dec } = useUnits()
@@ -25,6 +31,8 @@ export function DispersionMap({ r }: { r: DispersionResult }) {
   const [showGrid, setShowGrid] = useState(true)
   const [showContours, setShowContours] = useState(true)
   const [showEllipses, setShowEllipses] = useState(false)
+  const [showImagery, setShowImagery] = useState(true)
+  const clipId = useId()
 
   const s = r.samples
   // Half-extent: the 99th-percentile reach, so one wild ballistic sample does
@@ -41,6 +49,10 @@ export function DispersionMap({ r }: { r: DispersionResult }) {
   const path = (pts: [number, number][]) =>
     pts.length ? 'M' + pts.map(([x, y]) => `${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join('L') + 'Z' : ''
 
+  // Satellite imagery (USGS, bundled): the 10 m layer when the view fits in it,
+  // else the 40 m one. Placed by its metre bounds through sx/sy, like the points.
+  const layer = showImagery ? imageryFor(-R, R, -R, R) : null
+
   const grid = r.stats.grid.filter((c) => c.cum <= 0.9 + 1e-9)
   const pMax = grid.length ? Math.max(...grid.map((c) => c.p)) : 1
   const ticks = [-R, -R / 2, 0, R / 2, R]
@@ -54,9 +66,22 @@ export function DispersionMap({ r }: { r: DispersionResult }) {
         <Toggle checked={showContours} onChange={setShowContours} label="Highest-density contours" />
         <Toggle checked={showGrid} onChange={setShowGrid} label="Search cells (best 90 %)" />
         <Toggle checked={showEllipses} onChange={setShowEllipses} label="Containment ellipses" />
+        <Toggle checked={showImagery} onChange={setShowImagery} label="Satellite imagery" />
       </div>
       <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className="mx-auto w-full max-w-[40rem]" role="img"
            aria-label="Landing dispersion map">
+        <defs>
+          <clipPath id={clipId}>
+            <rect x={PAD} y={PAD} width={inner} height={inner} />
+          </clipPath>
+        </defs>
+        {layer && (
+          <image href={layer.url} x={sx(layer.x0)} y={sy(layer.y1)} width={sx(layer.x1) - sx(layer.x0)}
+                 height={sy(layer.y0) - sy(layer.y1)} preserveAspectRatio="none" clipPath={`url(#${clipId})`}
+                 opacity={0.85} data-testid="dispersion-imagery">
+            <title>{`${IMAGERY_ATTRIBUTION} (${layer.px_m} m per pixel)`}</title>
+          </image>
+        )}
         <rect x={PAD} y={PAD} width={inner} height={inner} fill="none" stroke="var(--color-border)" />
         {ticks.map((t) => (
           <g key={t}>
@@ -81,8 +106,9 @@ export function DispersionMap({ r }: { r: DispersionResult }) {
         ))}
 
         {showPoints && s.x.map((x, i) => (
-          <circle key={i} cx={sx(x)} cy={sy(s.y[i])} r={1.6}
-                  fill={SCENARIO_COLOURS[s.scenario[i] % SCENARIO_COLOURS.length]} fillOpacity={0.55} />
+          <circle key={i} cx={sx(x)} cy={sy(s.y[i])} r={1.8}
+                  fill={SCENARIO_COLOURS[s.scenario[i] % SCENARIO_COLOURS.length]}
+                  fillOpacity={layer ? 0.85 : 0.55} stroke={layer ? HALO : 'none'} strokeWidth={0.4} />
         ))}
 
         {showEllipses && r.stats.ellipses.map((e) => (
@@ -91,19 +117,30 @@ export function DispersionMap({ r }: { r: DispersionResult }) {
         ))}
 
         {showContours && r.stats.hdr.levels.map((lv) => lv.contours.map((c, k) => (
-          <path key={`${lv.p}-${k}`} d={path(c)} fill="none"
-                stroke={CONTOUR_COLOURS[String(lv.p)] ?? '#e5e7eb'} strokeWidth={1.8}>
-            <title>{`${Math.round(lv.p * 100)} % highest-density region`}</title>
-          </path>
+          <g key={`${lv.p}-${k}`}>
+            <path d={path(c)} fill="none" stroke={HALO} strokeOpacity={0.7} strokeWidth={4} />
+            <path d={path(c)} fill="none" stroke={CONTOUR_COLOURS[String(lv.p)] ?? '#e5e7eb'} strokeWidth={1.8}>
+              <title>{`${Math.round(lv.p * 100)} % highest-density region`}</title>
+            </path>
+          </g>
         )))}
 
         {/* Pad */}
+        <path d={`M${sx(0) - 7},${sy(0)}H${sx(0) + 7}M${sx(0)},${sy(0) - 7}V${sy(0) + 7}`}
+              stroke={HALO} strokeOpacity={0.75} strokeWidth={4} />
         <line x1={sx(0) - 7} x2={sx(0) + 7} y1={sy(0)} y2={sy(0)} stroke="#f8fafc" strokeWidth={2} />
         <line y1={sy(0) - 7} y2={sy(0) + 7} x1={sx(0)} x2={sx(0)} stroke="#f8fafc" strokeWidth={2} />
-        <text x={sx(0) + 8} y={sy(0) - 8} fontSize={11} fill="#f8fafc">pad</text>
+        <text x={sx(0) + 8} y={sy(0) - 8} fontSize={11} fill="#f8fafc" {...haloText}>pad</text>
         {/* Median landing */}
+        <circle cx={sx(r.stats.median[0])} cy={sy(r.stats.median[1])} r={5} fill="none" stroke={HALO}
+                strokeOpacity={0.75} strokeWidth={4} />
         <circle cx={sx(r.stats.median[0])} cy={sy(r.stats.median[1])} r={5} fill="none" stroke="#ef4444" strokeWidth={2} />
-        <text x={sx(r.stats.median[0]) + 8} y={sy(r.stats.median[1]) + 4} fontSize={11} fill="#ef4444">median</text>
+        <text x={sx(r.stats.median[0]) + 8} y={sy(r.stats.median[1]) + 4} fontSize={11} fill="#ef4444"
+              {...haloText}>median</text>
+        {layer && (
+          <text x={SIZE - PAD - 4} y={SIZE - PAD - 5} textAnchor="end" fontSize={9} fill="#f8fafc" {...haloText}
+                strokeWidth={2.5}>{IMAGERY_ATTRIBUTION}</text>
+        )}
       </svg>
 
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--color-text-secondary)]">

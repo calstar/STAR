@@ -800,13 +800,31 @@ export async function startHistoricalWinds(body: {
   return request<{ jobId: string }>('/winds/historical', { method: 'POST', body: JSON.stringify(body) })
 }
 
+/** The GEFS ensemble for a launch within ~16 days (a job; one member per sample). */
+export async function startForecastWinds(body: {
+  launch_time_utc: string; top_agl: number
+}): Promise<ApiResponse<{ jobId: string }>> {
+  return request<{ jobId: string }>('/winds/forecast', { method: 'POST', body: JSON.stringify(body) })
+}
+
+/** The month's real past days (answered at once; one member per sample). */
+export async function getOutlookWinds<T>(body: { month: number; top_agl: number }): Promise<ApiResponse<T>> {
+  return request<T>('/winds/outlook', { method: 'POST', body: JSON.stringify(body) })
+}
+
 export async function getJob<T>(id: string, points = 4000): Promise<ApiResponse<Job<T>>> {
   return request<Job<T>>(`/jobs/${encodeURIComponent(id)}?points=${points}`)
 }
 
 /** Where a finished dispersion's files download from. */
 export function dispersionFileUrl(
-  id: string, file: 'dispersion.kml' | 'landing_points.csv' | 'search_grid.csv' | 'report.md',
+  id: string,
+  file: 'dispersion.kml' | 'landing_points.csv' | 'search_grid.csv' | 'report.md'
+    // The search areas, most likely spot and pad only: Google My Maps imports at
+    // most 2,000 features a layer, which dispersion.kml's samples exceed.
+    | 'google-my-maps.kml' | 'google-my-maps.kmz' | 'google-my-maps-areas.csv'
+    // The landings over the bundled FAR satellite imagery (matplotlib; 501 without).
+    | 'map.png',
 ): string {
   return `${API_BASE}/dispersion/${encodeURIComponent(id)}/${file}`
 }

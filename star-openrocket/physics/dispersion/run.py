@@ -24,7 +24,8 @@ import numpy as np
 from physics.dispersion import stats as S
 from physics.dispersion.ascent import arc_apogee, rocketpy_apogee
 from physics.dispersion.spec import APOGEE_DETECT_S, DispersionSpec
-from physics.dispersion.windpert import BaseWind, Perturber, height_grid
+from physics.dispersion.wake import drag_factors
+from physics.dispersion.windpert import BaseWind, MemberWinds, Perturber, height_grid
 from physics.schema import Config, Device, ProfileWind, Trigger, TriggerKind
 from physics.schema import Vehicle as DescentVehicle
 from physics.site import FAR_ELEV_M, FAR_LAT, FAR_LON, FAR_NAME
@@ -32,13 +33,20 @@ from physics.solver import integrate
 
 #: Bumped when the meaning of a result changes, so a saved result says which
 #: arithmetic produced it.
-DISPERSION_VERSION = 1
+DISPERSION_VERSION = 2  # 2: wake between canopies (line positions)
 
 #: Headroom above the highest plausible apogee for the wind grid, m.
 GRID_HEADROOM = 1000.0
 
 
 # -- inputs ---------------------------------------------------------------------
+
+def wake_active(spec: DispersionSpec) -> bool:
+    """The wake model has something to do: two or more canopies are placed on
+    the line. Off, it draws nothing, so the run is bit-identical to one
+    without it (CLAUDE.md: new physics is opt-in and gated on having work)."""
+    return sum(p.line_position_m is not None for p in spec.parachutes) >= 2
+
 
 def scalar_inputs(spec: DispersionSpec):
     """Every scalar uncertain input, in the fixed order draws are made."""
@@ -61,6 +69,10 @@ def scalar_inputs(spec: DispersionSpec):
         d["drag:" + p.name] = p.drag_dist()
     if spec.launch_time_offset_min is not None:
         d["launch_time_offset_min"] = spec.launch_time_offset_min
+    if wake_active(spec):
+        # `draw` takes these after the wind and scenario draws.
+        d["wake.coef"] = spec.wake.coef
+        d["wake.alignment"] = spec.wake.alignment
     return d
 
 
@@ -84,7 +96,11 @@ def sensitivity_groups(spec: DispersionSpec):
         g.append(("Drag: %s" % p.name, ["drag:" + p.name]))
     if "launch_time_offset_min" in dists:
         g.append(("Launch time", ["launch_time_offset_min"]))
+    if "wake.coef" in dists:
+        g.append(("Wake between canopies", ["wake.coef", "wake.alignment"]))
     out = [(lab, keys) for lab, keys in g if any(dists[k].varies for k in keys)]
+    if spec.wind.members == "sample":
+        out.append(("Wind: which atmosphere (member / day)", ["wind:member"]))
     if spec.wind.uncertainty.mode == "speed_dir":
         out += [("Wind speed", ["wind:0"]), ("Wind direction", ["wind:1"])]
     else:
@@ -116,6 +132,8 @@ class Context:
         self.z = height_grid(_top_apogee(spec) + GRID_HEADROOM)
         self.base = BaseWind(spec.wind.sources, self.z, self.site_elev)
         self.pert = Perturber(spec.wind.uncertainty, self.z, self.site_elev)
+        self.members = (MemberWinds(spec.wind.sources, self.z, self.site_elev)
+                        if spec.wind.members == "sample" else None)
         self.t0 = spec.launch_time_utc.timestamp() if spec.launch_time_utc else None
         w = np.array([s.weight for s in spec.scenarios], float)
         self.scen_p = w / w.sum()
@@ -129,10 +147,11 @@ class Draws:
     eps: np.ndarray          # (n, 2, nz)
     scenario: np.ndarray     # (n,) int
     factor: np.ndarray       # (n,) partial-opening factor (used if partial)
+    member: np.ndarray       # (n,) wind member index (members='sample')
 
     def take(self, idx):
         return Draws({k: v[idx] for k, v in self.scalars.items()}, self.eps[idx],
-                     self.scenario[idx], self.factor[idx])
+                     self.scenario[idx], self.factor[idx], self.member[idx])
 
     def __len__(self):
         return len(self.scenario)
@@ -143,11 +162,15 @@ def draw(ctx: Context, rng, n, only=None):
     held at its nominal and the wind error and scenario at none/nominal."""
     spec = ctx.spec
     scalars = {}
-    for k, d in scalar_inputs(spec).items():
-        if only is None or k in only:
-            scalars[k] = d.sample(rng, n)
-        else:
-            scalars[k] = np.full(n, d.nominal)
+    dists = scalar_inputs(spec)
+
+    def take(keys):
+        for k in keys:
+            d = dists[k]
+            scalars[k] = d.sample(rng, n) if only is None or k in only else np.full(n, d.nominal)
+
+    late = [k for k in dists if k.startswith("wake.")]
+    take([k for k in dists if k not in late])
     eps = ctx.pert.normals(rng, n)
     if only is not None:
         for ch in (0, 1):
@@ -162,7 +185,16 @@ def draw(ctx: Context, rng, n, only=None):
         if s.kind == "partial":
             f = s.factor.sample(rng, n)
             factor = np.where(scen == i, f, factor)
-    return Draws(scalars, eps, scen, factor)
+    member = np.zeros(n, int)
+    if ctx.members is not None:
+        if only is None or "wind:member" in only:
+            member = rng.choice(len(ctx.members.fields), size=n, p=ctx.members.p)
+        else:
+            member = np.full(n, ctx.members.medoid)
+    # Drawn last of all, so a run with the wake on shares every other random
+    # number with the same run without it.
+    take(late)
+    return Draws(scalars, eps, scen, factor, member)
 
 
 # -- flying one sample ----------------------------------------------------------
@@ -182,12 +214,22 @@ def _devices(ctx, i, d, h, warn):
             paras = [p for p in paras if p.name == sc.keep]
         else:
             paras = [min(paras, key=lambda p: p.drag_area(p.drag_dist().nominal))]
-    out = []
+    cdss = []
     for p in paras:
         cds = p.drag_area(float(d.scalars["drag:" + p.name][i]))
         if sc.kind == "partial":
             cds *= float(d.factor[i])
-        cds = max(cds, 1e-4)
+        cdss.append(max(cds, 1e-4))
+    if "wake.coef" in d.scalars and len(paras) >= 2:
+        f, notes = drag_factors([(c, p.line_position_m, p.projected_area)
+                                 for c, p in zip(cdss, paras)],
+                                float(d.scalars["wake.coef"][i]),
+                                float(np.clip(d.scalars["wake.alignment"][i], 0.0, 1.0)),
+                                spec.wake.model)
+        warn.extend(notes)
+        cdss = [c * fi for c, fi in zip(cdss, f)]
+    out = []
+    for p, cds in zip(paras, cdss):
         trig = p.trigger
         if trig.kind is TriggerKind.ALTITUDE and trig.value > h:
             # An altimeter set above the apogee reached fires on the way down
@@ -207,7 +249,7 @@ def fly_one(ctx: Context, d: Draws, i: int):
     t = ctx.t0
     if t is not None and "launch_time_offset_min" in sc:
         t = t + 60.0 * float(sc["launch_time_offset_min"][i])
-    u0, v0 = ctx.base.at(t)
+    u0, v0 = ctx.base.at(t) if ctx.members is None else ctx.members.at(d.member[i])
     u, v = ctx.pert.apply(u0, v0, d.eps[i])
     incl = float(np.clip(sc["rail.inclination"][i], 1.0, 90.0))
     head = float(sc["rail.heading"][i]) % 360.0
@@ -358,6 +400,8 @@ def run_dispersion(spec: DispersionSpec, workers=1, on_progress=None, mp_context
         lat, lon = S.to_latlon(x, y, FAR_LAT, FAR_LON)
         scen = d.scenario[ok]
         inputs = {k: v[ok] for k, v in d.scalars.items()}
+        if ctx.members is not None:
+            inputs["wind.member"] = d.member[ok].astype(float)
 
         stats = summarize(spec, x, y, scen)
 
@@ -369,8 +413,8 @@ def run_dispersion(spec: DispersionSpec, workers=1, on_progress=None, mp_context
         if pool is not None:
             pool.shutdown()
 
-    u0, v0 = ctx.base.at(ctx.t0)
-    wind = {"z_agl": ctx.z.tolist(), "u": u0.tolist(), "v": v0.tolist(),
+    u0, v0 = ctx.base.at(ctx.t0) if ctx.members is None else ctx.members.mean
+    wind = {"members": spec.wind.members,"z_agl": ctx.z.tolist(), "u": u0.tolist(), "v": v0.tolist(),
             "sigma_speed": ctx.pert.s1.tolist(),
             "sigma_dir_deg": (np.degrees(ctx.pert.s2).tolist()
                               if spec.wind.uncertainty.mode == "speed_dir" else None),

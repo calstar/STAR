@@ -89,6 +89,27 @@ class BaseWind:
         return u, v
 
 
+class MemberWinds:
+    """`members='sample'`: each source is a whole atmosphere on the grid.
+    `medoid` is the member nearest the ensemble mean (RMS over the grid), the
+    one held fixed when a sensitivity group does not vary the wind member."""
+
+    def __init__(self, sources, z_agl, site_elev):
+        h = np.asarray(z_agl, float) + float(site_elev)
+        self.fields = [(_interp_flat(h, s.heights_msl, s.u), _interp_flat(h, s.heights_msl, s.v))
+                       for s in sources]
+        w = np.array([s.weight for s in sources], float)
+        self.p = w / w.sum()
+        u = np.array([f[0] for f in self.fields])
+        v = np.array([f[1] for f in self.fields])
+        self.mean = (self.p @ u, self.p @ v)
+        rms = ((u - self.mean[0]) ** 2 + (v - self.mean[1]) ** 2).mean(axis=1)
+        self.medoid = int(np.argmin(rms))
+
+    def at(self, k):
+        return self.fields[int(k)]
+
+
 def _sigma_on(sigma, h_msl):
     if isinstance(sigma, (int, float)):
         return np.full(len(h_msl), float(sigma))

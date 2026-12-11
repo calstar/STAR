@@ -19,11 +19,12 @@
 import { useRef, useState } from 'react'
 import type { UiConfig } from '../../types/schema'
 import {
-  dispersionFileUrl, pollJob, startDispersion, startHistoricalWinds, type Job,
+  dispersionFileUrl, getOutlookWinds, pollJob, startDispersion, startForecastWinds,
+  startHistoricalWinds, type Job,
 } from '../../api/client'
 import {
-  bearingDeg, buildSpec, cellsFor, defaultInputs, lastDoublingChange, problems, SITE_ELEV_M,
-  type DispersionInputs, type DispersionResult, type WindSource, type WindUncertainty,
+  bearingDeg, buildSpec, cellsFor, defaultInputs, fetchedFor, lastDoublingChange, problems, SITE_ELEV_M,
+  type DispersionInputs, type DispersionResult, type FetchedWinds, type WindChoice, type WindUncertainty,
 } from '../../lib/dispersion'
 import { useUnits } from '../../../lib/units/unitsContext'
 import {
@@ -36,7 +37,9 @@ const POINTS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
 const compass = (deg: number) => POINTS[Math.round(deg / 22.5) % 16]
 const km2 = (m2: number) => (m2 / 1e6).toFixed(2)
 
-type Winds = { sources: WindSource[]; uncertainty: WindUncertainty; tried: string[] }
+type Winds = FetchedWinds
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+                'September', 'October', 'November', 'December']
 
 export function DispersionPanel({ ui }: { ui: UiConfig }) {
   const [inp, setInp] = useState<DispersionInputs>(() => defaultInputs('design'))
@@ -56,19 +59,34 @@ export function DispersionPanel({ ui }: { ui: UiConfig }) {
   const fetching = windJob != null && (windJob.status === 'queued' || windJob.status === 'running')
 
   const switchMode = (mode: 'design' | 'lost') =>
-    setInp((p) => ({ ...defaultInputs(mode), launchTimeUtc: p.launchTimeUtc, historical: p.historical }))
+    setInp((p) => ({ ...defaultInputs(mode), launchTimeUtc: p.launchTimeUtc, fetched: p.fetched,
+                     linePositionM: p.linePositionM, outlookMonth: p.outlookMonth }))
 
   async function fetchWinds() {
     setWindError(null)
-    const top = Math.max(ui.vehicle.h_a * 1.5, 1000)
-    const res = await startHistoricalWinds({ launch_time_utc: toIso(inp.launchTimeUtc), top_agl: top })
+    const kind: WindChoice = inp.wind
+    // Apogee plus its spread plus margin, within what the outlook archive holds.
+    const top = Math.min(Math.max(ui.vehicle.h_a * 1.5, 1000), 14000)
+    if (kind === 'outlook') {
+      setWindJob({ id: '', status: 'running', message: 'loading the month' } as Job<Winds>)
+      const res = await getOutlookWinds<Winds>({ month: inp.outlookMonth, top_agl: top })
+      setWindJob(null)
+      if (!res.data) { setWindError(res.error ?? 'could not load'); return }
+      set('fetched', { ...res.data, kind })
+      return
+    }
+    const iso = toIso(inp.launchTimeUtc)
+    const res = kind === 'forecast'
+      ? await startForecastWinds({ launch_time_utc: iso ?? '', top_agl: top })
+      : await startHistoricalWinds({ launch_time_utc: iso, top_agl: top })
     if (!res.data) { setWindError(res.error ?? 'could not start'); return }
     const done = await pollJob<Winds>(res.data.jobId, setWindJob)
     const j = done.data
     if (!j) { setWindError(done.error ?? 'lost the job'); return }
     if (j.status === 'error') { setWindError(j.error ?? 'failed'); return }
-    if (j.result) set('historical', j.result)
+    if (j.result) set('fetched', { ...j.result, kind })
   }
+  const winds = fetchedFor(inp)
 
   async function start() {
     const mine = ++run.current
@@ -186,25 +204,66 @@ export function DispersionPanel({ ui }: { ui: UiConfig }) {
             <Source value={inp.dragSource} onChange={(v) => set('dragSource', v)} />
           </Card>
 
+          {ui.devices.length >= 2 && (
+            <Card title="Rigging" subtitle="Where each canopy rides on the shared line. Coming down, the air flows up past the canopies, so a canopy flies in the wake of every canopy below it and loses drag. Set two or more to model it; leave empty for none.">
+              {ui.devices.map((d, i) => (
+                <Field key={d.uid} label={`${d.name?.trim() || `device ${i + 1}`}: distance from the airframe`} unit="m">
+                  <NumberInput value={inp.linePositionM[d.uid] ?? null} min={0} max={200}
+                               placeholder="not on a shared line"
+                               onChange={(v) => setInp((p) => ({ ...p, linePositionM: { ...p.linePositionM, [d.uid]: v } }))} />
+                </Field>
+              ))}
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                The loss is worked out per sample from the far-wake model (physics/dispersion/wake.py): its constant
+                and how squarely the canopies hang in line are drawn from placeholder ranges, which the report prints.
+                Example: a 60 in Iris Ultra 40 ft (12.2 m) above a 48 in keeps about 50-80 % of its drag.
+              </p>
+            </Card>
+          )}
+
           <Card title="Wind">
-            <Field label="Best-estimate wind">
+            <Field label="Winds">
               <Select value={inp.wind} onChange={(v) => set('wind', v)}
                       options={[{ value: 'shared', label: 'The shared wind (Environment tab)' },
-                                { value: 'historical', label: 'Historical, for the launch time' }]} />
+                                { value: 'historical', label: 'Historical: a past launch time' },
+                                { value: 'forecast', label: 'Forecast: a launch within ~16 days' },
+                                { value: 'outlook', label: 'Outlook: an upcoming month' }]} />
             </Field>
-            {inp.wind === 'historical' && (
+            {inp.wind === 'outlook' && (
+              <Field label="Month" hint="Every Edwards and China Lake balloon sounding of that month in the last ten years; each sample flies one real past day.">
+                <Select value={String(inp.outlookMonth)} onChange={(v) => set('outlookMonth', Number(v))}
+                        options={MONTHS.map((m, i) => ({ value: String(i + 1), label: m }))} />
+              </Field>
+            )}
+            {inp.wind !== 'shared' && (
               <div className="mb-3 space-y-2">
-                <Button action disabled={fetching || !inp.launchTimeUtc} onClick={fetchWinds}
-                        title="HRRR, then ERA5, IGRA balloons and the KMHV surface report; climatology if none">
-                  {fetching ? 'Fetching…' : 'Fetch winds for the launch time'}
+                <Button action disabled={fetching || (inp.wind !== 'outlook' && !inp.launchTimeUtc)} onClick={fetchWinds}
+                        title={inp.wind === 'historical'
+                          ? 'HRRR, then ERA5, IGRA balloons and the KMHV surface report; climatology if none'
+                          : inp.wind === 'forecast' ? 'NOAA GEFS: 31 ensemble members at the grid point nearest FAR'
+                            : "The month's soundings from the committed archive"}>
+                  {fetching ? 'Fetching…'
+                    : inp.wind === 'historical' ? 'Fetch winds for the launch time'
+                      : inp.wind === 'forecast' ? 'Fetch the forecast ensemble' : `Load ${MONTHS[inp.outlookMonth - 1]}'s past days`}
                 </Button>
                 {fetching && <p className="text-xs text-[var(--color-text-secondary)]">
-                  {windJob?.message} The first fetch of an hour takes a minute or two; it is cached after.</p>}
+                  {windJob?.message} {inp.wind === 'outlook' ? '' : 'The first fetch takes a minute or two; it is cached after.'}</p>}
+                {inp.wind === 'forecast' && (
+                  <p className="text-xs text-[var(--color-text-secondary)]">
+                    Each sample flies one ensemble member, so the members' disagreement is the forecast's uncertainty.
+                    Past ~16 days there is no forecast: use the outlook.</p>
+                )}
+                {inp.wind === 'outlook' && (
+                  <p className="text-xs text-[var(--color-text-secondary)]">
+                    Each sample flies one real past day of the month: the area is where it could land on any day like
+                    those, far wider than with a forecast.</p>
+                )}
                 {windError && <p className="text-xs text-red-400">{windError}</p>}
-                {inp.historical && (
+                {winds && (
                   <div className="text-xs text-[var(--color-text-secondary)]">
-                    <ul className="list-disc pl-5">{inp.historical.tried.map((t) => <li key={t}>{t}</li>)}</ul>
-                    <p className="mt-1">Error size: {describeUnc(inp.historical.uncertainty)}</p>
+                    <ul className="list-disc pl-5">{winds.tried.map((t) => <li key={t}>{t}</li>)}</ul>
+                    {winds.members === 'sample' && <p className="mt-1">{winds.sources.length} atmospheres, one per sample.</p>}
+                    <p className="mt-1">Error size{winds.members === 'sample' ? ' around each' : ''}: {describeUnc(winds.uncertainty)}</p>
                   </div>
                 )}
               </div>
@@ -238,6 +297,13 @@ export function DispersionPanel({ ui }: { ui: UiConfig }) {
               <Field label="One canopy only">
                 <NumberInput value={inp.wSingle} min={0} onChange={(v) => set('wSingle', v ?? 0)} />
               </Field>
+              {inp.wSingle > 0 && ui.devices.length >= 2 && (
+                <Field label="Which canopy survives">
+                  <Select value={inp.singleKeepUid ?? ''} onChange={(v) => set('singleKeepUid', v || null)}
+                          options={[{ value: '', label: 'The smallest' },
+                                    ...ui.devices.map((d, i) => ({ value: d.uid, label: d.name?.trim() || `device ${i + 1}` }))]} />
+                </Field>
+              )}
               <Field label="Ballistic">
                 <NumberInput value={inp.wBallistic} min={0} onChange={(v) => set('wBallistic', v ?? 0)} />
               </Field>
@@ -334,7 +400,11 @@ function Results({ r, jobId, busy, job }: {
         </table>
         {jobId && (
           <div className="mt-4 flex flex-wrap gap-2 text-sm">
-            <Download href={dispersionFileUrl(jobId, 'dispersion.kml')}>KML (Google Earth / phone)</Download>
+            <Download href={dispersionFileUrl(jobId, 'map.png')}>Map (PNG, satellite)</Download>
+            <Download href={dispersionFileUrl(jobId, 'google-my-maps.kmz')}>Google My Maps (KMZ)</Download>
+            <Download href={dispersionFileUrl(jobId, 'google-my-maps-areas.csv')}>Google My Maps areas (CSV; iPhone)</Download>
+            <Download href={dispersionFileUrl(jobId, 'google-my-maps.kml')}>Google My Maps (KML)</Download>
+            <Download href={dispersionFileUrl(jobId, 'dispersion.kml')}>Full KML: every landing (Google Earth)</Download>
             <Download href={dispersionFileUrl(jobId, 'search_grid.csv')}>Search grid CSV</Download>
             <Download href={dispersionFileUrl(jobId, 'landing_points.csv')}>Landing points CSV</Download>
             <Download href={dispersionFileUrl(jobId, 'report.md')}>Report</Download>

@@ -675,3 +675,49 @@ async def test_historical_winds_summarize_then_fill_a_dispersion_spec(harness, m
         "openrocket_dispersion", {"spec": {**spec, "wind": {"sources": [profile]}}, "winds_job_id": WINDS_JOB}
     )
     assert both["isError"] and "not both" in both["content"][0]["text"]
+
+
+async def test_forecast_and_outlook_winds_fill_a_sampled_dispersion(harness, monkeypatch):
+    _quick(harness, monkeypatch)
+    members = [
+        {
+            "label": f"GEFS gep{k:02d}",
+            "source": "NOAA GEFS",
+            "heights_msl": [700.0, 9000.0],
+            "u": [float(k), float(k)],
+            "v": [0.0, 0.0],
+            "weight": 1.0,
+        }
+        for k in range(3)
+    ]
+    unc = {"mode": "speed_dir", "sigma_speed": 1.0, "sigma_dir_deg": 10.0, "corr_length_m": 1500.0, "source": "floor"}
+    winds = {"sources": members, "uncertainty": unc, "members": "sample", "tried": ["GEFS: 3 members"]}
+    posted = {}
+
+    def start(name):
+        def handler(req):
+            posted[name] = json.loads(req.content)
+            return httpx.Response(200, json={"jobId": WINDS_JOB, "status": "queued"})
+
+        return handler
+
+    def start_disp(req):
+        posted["spec"] = json.loads(req.content)
+        return httpx.Response(200, json={"jobId": OR_JOB, "status": "queued"})
+
+    _or_jobs(
+        harness,
+        {WINDS_JOB: {"kind": "winds", "status": "done"}, OR_JOB: {"kind": "dispersion", "status": "queued"}},
+        {WINDS_JOB: winds},
+    )
+    harness.fake.on("openrocket", "POST", "/api/winds/forecast", start("forecast"))
+    harness.fake.on("openrocket", "POST", "/api/winds/outlook", start("outlook"))
+    harness.fake.on("openrocket", "POST", "/api/dispersion", start_disp)
+
+    await harness.call_json("openrocket_forecast_winds", {"launch_time_utc": "2026-12-20T19:00:00Z"})
+    assert posted["forecast"] == {"launch_time_utc": "2026-12-20T19:00:00Z", "top_agl": 5000.0}
+    await harness.call_json("openrocket_outlook_winds", {"month": 5, "top_agl": 7000.0})
+    assert posted["outlook"] == {"month": 5, "top_agl": 7000.0, "job": True}
+
+    await harness.call_json("openrocket_dispersion", {"spec": {"name": "x"}, "winds_job_id": WINDS_JOB})
+    assert posted["spec"]["wind"] == {"sources": members, "uncertainty": unc, "members": "sample"}

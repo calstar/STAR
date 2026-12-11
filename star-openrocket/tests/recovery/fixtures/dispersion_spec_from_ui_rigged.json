@@ -1,0 +1,164 @@
+{
+  "name": "dispersion",
+  "vehicle": {
+    "mass": {
+      "dist": "normal",
+      "mean": 5.669904625,
+      "sd_frac": 0.03,
+      "unit": "kg",
+      "source": "recorded mass; 3 % weighing tolerance"
+    },
+    "d_body": 0.1016,
+    "l_body": 1.4223999999999999
+  },
+  "parachutes": [
+    {
+      "name": "drogue",
+      "CdS": {
+        "dist": "uniform",
+        "low": 0.1275,
+        "high": 0.1725,
+        "unit": "m^2",
+        "source": "default placeholder -- Cd spread for an unspecified canopy; use the maker's Cd +-5 % if known"
+      },
+      "D0": 0.6,
+      "m_c": 0.06,
+      "trigger": {
+        "kind": "TIME",
+        "value": 2
+      },
+      "delay": 0,
+      "line_position_m": 0
+    },
+    {
+      "name": "main",
+      "CdS": {
+        "dist": "uniform",
+        "low": 0.1275,
+        "high": 0.1725,
+        "unit": "m^2",
+        "source": "default placeholder -- Cd spread for an unspecified canopy; use the maker's Cd +-5 % if known"
+      },
+      "D0": 0.6,
+      "m_c": 0.06,
+      "trigger": {
+        "kind": "TIME",
+        "value": 2
+      },
+      "delay": 0,
+      "line_position_m": 12.2
+    }
+  ],
+  "rail": {
+    "inclination": {
+      "dist": "truncnormal",
+      "mean": 85,
+      "sd": 1,
+      "low": 0,
+      "high": 90,
+      "unit": "deg",
+      "source": "rail angle read off the launcher"
+    },
+    "heading": {
+      "dist": "normal",
+      "mean": 0,
+      "sd": 10,
+      "unit": "deg",
+      "source": "planned rail heading"
+    }
+  },
+  "ascent": {
+    "model": "arc",
+    "apogee": {
+      "dist": "truncnormal",
+      "mean": 914.4000000000001,
+      "sd_frac": 0.1,
+      "low": 1,
+      "high": 2743.2000000000003,
+      "unit": "m",
+      "source": "design simulation; 10 % rule of thumb"
+    }
+  },
+  "wind": {
+    "sources": [
+      {
+        "label": "EDW 2020-05-01 18Z",
+        "source": "test",
+        "heights_msl": [
+          630,
+          9000
+        ],
+        "u": [
+          1,
+          1
+        ],
+        "v": [
+          0,
+          0
+        ],
+        "weight": 1
+      },
+      {
+        "label": "EDW 2020-05-02 18Z",
+        "source": "test",
+        "heights_msl": [
+          630,
+          9000
+        ],
+        "u": [
+          2,
+          2
+        ],
+        "v": [
+          0,
+          0
+        ],
+        "weight": 1
+      },
+      {
+        "label": "EDW 2020-05-03 18Z",
+        "source": "test",
+        "heights_msl": [
+          630,
+          9000
+        ],
+        "u": [
+          3,
+          3
+        ],
+        "v": [
+          0,
+          0
+        ],
+        "weight": 1
+      }
+    ],
+    "uncertainty": {
+      "mode": "speed_dir",
+      "sigma_speed": 1.5,
+      "sigma_dir_deg": 15,
+      "corr_length_m": 1500,
+      "source": "test placeholder"
+    },
+    "members": "sample"
+  },
+  "scenarios": [
+    {
+      "name": "deployed as designed",
+      "kind": "nominal",
+      "weight": 1,
+      "source": "team judgement"
+    },
+    {
+      "name": "main alone",
+      "kind": "single",
+      "weight": 0.1,
+      "source": "team judgement",
+      "keep": "main"
+    }
+  ],
+  "airframe": "axial",
+  "n": 30,
+  "seed": 0,
+  "sensitivity": false
+}

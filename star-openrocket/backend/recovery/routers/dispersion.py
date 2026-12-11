@@ -86,6 +86,46 @@ def export_report(job_id: str):
     return X.report(_done_dispersion(job_id))
 
 
+# -- Google My Maps and the printable map ----------------------------------------
+#
+# My Maps imports at most 2,000 features per layer; dispersion.kml carries every
+# sample and grid cell, so these are the small version (search areas, most likely
+# spot, pad). physics/dispersion/export.py builds them from the result JSON.
+
+@router.get("/dispersion/{job_id}/google-my-maps.kml")
+def export_mymaps_kml(job_id: str):
+    return _file(X.mymaps_kml(_done_dispersion(job_id)),
+                 "application/vnd.google-earth.kml+xml", "google-my-maps.kml")
+
+
+@router.get("/dispersion/{job_id}/google-my-maps.kmz")
+def export_mymaps_kmz(job_id: str):
+    return _file(X.mymaps_kmz(_done_dispersion(job_id)), "application/vnd.google-earth.kmz",
+                 "google-my-maps.kmz")
+
+
+@router.get("/dispersion/{job_id}/google-my-maps-areas.csv")
+def export_mymaps_csv(job_id: str):
+    return _file(X.mymaps_areas_csv(_done_dispersion(job_id)), "text/csv",
+                 "google-my-maps-areas.csv")
+
+
+@router.get("/dispersion/{job_id}/map.png")
+def export_map_png(job_id: str):
+    """The landings over the bundled FAR imagery (physics/dispersion/mapfig.py).
+    matplotlib comes with rocketpy on the server image; without it, a 501."""
+    res = _done_dispersion(job_id)
+    try:
+        import matplotlib  # noqa: F401
+        from PIL import Image  # noqa: F401
+    except ImportError:
+        raise HTTPException(status_code=501, detail="map.png needs matplotlib and Pillow on "
+                            "the server (pip install -r requirements-flight.txt)")
+    from physics.dispersion.mapfig import render
+    return Response(content=render(res), media_type="image/png",
+                    headers={"Content-Disposition": 'attachment; filename="dispersion-map.png"'})
+
+
 class HistoricalWindRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
