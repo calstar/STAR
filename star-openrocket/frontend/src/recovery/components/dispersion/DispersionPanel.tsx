@@ -23,7 +23,7 @@ import {
   startHistoricalWinds, type Job,
 } from '../../api/client'
 import {
-  bearingDeg, buildSpec, cellsFor, defaultInputs, fetchedFor, lastDoublingChange, problems, SITE_ELEV_M,
+  bearingDeg, buildSpec, cellsFor, defaultInputs, fetchedFor, lastDoublingChange, problems, SITE_ELEV_M, wakeNote,
   type DispersionInputs, type DispersionResult, type FetchedWinds, type WindChoice, type WindUncertainty,
 } from '../../lib/dispersion'
 import { useUnits } from '../../../lib/units/unitsContext'
@@ -60,7 +60,7 @@ export function DispersionPanel({ ui }: { ui: UiConfig }) {
 
   const switchMode = (mode: 'design' | 'lost') =>
     setInp((p) => ({ ...defaultInputs(mode), launchTimeUtc: p.launchTimeUtc, fetched: p.fetched,
-                     linePositionM: p.linePositionM, outlookMonth: p.outlookMonth }))
+                     outlookMonth: p.outlookMonth }))
 
   async function fetchWinds() {
     setWindError(null)
@@ -205,18 +205,21 @@ export function DispersionPanel({ ui }: { ui: UiConfig }) {
           </Card>
 
           {ui.devices.length >= 2 && (
-            <Card title="Rigging" subtitle="Where each canopy rides on the shared line. Coming down, the air flows up past the canopies, so a canopy flies in the wake of every canopy below it and loses drag. Set two or more to model it; leave empty for none.">
-              {ui.devices.map((d, i) => (
-                <Field key={d.uid} label={`${d.name?.trim() || `device ${i + 1}`}: distance from the airframe`} unit="m">
-                  <NumberInput value={inp.linePositionM[d.uid] ?? null} min={0} max={200}
-                               placeholder="not on a shared line"
-                               onChange={(v) => setInp((p) => ({ ...p, linePositionM: { ...p.linePositionM, [d.uid]: v } }))} />
-                </Field>
-              ))}
+            <Card title="Rigging" subtitle="Where each canopy rides on the shared line, from its parachute card (Setup). Coming down, the air flows up past the canopies, so a canopy flies in the wake of every canopy below it and loses drag.">
+              <ul className="text-sm space-y-0.5">
+                {ui.devices.map((d, i) => (
+                  <li key={d.uid}>
+                    {d.name?.trim() || `device ${i + 1}`}:{' '}
+                    {d.line_position_m != null
+                      ? `${d.line_position_m.toFixed(1)} m (${(d.line_position_m / 0.3048).toFixed(0)} ft) from the airframe`
+                      : <span className="text-[var(--color-text-secondary)]">not on a shared line</span>}
+                  </li>
+                ))}
+              </ul>
               <p className="text-xs text-[var(--color-text-secondary)]">
-                The loss is worked out per sample from the far-wake model (physics/dispersion/wake.py): its constant
-                and how squarely the canopies hang in line are drawn from placeholder ranges, which the report prints.
-                Example: a 60 in Iris Ultra 40 ft (12.2 m) above a 48 in keeps about 50-80 % of its drag.
+                {wakeNote(ui)} The loss is worked out per sample from the far-wake model (physics/dispersion/wake.py):
+                its constant and how squarely the canopies hang in line are drawn from placeholder ranges, which the
+                report prints. Example: a 60 in Iris Ultra 40 ft (12.2 m) above a 48 in keeps about 50-80 % of its drag.
               </p>
             </Card>
           )}

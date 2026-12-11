@@ -318,6 +318,21 @@ function DeviceCard({ device, index, count, onChange, onRemove }: {
               <UnitInput value={device.v_rel} kind="speed" min={0}
                          onChange={(v) => set('v_rel', v ?? 0)} />
             </Field>
+            {/* Where the canopy hangs on a line shared with another canopy. Read
+                only by the dispersion's wake model (a canopy flies in the wake of
+                every canopy below it); the descent and load calculations on this
+                tab do not use it, and it is not sent to them. */}
+            <Field
+              label="Position on a shared line"
+              kind="length"
+              hint={device.line_position_m == null
+                ? 'empty - not on a line shared with another canopy'
+                : `${(device.line_position_m / 0.3048).toFixed(1)} ft from the airframe; 0 = tied at the airframe. Larger = higher. Used by the Dispersion tab's wake model.`}
+            >
+              <UnitInput value={device.line_position_m ?? null} kind="length" min={0}
+                         onChange={(v) => set('line_position_m', v)}
+                         placeholder="empty - not on a shared line" />
+            </Field>
           </FieldGroup>
 
           <p className="text-2xs text-[var(--color-text-muted)]"
