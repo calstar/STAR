@@ -61,6 +61,18 @@ class Parachute(BaseModel):
                              description="Default: at apogee, after the "
                              "altimeter's apogee-detect lag.")
     delay: float = Field(default=0.0, ge=0.0)
+    line_position_m: Optional[float] = Field(
+        default=None, ge=0.0, le=200.0,
+        description="Where this canopy rides on the shared recovery line: "
+        "distance from the airframe, m. Canopies lower on the line (smaller "
+        "value) fly upstream while descending and cost the ones above them "
+        "drag (`DispersionSpec.wake`). Leave empty for no wake interaction.")
+
+    @property
+    def projected_area(self) -> float:
+        """The disc the canopy presents to a wake: the maker's area, else
+        the nominal diameter's."""
+        return self.area if self.area is not None else math.pi * self.D0 ** 2 / 4.0
 
     @model_validator(mode="after")
     def _check(self):
@@ -205,6 +217,37 @@ class Wind(BaseModel):
 
     sources: List[WindSource] = Field(min_length=1)
     uncertainty: WindUncertainty = Field(default_factory=WindUncertainty)
+    members: Literal["blend", "sample"] = Field(
+        default="blend", description="'blend': the sources make one best "
+        "estimate (weighted at a time, interpolated between times) and the "
+        "uncertainty is drawn around it. 'sample': each source is one "
+        "possible atmosphere -- a forecast ensemble member, or a past day of "
+        "the month -- and each Monte Carlo sample flies one of them, drawn by "
+        "weight, with the uncertainty drawn around that.")
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.members == "sample" and len(self.sources) < 2:
+            raise ValueError("members='sample' needs two or more wind sources")
+        return self
+
+
+class Wake(BaseModel):
+    """How canopies on one line shadow each other (`physics.dispersion.wake`).
+    Acts only when two or more open canopies carry `line_position_m`."""
+
+    model_config = STRICT
+
+    model: Literal["far_wake"] = "far_wake"
+    coef: Dist = Field(default_factory=lambda: Dist(
+        dist="uniform", low=1.0, high=2.2,
+        source=_default("far-wake centreline constant C, 1.0-2.2: the range that "
+                        "brackets the textbook axisymmetric-wake scaling, not a "
+                        "parachute measurement")))
+    alignment: Dist = Field(default_factory=lambda: Dist(
+        dist="uniform", low=0.5, high=1.0,
+        source=_default("how squarely the upper canopy hangs in the lower one's "
+                        "wake, 0.5-1 (1 = exactly in line); swing not measured")))
 
 
 ScenarioKind = Literal["nominal", "partial", "single", "ballistic"]
@@ -253,6 +296,7 @@ class DispersionSpec(BaseModel):
     wind: Wind
     scenarios: List[Scenario] = Field(default_factory=default_scenarios,
                                       min_length=1)
+    wake: Wake = Field(default_factory=Wake)
     airframe: Literal["axial", "broadside"] = "axial"
     n: int = Field(default=2000, ge=1, le=N_MAX)
     seed: int = 0
@@ -272,8 +316,14 @@ class DispersionSpec(BaseModel):
             if s.keep is not None and s.keep not in names:
                 raise ValueError("scenario %r keeps unknown parachute %r"
                                  % (s.name, s.keep))
+        pos = [p.line_position_m for p in self.parachutes if p.line_position_m is not None]
+        if len(set(pos)) != len(pos):
+            raise ValueError("two parachutes at the same line_position_m")
         if any(not 0.0 < p < 1.0 for p in self.containment):
             raise ValueError("containment levels must be in (0, 1)")
+        if self.launch_time_offset_min is not None and self.wind.members == "sample":
+            raise ValueError("launch_time_offset_min does nothing with sampled wind "
+                             "members (each member is already a whole atmosphere)")
         if self.launch_time_offset_min is not None and (
                 self.launch_time_utc is None
                 or not any(s.time_utc for s in self.wind.sources)):

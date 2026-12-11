@@ -140,6 +140,7 @@ from .recovery.routers import (  # noqa: E402
     settings,
     simulate,
     study,
+    winds_ahead,
 )
 
 for _recovery_router in (
@@ -153,6 +154,7 @@ for _recovery_router in (
     settings,
     configs_store,
     dispersion,
+    winds_ahead,
 ):
     app.include_router(_recovery_router.router)
 

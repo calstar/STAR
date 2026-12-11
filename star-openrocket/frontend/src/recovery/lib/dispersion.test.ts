@@ -23,7 +23,31 @@ import { niceCeil } from '../components/dispersion/DispersionMap'
 
 type AnyRec = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
-const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), '../../../../tests/recovery/fixtures/dispersion_spec_from_ui.json')
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '../../../../tests/recovery/fixtures')
+const FIXTURE = join(FIXTURES, 'dispersion_spec_from_ui.json')
+const FIXTURE_RIGGED = join(FIXTURES, 'dispersion_spec_from_ui_rigged.json')
+
+function writeFixture(path: string, spec: unknown) {
+  const text = JSON.stringify(spec, null, 2) + '\n'
+  let old = ''
+  try { old = readFileSync(path, 'utf8') } catch { /* first run */ }
+  if (old !== text) writeFileSync(path, text)
+  expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(spec)
+}
+
+const MEMBERS = {
+  kind: 'outlook' as const, members: 'sample' as const, tried: ['outlook: test'],
+  sources: [1, 2, 3].map((k) => ({ label: `EDW 2020-05-0${k} 18Z`, source: 'test',
+                                   heights_msl: [630, 9000], u: [k, k], v: [0, 0], weight: 1 })),
+  uncertainty: { mode: 'speed_dir' as const, sigma_speed: 1.5, sigma_dir_deg: 15, corr_length_m: 1500,
+                 source: 'test placeholder' },
+}
+
+function twoCanopies() {
+  const u = ui()
+  u.devices = [{ ...u.devices[0], uid: 'lo', name: 'drogue' }, { ...u.devices[0], uid: 'hi', name: 'main' }]
+  return u
+}
 
 function ui() {
   const u = defaultUiConfig()
@@ -57,7 +81,8 @@ describe('buildSpec', () => {
 
   it('lost-rocket form: any heading, 15 % apogee, failure scenarios, launch-time spread', () => {
     const inp = { ...defaultInputs('lost'), launchTimeUtc: '2024-03-01T18:30:00.000Z',
-                  historical: { sources: [{ label: 'HRRR', source: 'test', time_utc: '2024-03-01T18:00:00Z',
+                  wind: 'historical' as const,
+                  fetched: { kind: 'historical' as const, sources: [{ label: 'HRRR', source: 'test', time_utc: '2024-03-01T18:00:00Z',
                                             heights_msl: [630, 9000], u: [1, 2], v: [0, 0] }],
                                 uncertainty: { mode: 'speed_dir' as const, sigma_speed: 3, sigma_dir_deg: 20,
                                                corr_length_m: 1500, source: 'HRRR vs IGRA' },
@@ -92,11 +117,52 @@ describe('buildSpec', () => {
   it('writes the fixture the backend validates', () => {
     // A zero heading spread exercises the fixed-Dist path the backend reads as `value`.
     const spec = buildSpec(ui(), { ...defaultInputs('design'), n: 50, sensitivity: false, headingSdDeg: 0 })
-    const text = JSON.stringify(spec, null, 2) + '\n'
-    let old = ''
-    try { old = readFileSync(FIXTURE, 'utf8') } catch { /* first run */ }
-    if (old !== text) writeFileSync(FIXTURE, text)
-    expect(JSON.parse(readFileSync(FIXTURE, 'utf8'))).toEqual(spec)
+    writeFixture(FIXTURE, spec)
+  })
+})
+
+describe('winds ahead, rigging, which canopy survives', () => {
+  it('outlook / forecast members go out as sampled, without a launch-time offset', () => {
+    const inp = { ...defaultInputs('design'), wind: 'outlook' as const, fetched: MEMBERS,
+                  launchTimeUtc: '2026-05-03T19:58:00Z', launchTimeSigmaMin: 10 }
+    const spec = buildSpec(ui(), inp) as AnyRec
+    expect(spec.wind.members).toBe('sample')
+    expect(spec.wind.sources).toHaveLength(3)
+    expect(spec.wind.uncertainty.sigma_speed).toBe(1.5)
+    expect(spec.launch_time_offset_min).toBeUndefined()
+    expect(problems(ui(), inp)).toEqual([])
+  })
+  it('winds fetched for another choice are not flown', () => {
+    const inp = { ...defaultInputs('design'), wind: 'forecast' as const, fetched: MEMBERS }
+    expect(problems(ui(), inp).join(' ')).toMatch(/forecast ensemble/)
+    expect((buildSpec(ui(), inp) as AnyRec).wind.sources).toEqual([])
+  })
+  it('shared wind is still one blended source', () => {
+    expect((buildSpec(ui(), defaultInputs('design')) as AnyRec).wind.members).toBeUndefined()
+  })
+  it('line positions go only on the canopies that have one; duplicates are refused', () => {
+    const u = twoCanopies()
+    const spec = buildSpec(u, { ...defaultInputs('design'), linePositionM: { lo: 0, hi: 12.2 } }) as AnyRec
+    expect(spec.parachutes.map((p: AnyRec) => p.line_position_m)).toEqual([0, 12.2])
+    const one = buildSpec(u, { ...defaultInputs('design'), linePositionM: { hi: 12.2 } }) as AnyRec
+    expect('line_position_m' in one.parachutes[0]).toBe(false)
+    expect(problems(u, { ...defaultInputs('design'), linePositionM: { lo: 5, hi: 5 } }).join(' '))
+      .toMatch(/same place/)
+  })
+  it('"one canopy only" can name the survivor', () => {
+    const u = twoCanopies()
+    const spec = buildSpec(u, { ...defaultInputs('design'), wSingle: 0.1, singleKeepUid: 'hi' }) as AnyRec
+    const single = spec.scenarios.find((s: AnyRec) => s.kind === 'single')
+    expect(single.keep).toBe('main')
+    expect(single.name).toBe('main alone')
+    const smallest = buildSpec(u, { ...defaultInputs('design'), wSingle: 0.1 }) as AnyRec
+    expect('keep' in smallest.scenarios.find((s: AnyRec) => s.kind === 'single')).toBe(false)
+  })
+  it('writes the rigged, sampled-wind fixture the backend validates', () => {
+    const spec = buildSpec(twoCanopies(), { ...defaultInputs('design'), n: 30, sensitivity: false,
+                                            wind: 'outlook', fetched: MEMBERS, wSingle: 0.1,
+                                            singleKeepUid: 'hi', linePositionM: { lo: 0, hi: 12.2 } })
+    writeFixture(FIXTURE_RIGGED, spec)
   })
 })
 

@@ -1,0 +1,45 @@
+{
+ "site": {
+  "name": "Friends of Amateur Rocketry (FAR), Mojave CA",
+  "lat": 35.35333333333333,
+  "lon": -117.80716666666666
+ },
+ "frame": "local east/north tangent plane at the pad (physics/dispersion/stats.py to_latlon), metres; north up; bounds are pixel edges",
+ "attribution": "Imagery: USGS The National Map",
+ "source": "USGS The National Map, USGSImageryOnly (USDA NAIP orthoimagery). Public domain (US Government work).",
+ "service": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer",
+ "service_credit": "USDA, USGS The National Map: Orthoimagery. Data refreshed June, 2024.v1.2",
+ "fetched": "2026-12-11",
+ "builder": "tools/far-imagery/build.py",
+ "jpeg_quality": 75,
+ "layers": [
+  {
+   "name": "inner",
+   "file": "inner.jpg",
+   "x0": -8000.0,
+   "x1": 8000.0,
+   "y0": -8000.0,
+   "y1": 8000.0,
+   "px_m": 10.0,
+   "width": 1600,
+   "height": 1600,
+   "source_zoom": 14,
+   "source_m_per_px": 7.793,
+   "bytes": 266662
+  },
+  {
+   "name": "outer",
+   "file": "outer.jpg",
+   "x0": -30000.0,
+   "x1": 30000.0,
+   "y0": -30000.0,
+   "y1": 30000.0,
+   "px_m": 40.0,
+   "width": 1500,
+   "height": 1500,
+   "source_zoom": 12,
+   "source_m_per_px": 31.171,
+   "bytes": 218032
+  }
+ ]
+}

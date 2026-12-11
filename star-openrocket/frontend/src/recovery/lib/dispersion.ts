@@ -49,8 +49,23 @@ export interface WindUncertainty {
   source: string
 }
 
-/** Where the best-estimate wind comes from. */
-export type WindChoice = 'shared' | 'historical'
+/** Where the wind comes from.
+ *  shared     -- the Environment tab's wind, with an error drawn around it
+ *  historical -- analyses and soundings for a past launch time (HRRR, ERA5, IGRA)
+ *  forecast   -- the GEFS ensemble for a launch within ~16 days: one member per sample
+ *  outlook    -- a launch further out: the month's real past days, one per sample */
+export type WindChoice = 'shared' | 'historical' | 'forecast' | 'outlook'
+
+/** What a wind fetch returns (/api/winds/historical, /forecast, /outlook). */
+export interface FetchedWinds {
+  sources: WindSource[]
+  uncertainty: WindUncertainty
+  tried: string[]
+  /** 'sample': each source is one possible atmosphere, flown one per sample. */
+  members?: 'blend' | 'sample'
+  /** Which choice fetched it, so switching the choice does not fly stale winds. */
+  kind?: WindChoice
+}
 
 /** The panel's own state. Kept separate from `UiConfig`: a dispersion is a
  *  question asked of the design, not part of it. */
@@ -85,8 +100,10 @@ export interface DispersionInputs {
   dragSource: string
 
   wind: WindChoice
-  /** Filled by a historical-winds fetch. */
-  historical: { sources: WindSource[]; uncertainty: WindUncertainty; tried: string[] } | null
+  /** Filled by a historical, forecast or outlook fetch. */
+  fetched: FetchedWinds | null
+  /** The outlook's calendar month, 1-12. */
+  outlookMonth: number
   windSigmaSpeed: number
   windSigmaDirDeg: number
   windCorrLengthM: number
@@ -97,6 +114,12 @@ export interface DispersionInputs {
   wPartial: number
   wSingle: number
   wBallistic: number
+  /** "One canopy only" keeps this canopy (by Setup tab uid); null = the smallest. */
+  singleKeepUid: string | null
+
+  /** Rigging: where each canopy rides on the shared line, m from the airframe,
+   *  by Setup tab uid. Two or more set turn on the wake between canopies. */
+  linePositionM: Record<string, number | null>
 
   n: number
   seed: number
@@ -128,7 +151,8 @@ export function defaultInputs(mode: 'design' | 'lost' = 'design'): DispersionInp
     dragPct: 15,
     dragSource: PLACEHOLDER + 'Cd spread for an unspecified canopy; use the maker\'s Cd +-5 % if known',
     wind: lost ? 'historical' : 'shared',
-    historical: null,
+    fetched: null,
+    outlookMonth: new Date().getUTCMonth() + 1,
     windSigmaSpeed: 2,
     windSigmaDirDeg: 15,
     windCorrLengthM: 1500,
@@ -137,6 +161,8 @@ export function defaultInputs(mode: 'design' | 'lost' = 'design'): DispersionInp
     wPartial: lost ? 0.1 : 0,
     wSingle: lost ? 0.1 : 0,
     wBallistic: lost ? 0.05 : 0,
+    singleKeepUid: null,
+    linePositionM: {},
     n: lost ? 2000 : 1000,
     seed: 0,
     sensitivity: true,
@@ -170,16 +196,21 @@ export function problems(ui: UiConfig, inp: DispersionInputs): string[] {
   if (ui.devices.length === 0) out.push('Add a parachute on the Setup tab.')
   if (!(ui.vehicle.h_a > 0)) out.push('Set an apogee on the Setup tab.')
   if (!(ui.vehicle.m > 0)) out.push('Set a mass on the Setup tab.')
-  if (inp.wind === 'historical' && !inp.historical?.sources.length) {
-    out.push('Fetch the historical winds first (or use the shared wind).')
+  const fetched = fetchedFor(inp)
+  if (inp.wind !== 'shared' && !fetched?.sources.length) {
+    out.push(inp.wind === 'historical' ? 'Fetch the historical winds first (or use the shared wind).'
+      : inp.wind === 'forecast' ? 'Fetch the forecast ensemble first.'
+        : "Load the month's past days first.")
   }
   if (inp.launchTimeSigmaMin > 0 && !inp.launchTimeUtc) {
     out.push('A launch-time uncertainty needs a launch time.')
   }
   if (inp.launchTimeSigmaMin > 0 && inp.wind === 'historical'
-      && !inp.historical?.sources.some((s) => s.time_utc)) {
+      && !fetched?.sources.some((s) => s.time_utc)) {
     out.push('A launch-time uncertainty needs timed wind sources.')
   }
+  const pos = ui.devices.map((d) => inp.linePositionM[d.uid]).filter((x): x is number => x != null)
+  if (new Set(pos).size !== pos.length) out.push('Two canopies are at the same place on the line.')
   if (inp.wNominal + inp.wPartial + inp.wSingle + inp.wBallistic <= 0) {
     out.push('At least one scenario needs a weight.')
   }
@@ -190,6 +221,12 @@ export function problems(ui: UiConfig, inp: DispersionInputs): string[] {
     out.push('Set a rail heading, or switch to the lost-rocket form.')
   }
   return out
+}
+
+/** The fetched winds, if they belong to the current wind choice. */
+export function fetchedFor(inp: DispersionInputs): FetchedWinds | null {
+  if (inp.wind === 'shared' || !inp.fetched) return null
+  return (inp.fetched.kind ?? 'historical') === inp.wind ? inp.fetched : null
 }
 
 /** The backend DispersionSpec for this design and these inputs. */
@@ -205,7 +242,9 @@ export function buildSpec(ui: UiConfig, inp: DispersionInputs): Record<string, u
     m_c: d.m_c,
     trigger: d.trigger,
     delay: d.delay,
+    ...(inp.linePositionM[d.uid] != null ? { line_position_m: inp.linePositionM[d.uid] } : {}),
   }))
+  const keepIdx = inp.singleKeepUid == null ? -1 : ui.devices.findIndex((d) => d.uid === inp.singleKeepUid)
   // Unique names: the backend refuses duplicates, and two "main"s happen.
   const seen = new Map<string, number>()
   for (const p of parachutes) {
@@ -217,12 +256,11 @@ export function buildSpec(ui: UiConfig, inp: DispersionInputs): Record<string, u
   const normalOrFixed = (mean: number, sd: number, unit: string, source: string): Dist =>
     sd > 0 ? { dist: 'normal', mean, sd, unit, source } : { dist: 'fixed', value: mean, unit, source }
 
-  const sources: WindSource[] = inp.wind === 'historical'
-    ? (inp.historical?.sources ?? [])
-    : [sharedWindSource(ui.wind)]
+  const got = fetchedFor(inp)
+  const sources: WindSource[] = inp.wind === 'shared' ? [sharedWindSource(ui.wind)] : (got?.sources ?? [])
+  const members = got?.members ?? 'blend'
 
-  const fetched = inp.wind === 'historical' ? inp.historical?.uncertainty : undefined
-  const uncertainty: WindUncertainty = fetched ?? {
+  const uncertainty: WindUncertainty = got?.uncertainty ?? {
     mode: 'speed_dir',
     sigma_speed: inp.windSigmaSpeed,
     sigma_dir_deg: inp.windSigmaDirDeg,
@@ -237,8 +275,9 @@ export function buildSpec(ui: UiConfig, inp: DispersionInputs): Record<string, u
                                          factor: { dist: 'uniform', low: 0.2, high: 0.6,
                                                    source: PLACEHOLDER + 'a tangled canopy keeps 20-60 % of its drag' },
                                          source: 'team judgement' })
-  if (inp.wSingle > 0) scenarios.push({ name: 'one canopy only', kind: 'single', weight: inp.wSingle,
-                                        source: 'team judgement' })
+  if (inp.wSingle > 0) scenarios.push({ name: keepIdx >= 0 ? `${parachutes[keepIdx].name} alone` : 'one canopy only',
+                                        kind: 'single', weight: inp.wSingle, source: 'team judgement',
+                                        ...(keepIdx >= 0 ? { keep: parachutes[keepIdx].name } : {}) })
   if (inp.wBallistic > 0) scenarios.push({ name: 'ballistic', kind: 'ballistic', weight: inp.wBallistic,
                                            source: 'team judgement' })
 
@@ -262,7 +301,7 @@ export function buildSpec(ui: UiConfig, inp: DispersionInputs): Record<string, u
       apogee: { dist: 'truncnormal', mean: v.h_a, sd_frac: pctOf(inp.apogeeSdPct),
                 low: 1, high: v.h_a * 3, unit: 'm', source: inp.apogeeSource },
     },
-    wind: { sources, uncertainty },
+    wind: { sources, uncertainty, ...(members === 'sample' ? { members } : {}) },
     scenarios,
     airframe: ui.airframeBound,
     n: inp.n,
@@ -270,7 +309,8 @@ export function buildSpec(ui: UiConfig, inp: DispersionInputs): Record<string, u
     sensitivity: inp.sensitivity,
   }
   if (inp.launchTimeUtc) spec.launch_time_utc = inp.launchTimeUtc
-  if (inp.launchTimeSigmaMin > 0) {
+  // Sampled members are whole atmospheres; the backend refuses a time offset on them.
+  if (inp.launchTimeSigmaMin > 0 && members !== 'sample') {
     spec.launch_time_offset_min = { dist: 'normal', mean: 0, sd: inp.launchTimeSigmaMin,
                                     unit: 'min', source: inp.launchTimeSource }
   }

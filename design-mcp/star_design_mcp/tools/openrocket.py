@@ -225,8 +225,11 @@ def register(server, ctx: Ctx) -> None:
         """Start a Monte Carlo landing dispersion from a DispersionSpec (star-openrocket's
         physics/dispersion/spec.py: vehicle, parachutes, rail, ascent, wind, scenarios, n, seed,
         sensitivity, search_cell_m, containment), passed to the app unchanged; a bad spec is the
-        app's 422 naming the field. `winds_job_id` (a finished openrocket_historical_winds) fills
-        spec.wind with its profiles, and its error size unless spec.wind.uncertainty is given.
+        app's 422 naming the field. `winds_job_id` (a finished openrocket_historical_winds,
+        _forecast_winds or _outlook_winds) fills spec.wind with its profiles -- sampled one per
+        sample for a forecast or outlook -- and its error size unless spec.wind.uncertainty is
+        given. Canopies rigged on one line take `line_position_m` (m from the airframe); two or
+        more turn on the wake loss of the upper ones.
 
         A dispersion is minutes of work, so this returns an openrocket_job_id after a short wait;
         poll openrocket_dispersion_status (not job_status). Done, it is a summary: median landing,
@@ -273,6 +276,35 @@ def register(server, ctx: Ctx) -> None:
         job_id = started.get("jobId") if isinstance(started, dict) else None
         if not isinstance(job_id, str) or not OR_JOB_ID.match(job_id):
             raise ToolError(f"star-openrocket did not start a wind fetch: {str(started)[:300]}")
+        return await _or_job_view(ctx, job_id, ctx.settings.job_inline_wait_s)
+
+    @server.tool(annotations=COMPUTE, structured_output=False)
+    async def openrocket_forecast_winds(launch_time_utc: str, top_agl: float = 5000.0) -> dict[str, Any]:
+        """The NOAA GEFS forecast ensemble (31 members) at the launch site for an upcoming launch
+        (ISO 8601 UTC, within ~16 days), up to top_agl metres. Returns an openrocket_job_id like
+        openrocket_historical_winds; openrocket_dispersion(spec, winds_job_id=...) then flies one
+        member per sample, so the members' disagreement is the forecast's uncertainty."""
+        started = await ctx.apps.post_json(
+            "openrocket", "/api/winds/forecast", {"launch_time_utc": launch_time_utc, "top_agl": top_agl}
+        )
+        job_id = started.get("jobId") if isinstance(started, dict) else None
+        if not isinstance(job_id, str) or not OR_JOB_ID.match(job_id):
+            raise ToolError(f"star-openrocket did not start a forecast fetch: {str(started)[:300]}")
+        return await _or_job_view(ctx, job_id, ctx.settings.job_inline_wait_s)
+
+    @server.tool(annotations=READ, structured_output=False)
+    async def openrocket_outlook_winds(month: int, top_agl: float = 5000.0) -> dict[str, Any]:
+        """Winds for a launch further out than any forecast: every daytime Edwards / China Lake
+        balloon sounding of that calendar month (1-12) in the last ten years, each a whole
+        atmosphere. Returns an openrocket_job_id like openrocket_historical_winds;
+        openrocket_dispersion(spec, winds_job_id=...) then flies one real past day per sample, so
+        the area is where it could land on any day like those -- far wider than with a forecast."""
+        started = await ctx.apps.post_json(
+            "openrocket", "/api/winds/outlook", {"month": month, "top_agl": top_agl, "job": True}
+        )
+        job_id = started.get("jobId") if isinstance(started, dict) else None
+        if not isinstance(job_id, str) or not OR_JOB_ID.match(job_id):
+            raise ToolError(f"star-openrocket did not load the month's winds: {str(started)[:300]}")
         return await _or_job_view(ctx, job_id, ctx.settings.job_inline_wait_s)
 
     @server.tool(annotations=READ, structured_output=False)
@@ -636,7 +668,10 @@ async def _wind_from_job(ctx: Ctx, winds_job_id: str, given: Any) -> dict[str, A
         raise ToolError("Pass spec.wind.sources or winds_job_id, not both.")
     job = await ctx.apps.get_json("openrocket", f"/api/jobs/{_or_job(winds_job_id)}", points=0)
     if job.get("kind") != "winds":
-        raise ToolError(f"{winds_job_id!r} is a {job.get('kind')} job, not an openrocket_historical_winds.")
+        raise ToolError(
+            f"{winds_job_id!r} is a {job.get('kind')} job, not a wind fetch "
+            "(openrocket_historical_winds / _forecast_winds / _outlook_winds)."
+        )
     if job.get("status") != "done":
         raise ToolError(
             f"The wind fetch {winds_job_id!r} is {job.get('status')}: {job.get('error') or job.get('message')}"
@@ -645,6 +680,9 @@ async def _wind_from_job(ctx: Ctx, winds_job_id: str, given: Any) -> dict[str, A
     if not res.get("sources"):
         raise ToolError(f"The wind fetch {winds_job_id!r} found no wind source: {res.get('tried')}")
     wind: dict[str, Any] = {"sources": res["sources"]}
+    if res.get("members") == "sample":
+        # Forecast ensemble members / the month's past days: one per sample.
+        wind["members"] = "sample"
     mine = given.get("uncertainty") if isinstance(given, dict) else None
     if mine is not None:
         wind["uncertainty"] = mine
