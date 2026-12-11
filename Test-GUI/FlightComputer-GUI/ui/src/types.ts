@@ -267,6 +267,8 @@ export interface GroundView {
   stations: StationView[];
   merged: string;
   second: { open: boolean; ready: boolean; port: string; text: string; mismatch: string[] };
+  /** What the rocket's detector has seen this arming ("Launch, heard at 12.3 s"); logged only. */
+  detected: string[];
   arm_via: string;
   can_arm: boolean;
   log_file: string;

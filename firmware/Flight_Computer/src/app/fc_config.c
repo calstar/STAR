@@ -5,6 +5,10 @@
 #include "emmc_log.h" /* emmc_log_crc32: the IEEE CRC-32 the GUI uses too */
 #include "status_report.h" /* TELEMETRY_LEN */
 
+_Static_assert(8U + FC_CONFIG_SIZE <= FC_CONFIG_RECORD,
+               "a flash record holds the blob");
+_Static_assert(FC_CONFIG_V2_SIZE < FC_CONFIG_SIZE, "v2 is the shorter");
+
 #define BAND_LO_HZ 902000000UL /* 33 cm amateur band, 47 CFR 97.301 */
 #define BAND_HI_HZ 928000000UL
 
@@ -32,6 +36,15 @@ fc_config_t fc_config_defaults(void) {
         .highg_odr_hz = 400,
         .baro_osr = 4096,
         .role = FC_ROLE_TRANSMITTER,
+        /* flight_detect_defaults() */
+        .det_launch_mg = 2500,
+        .det_launch_ms = 100,
+        .det_launch_alt_m = 30,
+        .det_apogee_min_ms = 3000,
+        .det_apogee_drop_m = 10,
+        .det_apogee_hold_ms = 500,
+        .det_landing_band_m = 3,
+        .det_landing_still_s = 5,
     };
     return c;
 }
@@ -118,6 +131,25 @@ uint8_t fc_config_check(const fc_config_t* c) {
         return 18;
     if (c->role > FC_ROLE_RECEIVER)
         return 19;
+    /* Detection: above the pad's 1 g, and below the accel range or it is
+     * never reached (the chip saturates at its full scale). */
+    if (c->det_launch_mg < 1200 ||
+        c->det_launch_mg >= (uint32_t)c->imu_accel_fs_g * 1000U)
+        return 20;
+    if (c->det_launch_ms < 10 || c->det_launch_ms > 2000)
+        return 21;
+    if (c->det_launch_alt_m < 5 || c->det_launch_alt_m > 1000)
+        return 22;
+    if (c->det_apogee_min_ms > 60000)
+        return 23;
+    if (c->det_apogee_drop_m < 1 || c->det_apogee_drop_m > 100)
+        return 24;
+    if (c->det_apogee_hold_ms < 50 || c->det_apogee_hold_ms > 5000)
+        return 25;
+    if (c->det_landing_band_m < 1 || c->det_landing_band_m > 50)
+        return 26;
+    if (c->det_landing_still_s < 1 || c->det_landing_still_s > 120)
+        return 27;
     /* Cross-field, reported as the telemetry interval: too fast for the
      * modulation (sf, bw, cr and preamble are valid by now). */
     if ((uint64_t)fc_config_time_on_air_us(c, TELEMETRY_FRAME_BYTES) * 100U >
@@ -164,6 +196,16 @@ static uint32_t get(const uint8_t** p, size_t n) {
     X(highg_odr_hz, 2)         \
     X(baro_osr, 2)             \
     X(role, 1)
+/* Version 3 adds these after role. */
+#define FIELDS_DETECT(X)       \
+    X(det_launch_mg, 2)        \
+    X(det_launch_ms, 2)        \
+    X(det_launch_alt_m, 2)     \
+    X(det_apogee_min_ms, 2)    \
+    X(det_apogee_drop_m, 1)    \
+    X(det_apogee_hold_ms, 2)   \
+    X(det_landing_band_m, 1)   \
+    X(det_landing_still_s, 1)
 /* clang-format on */
 
 void fc_config_pack(const fc_config_t* c, uint8_t out[FC_CONFIG_SIZE]) {
@@ -173,6 +215,7 @@ void fc_config_pack(const fc_config_t* c, uint8_t out[FC_CONFIG_SIZE]) {
     p = put(p, FC_CONFIG_SIZE, 2);
 #define X(f, n) p = put(p, (uint32_t)c->f, n);
     FIELDS(X)
+    FIELDS_DETECT(X)
 #undef X
     put(p, emmc_log_crc32(out, FC_CONFIG_SIZE - 4U), 4);
 }
@@ -185,18 +228,26 @@ bool fc_config_equal(const fc_config_t* a, const fc_config_t* b) {
 }
 
 bool fc_config_unpack(const uint8_t* blob, size_t len, fc_config_t* out) {
-    if (len != FC_CONFIG_SIZE || blob[0] != FC_CONFIG_VERSION ||
-        (blob[2] | blob[3] << 8) != FC_CONFIG_SIZE) {
+    if (len < 4U) {
         return false;
     }
-    const uint8_t* p = blob + FC_CONFIG_SIZE - 4U;
-    if (get(&p, 4) != emmc_log_crc32(blob, FC_CONFIG_SIZE - 4U)) {
+    size_t size = (size_t)(blob[2] | blob[3] << 8);
+    bool v3 = blob[0] == FC_CONFIG_VERSION && size == FC_CONFIG_SIZE;
+    bool v2 = blob[0] == 2U && size == FC_CONFIG_V2_SIZE;
+    if ((!v3 && !v2) || len < size) {
+        return false;
+    }
+    const uint8_t* p = blob + size - 4U;
+    if (get(&p, 4) != emmc_log_crc32(blob, size - 4U)) {
         return false;
     }
     p = blob + 4;
-    fc_config_t c;
+    fc_config_t c = fc_config_defaults(); /* v2: detection at its defaults */
 #define X(f, n) c.f = (__typeof__(c.f))get(&p, n);
     FIELDS(X)
+    if (v3) {
+        FIELDS_DETECT(X)
+    }
 #undef X
     *out = c;
     return true;
@@ -228,7 +279,7 @@ bool fc_config_find(const uint8_t* sector, size_t size,
         }
         fc_config_t c;
         if (magic == FC_CONFIG_MAGIC &&
-            fc_config_unpack(r + 8, FC_CONFIG_SIZE, &c) &&
+            fc_config_unpack(r + 8, FC_CONFIG_RECORD - 8U, &c) &&
             fc_config_check(&c) == 0 && (!found || seq > *sequence)) {
             *out = c;
             *sequence = seq;

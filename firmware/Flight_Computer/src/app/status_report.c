@@ -78,7 +78,9 @@ static int32_t sign_extend(uint32_t v, unsigned bits) {
 
 void telemetry_pack(const telemetry_t* t, uint8_t out[TELEMETRY_LEN]) {
     uint8_t* p = out;
-    p = put(p, t->state, 1);
+    p = put(p,
+            (uint32_t)(t->state & 0x1FU) | (uint32_t)(t->detected & 0x07U) << 5,
+            1);
     p = put(p, t->uptime_ms, 4);
     const uint8_t fix = t->fix_type > 15U ? 15U : t->fix_type;
     p = put(p, (uint32_t)(t->fresh & 0x0FU) | ((uint32_t)fix << 4), 1);
@@ -112,7 +114,9 @@ bool telemetry_unpack(const uint8_t* p, size_t len, telemetry_t* t) {
         return false;
     }
     memset(t, 0, sizeof *t);
-    t->state = (uint8_t)get(&p, 1);
+    const uint8_t s = (uint8_t)get(&p, 1);
+    t->state = s & 0x1FU;
+    t->detected = (uint8_t)(s >> 5);
     t->uptime_ms = get(&p, 4);
     const uint8_t b = (uint8_t)get(&p, 1);
     t->fresh = b & 0x0FU;

@@ -225,6 +225,14 @@ pub fn pressure_altitude_m(p_pa: f64, p0_pa: f64) -> f64 {
 
 pub const P0_PA: f64 = 101_325.0;
 
+/// Height above where the pressure was `ref_pa` (the pad), as the difference
+/// of the two standard pressure altitudes. Not `pressure_altitude_m(p, ref_pa)`:
+/// that treats the pad as sea level and reads ~1.6 % high from a 700 m pad.
+/// With `ref_pa` = [`P0_PA`] it is the plain pressure altitude.
+pub fn height_above_m(p_pa: f64, ref_pa: f64) -> f64 {
+    pressure_altitude_m(p_pa, P0_PA) - pressure_altitude_m(ref_pa, P0_PA)
+}
+
 /// One record's payload -> units. None for unknown types, short data, or a
 /// config whose ranges have no known scale.
 pub fn decode(t: u8, data: &[u8], config: &Values, p0_pa: f64) -> Option<Decoded> {
@@ -254,7 +262,7 @@ pub fn decode(t: u8, data: &[u8], config: &Values, p0_pa: f64) -> Option<Decoded
             let t_us = r.u32().ok()?;
             let temp = r.i32().ok()?;
             let p = r.i32().ok()? as f64;
-            Decoded::Baro(Baro { t_us, temp_c: temp as f64 / 100.0, pressure_pa: p, altitude_m: pressure_altitude_m(p, p0_pa) })
+            Decoded::Baro(Baro { t_us, temp_c: temp as f64 / 100.0, pressure_pa: p, altitude_m: height_above_m(p, p0_pa) })
         }
         REC_GNSS => {
             let t_us = r.u32().ok()?;
@@ -397,6 +405,11 @@ mod tests {
         assert!(pressure_altitude_m(101_325.0, P0_PA).abs() < 1e-6);
         // ICAO standard atmosphere: 1000 m <-> 89 874.6 Pa.
         assert!((pressure_altitude_m(89_874.6, P0_PA) - 1000.0).abs() < 1.0);
+        // From a pad at 1000 m (89 874.6 Pa) up to 3000 m (70 108.5 Pa, ISA
+        // table): 2000 m, not the 2050 m of treating the pad as sea level.
+        assert!((height_above_m(70_108.5, 89_874.6) - 2000.0).abs() < 2.0);
+        assert!(height_above_m(89_874.6, 89_874.6).abs() < 1e-9);
+        assert_eq!(height_above_m(89_874.6, P0_PA), pressure_altitude_m(89_874.6, P0_PA));
     }
 
     #[test]

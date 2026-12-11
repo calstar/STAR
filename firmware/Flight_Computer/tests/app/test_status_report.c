@@ -84,6 +84,15 @@ static void test_telemetry_round_trip_and_layout(void) {
     CHECK(back.fix_type == 3 && back.num_sv == 11);
     CHECK(!telemetry_unpack(b, sizeof b + 1, &back));
 
+    /* Detected events ride in the state byte's top bits. */
+    t.state = 2; /* ARMED */
+    t.detected = TELEMETRY_SEEN_LAUNCH | TELEMETRY_SEEN_APOGEE;
+    telemetry_pack(&t, b);
+    CHECK(b[0] == (2U | 0x03U << 5));
+    CHECK(telemetry_unpack(b, sizeof b, &back) && back.state == 2 &&
+          back.detected == (TELEMETRY_SEEN_LAUNCH | TELEMETRY_SEEN_APOGEE));
+    t.detected = 0;
+
     /* A negative height (below MSL) survives the 24-bit field. */
     t.hmsl_mm = -2500;
     telemetry_pack(&t, b);

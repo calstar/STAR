@@ -16,10 +16,12 @@
 extern "C" {
 #endif
 
-/* Blob: header 4 + fields 35 + CRC-32 4. Record: "FCCF", sequence, blob,
- * padded to two 32-byte flash words. */
-#define FC_CONFIG_VERSION 2U
-#define FC_CONFIG_SIZE 43U
+/* Blob: header 4 + fields 48 + CRC-32 4. Record: "FCCF", sequence, blob,
+ * padded to two 32-byte flash words (8 + 56 = 64: full). Version 2 (43 B,
+ * no detection fields) is still read: its detection fields get defaults. */
+#define FC_CONFIG_VERSION 3U
+#define FC_CONFIG_SIZE 56U
+#define FC_CONFIG_V2_SIZE 43U
 #define FC_CONFIG_RECORD 64U
 #define FC_CONFIG_MAGIC 0x46434346UL
 
@@ -44,6 +46,15 @@ typedef struct {
     uint16_t highg_odr_hz;
     uint16_t baro_osr;
     uint8_t role; /* FC_ROLE_*: read at boot; a change applies after a reboot */
+    /* Launch/apogee/landing detection (flight_detect.h), recorded only. */
+    uint16_t det_launch_mg;     /* launch: |accel| at least this ... */
+    uint16_t det_launch_ms;     /* ... for this long */
+    uint16_t det_launch_alt_m;  /* launch (barometer): this far above the pad */
+    uint16_t det_apogee_min_ms; /* apogee: not before this after launch */
+    uint8_t det_apogee_drop_m;  /* apogee: this far below the peak ... */
+    uint16_t det_apogee_hold_ms; /* ... for this long */
+    uint8_t det_landing_band_m;  /* landing: within +- this ... */
+    uint8_t det_landing_still_s; /* ... for this long */
 } fc_config_t;
 
 #define FC_ROLE_TRANSMITTER 0U /* the flight computer */
@@ -52,7 +63,7 @@ typedef struct {
 fc_config_t fc_config_defaults(void);
 
 /* 0 if every field is one the firmware can run, else the first bad field's
- * id (1..19, PROTOCOL.md order). */
+ * id (1..27, PROTOCOL.md order). */
 uint8_t fc_config_check(const fc_config_t* c);
 
 /* LoRa time on air of a `payload`-byte packet at c's modulation, us. */
@@ -61,7 +72,9 @@ uint32_t fc_config_time_on_air_us(const fc_config_t* c, uint8_t payload);
 void fc_config_pack(const fc_config_t* c, uint8_t out[FC_CONFIG_SIZE]);
 /* Same settings. Never memcmp the struct: its padding bytes are garbage. */
 bool fc_config_equal(const fc_config_t* a, const fc_config_t* b);
-/* false: wrong length, version, size or CRC (values not checked). */
+/* false: wrong length, version, size or CRC (values not checked). `len` may
+ * be longer than the blob (a flash record's padding). A version 2 blob is
+ * read with the detection fields at their defaults. */
 bool fc_config_unpack(const uint8_t* blob, size_t len, fc_config_t* out);
 
 /* Flash records: magic, sequence, blob. One record per FC_CONFIG_RECORD

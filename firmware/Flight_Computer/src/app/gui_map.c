@@ -30,6 +30,8 @@
 #define RESULT "PENDING,PASS,FAIL,TIMEOUT,NOT_CONFIGURED,NOT_IMPLEMENTED"
 #define DISK "UNMOUNTED,MOUNTED,FULL,FAULT"
 #define ROLE "TRANSMITTER,RECEIVER" /* FC_ROLE_*, as this boot runs */
+/* flight_detect: the last event seen this arming (recorded only) */
+#define DETECTED "NOTHING,LAUNCH,APOGEE,LANDING"
 #define FIX "NO_FIX,DEAD_RECKONING,2D,3D,GNSS_DR,TIME_ONLY"
 /* SetupStep (sx1262_setup.h): OK, or the first start-up step that failed */
 #define SETUP                                                              \
@@ -78,6 +80,7 @@
     X(U32, sensors.imu_overruns,                  "sensor_imu_overruns", "",       "")      \
     X(U32, sensors.imu_resyncs,                   "sensor_imu_resyncs",  "",       "")      \
     X(U32, sensors.imu.missed_drdy,               "sensor_imu_unstamped", "",      "")      \
+    X(U8,  sensors.detect_on ? sensors.detect.done : 0U, "sensor_detected", "", DETECTED) \
     X(U16, usb_link_rate_hz(),                    "stream_rate_hz",      "Hz",     "")
 /* clang-format on */
 

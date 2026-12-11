@@ -96,6 +96,9 @@ pub fn iter_records(payload: &[u8]) -> impl Iterator<Item = (u8, u32, &[u8])> {
     })
 }
 
+/// How much of the start of a session is averaged for the pad's pressure.
+pub const PAD_MS: u32 = 1000;
+
 #[derive(Clone, Debug, Default)]
 pub struct Session {
     pub session: u32,
@@ -144,6 +147,23 @@ impl Session {
             }
             _ => self.records.entry(t).or_default().push((t_ms, d.to_vec())),
         }
+    }
+
+    /// The pad's pressure: the mean of the barometer's first second after
+    /// arming (and before any launch the board recorded), so a downloaded
+    /// flight's altitude reads zero on the pad. None without a barometer.
+    pub fn pad_pa(&self) -> Option<f64> {
+        let rows = self.records.get(&rec::REC_BARO)?;
+        let first = rows.first()?.0;
+        let launch_ms = self.flight_events().iter().find(|(_, e)| e.kind == rec::EVENT_LAUNCH).map(|(t, _)| *t);
+        let p: Vec<f64> = rows
+            .iter()
+            .take_while(|(t, _)| t.wrapping_sub(first) < PAD_MS && launch_ms.is_none_or(|l| *t < l))
+            .filter(|(_, d)| d.len() == rec::BARO_SIZE)
+            .map(|(_, d)| i32::from_le_bytes(d[8..12].try_into().unwrap()) as f64)
+            .filter(|&p| p > 0.0)
+            .collect();
+        (!p.is_empty()).then(|| p.iter().sum::<f64>() / p.len() as f64)
     }
 
     /// The board's launch/apogee/landing records, in log order.
@@ -242,7 +262,13 @@ pub fn export_csv(s: &Session, dir: &Path, p0_pa: f64, source: &str) -> io::Resu
     }
 
     let path = dir.join("session.txt");
-    let mut text = format!("session {}\nblocks {}\ndropped records {}\nconfig ({}):\n", s.session, s.blocks, s.dropped, s.config_source);
+    let mut text = format!("session {}\nblocks {}\ndropped records {}\n", s.session, s.blocks, s.dropped);
+    let _ = writeln!(
+        text,
+        "baro altitude_m: from {p0_pa:.1} Pa ({})",
+        if s.pad_pa() == Some(p0_pa) { "the pad: the barometer's first second after arming" } else { "not the pad's pressure" }
+    );
+    let _ = writeln!(text, "config ({}):", s.config_source);
     for (f, v) in cfg::fields().iter().zip(conf.0) {
         let _ = writeln!(text, "  {} = {v}", f.key);
     }

@@ -623,6 +623,8 @@ function rocketTab(g: GroundView, v: View) {
             <dt>Last heard</dt><dd class=${g.heard_stale ? "stale" : ""}>${g.heard}</dd>
             <dt>Signal</dt><dd>${g.signal}</dd>
             <dt>Battery</dt><dd>${g.battery}</dd>
+            <dt title="The rocket's own launch/apogee/landing detection. It only logs them: nothing fires on it.">Detected</dt>
+            <dd data-testid="detected">${g.detected.length ? g.detected.join(" · ") : html`<span class="muted">nothing yet</span>`}</dd>
           </dl>
           <div class="ground-actions">
             ${ui.armConfirm

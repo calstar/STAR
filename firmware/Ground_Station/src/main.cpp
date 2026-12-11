@@ -178,8 +178,11 @@ void load(fc_config_t& c, bool& have, ground::Antenna& a) {
     Preferences p;
     p.begin(kNvsSpace, true);
     uint8_t blob[FC_CONFIG_SIZE];
-    have = p.getBytes("config", blob, sizeof blob) == sizeof blob &&
-           fc_config_unpack(blob, sizeof blob, &c);
+    /* An older (shorter) blob saved before an update still reads: unpack
+     * takes its length from the blob's own header. */
+    const size_t n = p.getBytesLength("config");
+    have = n > 0 && n <= sizeof blob && p.getBytes("config", blob, n) == n &&
+           fc_config_unpack(blob, n, &c);
     a = p.getUChar("antenna", 0) == 1 ? ground::Antenna::Yagi
                                       : ground::Antenna::Monopole;
     p.end();

@@ -37,6 +37,7 @@ static void telemetry_task(void* argument) {
             }
         }
         t.state = (uint8_t)state;
+        t.detected = s.detect_on ? flight_detect_seen(&s.detect) : 0U;
         t.uptime_ms = osKernelGetTickCount();
         t.imu = s.imu_latest;
         t.highg = s.highg_latest;

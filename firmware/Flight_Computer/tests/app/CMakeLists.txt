@@ -40,7 +40,14 @@ foreach(t ${TESTS})
     add_test(NAME ${t} COMMAND ${t})
 endforeach()
 
-foreach(target star_app ${TESTS})
+# board_exti.c (the IMU's edge ring, in its ISR) against fake main.h and
+# CMSIS: the fakes come first, so the real HAL headers are never seen.
+add_executable(test_board_exti test_board_exti.c ${ROOT}/src/board/board_exti.c)
+target_include_directories(test_board_exti BEFORE PRIVATE exti_fakes)
+target_include_directories(test_board_exti PRIVATE ${ROOT}/src/board)
+add_test(NAME test_board_exti COMMAND test_board_exti)
+
+foreach(target star_app ${TESTS} test_board_exti)
     set_target_properties(${target} PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
     if(SELF_TEST_SANITIZERS)
