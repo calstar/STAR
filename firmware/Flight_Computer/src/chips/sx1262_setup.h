@@ -80,6 +80,14 @@ public:
         : bus_(bus), control_(control), cfg_(cfg) {
     }
 
+    // New link settings; they take effect at the next configure().
+    const LoraConfig& config() const {
+        return cfg_;
+    }
+    void set_config(const LoraConfig& cfg) {
+        cfg_ = cfg;
+    }
+
     // Full start-up from power-on (chip out of reset, BUSY low). Leaves the
     // chip in continuous RX with RF_SW set for receive.
     SetupStep configure();
@@ -88,7 +96,9 @@ public:
     // neither TxDone nor the chip's own Timeout came in time; ErrNotFound
     // if the chip stops answering. Always returns the chip to whichever RX
     // mode was last set (continuous or duty cycle).
-    RadioStatus send(const uint8_t* bytes, uint8_t len);
+    // preamble: symbols for this packet only (0 = the configured one). A
+    // receiver that sniffs (Idle) needs one longer than its sleep.
+    RadioStatus send(const uint8_t* bytes, uint8_t len, uint16_t preamble = 0);
 
     // Switch to sniff mode (DS 13.1.7, p.71): listen rx_ms, sleep sleep_ms,
     // repeat. Must be called from STDBY_RC or any RX mode. Returns false if
@@ -118,7 +128,7 @@ private:
     bool cmd(const uint8_t* tx, uint16_t n);
     bool read_register(uint16_t addr, uint8_t& value);
     bool write_register(uint16_t addr, const uint8_t* data, uint8_t n);
-    bool set_packet_params(uint8_t payload_len);
+    bool set_packet_params(uint8_t payload_len, uint16_t preamble);
     bool irq_status(uint16_t& irq);
     bool back_to_rx();
     bool send_duty_cycle();
@@ -139,6 +149,14 @@ private:
 // LoRa time on air in microseconds, SF7..12 (6.1.4, p.41), explicit
 // header, CRC on, as configure() sets it.
 uint32_t lora_time_on_air_us(const LoraConfig& cfg, uint8_t payload_len);
+
+// Preamble symbols for a frame a sniffing receiver must catch (Idle: listen
+// 33 ms, sleep 1000 ms, DS 13.1.7): the preamble must span a whole sniff
+// period (>= 1033 ms), and the receiver that caught it early waits at most
+// 2 x 33 + 1000 = 1066 ms for the header. floor(1065 ms / symbol) lands in
+// that window for every SF7..12 / 125..500 kHz: 260 at SF9/125 kHz (the
+// bench-tested value), 4160 at SF7/500 kHz.
+uint16_t lora_wake_preamble(const LoraConfig& cfg);
 
 // SetRfFrequency word: freq x 2^25 / 32 MHz (p.83).
 uint32_t sx1262_frequency_word(uint32_t freq_hz);

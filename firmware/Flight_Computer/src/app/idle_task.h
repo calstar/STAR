@@ -16,13 +16,15 @@
  *   poll_command    commands the radio task's ARM gate confirmed
  * An Arm -> ARM_REQUESTED -> app_set_state(ARMED): sensors, GPS and the
  * eMMC log start. ARMED is "record", never pyro.
- * LED1 is on while the board is awake in Idle: one short flash every 10 s.
+ * The yellow lamp is on while this task is awake: one short flash every
+ * 10 s. The bring-up task owns the pattern after that (led_show.h).
  */
 
 #include <stdbool.h>
 
 #include "idle.h"
 #include "mode_core.h"
+#include "status_report.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,6 +32,10 @@ extern "C" {
 
 bool idle_task_start(void);
 void idle_task_set_active(bool on);
+/* Heartbeat interval (>= 1 s), from the next heartbeat on. */
+void idle_task_set_interval(uint32_t ms);
+/* The last Idle report sent (all zero before the first heartbeat). */
+void idle_task_last_status(status_report_t* out);
 void idle_task_command(mode_command_t command);
 
 /* The Idle instance, read-only (last heartbeat, schedule). */

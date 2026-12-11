@@ -12,6 +12,8 @@ set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set(SOURCES
     flight_e2e.c
     ${ROOT}/src/app/sensors_core.c
+    ${ROOT}/src/app/flight_detect.c
+    ${ROOT}/src/app/fc_config.c
     ${ROOT}/src/app/gnss_core.c
     ${ROOT}/src/chips/ubx.c
     ${ROOT}/src/chips/gnss_frame.c
@@ -25,6 +27,7 @@ set(SOURCES
     ${ROOT}/tests/fakes/fake_baro.c)
 
 add_executable(flight_e2e ${SOURCES})
+target_link_libraries(flight_e2e PRIVATE m)
 target_include_directories(flight_e2e PRIVATE
     ${ROOT}/src/app ${ROOT}/src/chips ${ROOT}/src/radio ${ROOT}/tests/fakes)
 set_target_properties(flight_e2e PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)

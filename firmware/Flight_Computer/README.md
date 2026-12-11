@@ -20,6 +20,12 @@ What exists now: `src/radio/radio.h`, a pretend radio, and 14 tests for it.
 CI runs the tests on every PR that touches `firmware/` (`.github/workflows/firmware-ci.yml`).
 The real radio driver and the message format come in later PRs.
 
+## LEDs
+
+LED1 (PB9) is yellow. LED2 (PE0) is green. There is no third lamp.
+
+Agreed with Inez on 2026-11-13: armed is a fast green blink with yellow off, not solid green. Solid green already means a self-test FAIL, and it stays solid after arming so a failed chip is still obvious. A warning blinks green with the yellow heartbeat. The first Arm frame is a yellow double-blink until the second frame. Idle is one yellow flash about every 10 seconds. Un-arm returns to that Idle flash.
+
 ## Architecture
 
 ```text
@@ -41,13 +47,15 @@ Flight_Computer/
 ├── firmware.ioc              # STM32CubeMX project: pins, clocks, peripherals
 ├── .mxproject                # CubeMX bookkeeping (generated)
 ├── Core/                     # CubeMX only: main.c, stm32h7xx_*, freertos.c (generated)
-├── Drivers/  Middlewares/    # ST HAL and FreeRTOS (vendored by CubeMX)
+├── Drivers/  Middlewares/    # ST HAL, FreeRTOS and the USB device library (vendored by CubeMX)
+├── USB_DEVICE/               # CubeMX only: the USB serial (CDC) device; user code in usbd_cdc_if.c
 ├── src/                      # every hand-written file
-│   ├── board/                # talks to the STM32: board_*, bring-up, sleep, eMMC adapter
+│   ├── board/                # talks to the STM32: board_*, bring-up, sleep, eMMC adapter, USB link
 │   ├── chips/                # chip drivers: IMU, high-g, baro, UBX, SD SPI, SX1262, eMMC card
 │   ├── radio/                # radio link: frame, ARM gate, Link, radio.h, radio task
 │   └── app/                  # portable logic and tasks: cores, flight state, Idle, self-test,
-│                             #   eMMC log, records (+ IDLE.md, SELF_TEST.md, DEVICE_CHECKS.md)
+│                             #   eMMC log, records, USB frames, gui_map (+ IDLE.md, SELF_TEST.md,
+│                             #   DEVICE_CHECKS.md)
 ├── tests/                    # every host test
 │   ├── radio/                # PlatformIO (Unity) suites: pio test -e native
 │   │   └── test_radio_seam/  #   e.g. 14 tests for what radio.h promises, with a pretend radio
@@ -79,6 +87,9 @@ You should see 14 tests pass. If `pio` is missing, install PlatformIO with
   before building or flashing. Tools to install, ST-Link wiring, upload commands
   and the rules for the CubeMX project.
 
+- [`src/app/gui_map.c`](src/app/gui_map.c): the one table that gives each firmware
+  value its name in the bench GUI (`Test-GUI/FlightComputer-GUI`, protocol in its
+  `PROTOCOL.md`). Add a row there and the GUI shows it.
 - [`src/radio/radio.h`](src/radio/radio.h): the radio functions. The comment above each
   one says what it promises.
 - [`tests/radio/test_radio_seam/test_main.cpp`](tests/radio/test_radio_seam/test_main.cpp):
@@ -97,6 +108,25 @@ What exists, and what has been tested where.
 | SX1262 receive path (4 SPI exchanges) | `src/chips/sx1262.*` | host tests against a pretend chip (`test_sx1262_receive`) |
 
 Run all of them on a laptop: `cd firmware/Flight_Computer && pio test -e native`
+
+### On two boards (2026-11-08)
+
+Board A flight firmware (role transmitter), board B the same firmware with config
+`role` = receiver (`src/app/ground_task.c`), a laptop on B's USB. Frames and the
+ground's Arm/Un-arm are in `Test-GUI/FlightComputer-GUI/PROTOCOL.md` section 8.
+
+| Check | Result |
+|---|---|
+| Idle Heartbeat + Status (7 ADC counts, each chip's read-back) A to B | 18 of 18 frames, 0 CRC errors, RSSI -2..-26 dBm at the bench |
+| Arm by radio from B | A ARMED in 1-3 tries (a 33 ms sniff misses a preamble now and then) |
+| Recording while armed | eMMC mounted, 60 chunks / ~25 s, 0 records dropped |
+| Power off, back on, read back over USB | 2 sessions, 2816 of 2816 blocks valid (magic, epoch, position, CRC-32) |
+
+Bugs found and fixed on the way: the SX1262 asleep between sniffs was never
+woken before a command (`board_spi_wake`), so most Idle sends failed; the
+second Arm frame was always lost to the sniff's header wait (the radio now
+listens continuously while an Arm is pending); the eMMC's polled EXT_CSD read
+was starved at Arm and the disk went FAULT (no task switch during that read).
 
 ### Not done yet
 

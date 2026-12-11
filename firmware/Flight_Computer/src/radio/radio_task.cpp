@@ -2,7 +2,9 @@
 
 #include <string.h>
 
+#include "arm_gate.h"
 #include "board.h"
+#include "board_config.h"
 #include "board_exti.h"
 #include "board_spi.h"
 #include "cmsis_os2.h"
@@ -12,21 +14,23 @@
 #include "sx1262.h"
 #include "sx1262_setup.h"
 
+static volatile bool arm_pending_flag;
+
 namespace {
 
 using namespace radio_link;
 
 constexpr uint32_t kEvDio1 = 1u << 0;
+constexpr uint32_t kEvConfig = 1u << 1;
 constexpr uint32_t kBusyTimeoutMs = 20;  // > calibrate 3.5 ms + TCXO 5 ms
 constexpr uint32_t kFrameTimeoutMs = 10;
 constexpr uint32_t kSetupRetryMs = 5000;
-// Proposal pending review, like the key and window in arm_gate.h.
-constexpr uint8_t kTargetId = 0x01;
 
 // Ryan's SpiBus over board_spi (SPI1, CS PC4, BUSY PC5).
 class BoardBus : public SpiBus {
 public:
     bool wait_busy() override {
+        board_spi_wake(BOARD_SPI_RADIO);  // asleep between Idle sniffs
         const uint32_t deadline = board_now_ms() + kBusyTimeoutMs;
         while (HAL_GPIO_ReadPin(RADIO_BUSY_GPIO_Port, RADIO_BUSY_Pin) ==
                GPIO_PIN_SET) {
@@ -78,14 +82,23 @@ Sx1262 receiver(bus);
 Link link(kTargetId);
 
 osMutexId_t mutex;
+osThreadId_t thread;
 bool configured;
+LoraConfig pending;
+volatile bool reconfigure;
 uint16_t tx_seq;
 radio_status_t status;
 radio_rx_t last_rx;
 // The RX mode last asked for (mode.c), kept so it survives a late start-up.
 bool want_sniff;
 uint32_t want_rx_ms, want_sleep_ms;
+// A first valid Arm heard while sniffing: listen continuously until the
+// confirm window ends (see the loop).
+bool confirming;
+uint32_t confirm_until;
 void (*on_command)(radio_command_t);
+radio_frame_cb_t on_frame;
+uint16_t tx_preamble;  // this send's preamble (0 = configured); under mutex
 uint8_t frame_buf[kFrameMaxLen];
 
 void take() {
@@ -93,6 +106,35 @@ void take() {
 }
 void give() {
     (void)osMutexRelease(mutex);
+}
+
+void try_setup();
+
+// configure() is written for a chip just out of reset. A running chip may be
+// asleep between sniffs (BUSY high until woken), and then the first command
+// times out. So a re-run starts as power-on does (board_bringup.c): NRESET
+// low >= 100 us, release, BUSY falls in STDBY_RC (SX1262 DS 8.1, 8.2.2).
+void reset_chip() {
+    HAL_GPIO_WritePin(RADIO_NRST_GPIO_Port, RADIO_NRST_Pin, GPIO_PIN_RESET);
+    osDelay(1);
+    HAL_GPIO_WritePin(RADIO_NRST_GPIO_Port, RADIO_NRST_Pin, GPIO_PIN_SET);
+    for (int i = 0; i < 50 && HAL_GPIO_ReadPin(RADIO_BUSY_GPIO_Port,
+                                               RADIO_BUSY_Pin) == GPIO_PIN_SET;
+         ++i) {
+        osDelay(1);
+    }
+}
+
+// Again from reset: new settings, or a start-up that failed.
+void restart(const LoraConfig* cfg) {
+    take();
+    if (cfg) {
+        setup.set_config(*cfg);
+    }
+    configured = false;  // nothing transmits through a chip in reset
+    reset_chip();
+    give();
+    try_setup();
 }
 
 void try_setup() {
@@ -109,15 +151,45 @@ void try_setup() {
     give();
 }
 
+// The link settings in fc_config, in the chip's codes. A bench build keeps
+// its lowered power (STAR_RADIO_POWER_DBM).
+LoraConfig lora_from(const fc_config_t& c) {
+    LoraConfig l = kLora;
+    l.freq_hz = c.radio_freq_hz;
+    l.sf = c.radio_sf;
+    l.bw = c.radio_bw_hz == 500000u   ? 0x06
+           : c.radio_bw_hz == 250000u ? 0x05
+                                      : 0x04;      // Table 13-48
+    l.cr = static_cast<uint8_t>(c.radio_cr - 4u);  // 5..8 -> 1..4
+    l.preamble = c.radio_preamble;
+    l.sync_word = c.radio_sync_word;
+#ifndef STAR_RADIO_POWER_DBM
+    l.power_dbm = c.radio_tx_dbm;
+#endif
+    return l;
+}
+
 void radio_task(void*) {
     board_exti_route(RADIO_DIO1_Pin, osThreadGetId(), kEvDio1);
+    const fc_config_t saved = board_config_get();
+    setup.set_config(lora_from(saved));
     try_setup();
     uint32_t last_setup = board_now_ms();
     for (;;) {
-        const uint32_t flags = osThreadFlagsWait(kEvDio1, osFlagsWaitAny, 1000);
+        const uint32_t flags =
+            osThreadFlagsWait(kEvDio1 | kEvConfig, osFlagsWaitAny, 1000);
+        if (reconfigure) {  // new settings: the full start-up again
+            take();
+            const LoraConfig cfg = pending;
+            reconfigure = false;
+            give();
+            restart(&cfg);
+            last_setup = board_now_ms();
+            continue;
+        }
         if (!configured) {
             if (board_now_ms() - last_setup >= kSetupRetryMs) {
-                try_setup();
+                restart(nullptr);
                 last_setup = board_now_ms();
             }
             continue;
@@ -142,6 +214,10 @@ void radio_task(void*) {
                        : sizeof last_rx.payload);
             last_rx.at_ms = board_now_ms();
             last_rx.count++;
+            if (on_frame) {
+                on_frame(static_cast<uint8_t>(f.type), f.seq, f.payload,
+                         f.payload_len, ps.rssi_x2, ps.snr_x4);
+            }
         }
         // In sniff mode the chip returns to STDBY_RC after any DIO1 event
         // (RxDone, HeaderErr, CrcErr, p.71); restart the duty cycle so the
@@ -150,10 +226,29 @@ void radio_task(void*) {
         if (flags == kEvDio1) {
             setup.rearm_rx();
         }
+        // The second Arm follows the first at once, and a sniff restarted
+        // now would catch its preamble at the very start: preamble + header
+        // then outlast the chip's 2 x rx + sleep wait (SX1262 DS 13.1.7) and
+        // it is lost, every time. So while an Arm is pending, listen
+        // continuously; back to sniffing when the pair completes, an Un-arm
+        // comes, or the window passes.
+        if (action == ArmAction::Pending && want_sniff) {
+            (void)setup.start_rx_continuous();
+            confirming = true;
+            confirm_until = board_now_ms() + kArmConfirmWindowMs;
+        } else if (confirming &&
+                   (action == ArmAction::Arm || action == ArmAction::Disarm ||
+                    board_deadline_passed(confirm_until))) {
+            confirming = false;
+            if (want_sniff) {
+                (void)setup.start_rx_duty_cycle(want_rx_ms, want_sleep_ms);
+            }
+        }
         status.frames_ok = link.frames_ok();
         status.frames_dropped = link.frames_dropped();
         status.radio_errors = link.radio_errors();
         status.crc_errors = receiver.crc_errors();
+        arm_pending_flag = link.arm_pending();
         give();
         if (action == ArmAction::Arm) {
             status.arms++;
@@ -179,7 +274,7 @@ RadioStatus radio_receive(uint8_t* buf, uint8_t max_len, uint8_t& len) {
     return receiver.receive(buf, max_len, len);
 }
 RadioStatus radio_send(const uint8_t* bytes, uint8_t len) {
-    return setup.send(bytes, len);
+    return setup.send(bytes, len, tx_preamble);
 }
 }  // namespace radio_link
 
@@ -187,6 +282,30 @@ extern "C" {
 
 void radio_task_on_command(void (*callback)(radio_command_t)) {
     on_command = callback;
+}
+
+radio_send_result_t radio_task_ground_command(bool arm) {
+    // A sniffing rocket (33 ms listen, 1000 ms sleep) must overlap the
+    // preamble, and not wait past its header timeout: ~1065 ms of symbols
+    // at the configured SF/BW (lora_wake_preamble; mode_core.h, test_sniff).
+    const uint16_t kLongPreamble = lora_wake_preamble(setup.config());
+    uint8_t p[kArmLen];
+    put_u32(p, kArmKey);
+    put_u32(p + 4, ~kArmKey);
+    p[8] = kTargetId;
+    const uint8_t type =
+        static_cast<uint8_t>(arm ? FrameType::Arm : FrameType::UnArm);
+    const uint8_t len = arm ? kArmLen : kUnArmLen;
+    radio_send_result_t r =
+        radio_task_send_frame_preamble(type, p, len, kLongPreamble);
+    if (r == RADIO_SEND_OK) {  // the pair: the next seq, right away
+        r = radio_task_send_frame_preamble(type, p, len, kLongPreamble);
+    }
+    return r;
+}
+
+void radio_task_on_frame(radio_frame_cb_t callback) {
+    on_frame = callback;
 }
 
 bool radio_task_start(void) {
@@ -204,11 +323,19 @@ bool radio_task_start(void) {
         .tz_module = 0,
         .reserved = 0,
     };
-    return mutex && osThreadNew(radio_task, nullptr, &attr) != nullptr;
+    thread = mutex ? osThreadNew(radio_task, nullptr, &attr) : nullptr;
+    return thread != nullptr;
 }
 
 radio_send_result_t radio_task_send_frame(uint8_t type, const uint8_t* payload,
                                           uint8_t len) {
+    return radio_task_send_frame_preamble(type, payload, len, 0);
+}
+
+radio_send_result_t radio_task_send_frame_preamble(uint8_t type,
+                                                   const uint8_t* payload,
+                                                   uint8_t len,
+                                                   uint16_t preamble) {
     if (!mutex) {
         return RADIO_SEND_NO_RADIO;
     }
@@ -224,7 +351,9 @@ radio_send_result_t radio_task_send_frame(uint8_t type, const uint8_t* payload,
         return RADIO_SEND_BAD_FRAME;
     }
     tx_seq++;
+    tx_preamble = preamble;
     const RadioStatus rs = radio_send(frame_buf, static_cast<uint8_t>(n));
+    tx_preamble = 0;
     status.tx_ok = setup.tx_ok();
     status.tx_timeouts = setup.tx_timeouts();
     give();
@@ -237,6 +366,17 @@ radio_send_result_t radio_task_send_frame(uint8_t type, const uint8_t* payload,
 
 void radio_task_status(radio_status_t* out) {
     *out = status;
+}
+
+void radio_task_set_config(const fc_config_t* c) {
+    if (!mutex || !thread) {
+        return;  // not started: it reads the settings when it starts
+    }
+    take();
+    pending = lora_from(*c);
+    reconfigure = true;
+    give();
+    (void)osThreadFlagsSet(thread, kEvConfig);
 }
 
 void radio_task_start_sniff(uint32_t rx_ms, uint32_t sleep_ms) {
@@ -259,6 +399,10 @@ void radio_task_start_continuous_rx(void) {
     if (configured)
         setup.start_rx_continuous();
     give();
+}
+
+bool radio_task_arm_pending(void) {
+    return arm_pending_flag;
 }
 
 void radio_task_last_rx(radio_rx_t* out) {

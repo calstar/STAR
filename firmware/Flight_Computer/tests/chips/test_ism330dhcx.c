@@ -102,6 +102,82 @@ static void test_read_decodes_the_burst(void) {
     CHECK(f.transfers == 1);    /* one burst, not 7 reads */
 }
 
+/* The FIFO path: the base configuration, then both sensors batched at the
+ * ODR (FIFO_CTRL3) in Continuous mode (FIFO_CTRL4), each verified. */
+static void test_fifo_init_batches_both_at_the_odr(void) {
+    fake_regs_t f;
+    healthy(&f);
+    f.fifo = true;
+    dev_bus_t bus = fake_regs_bus(&f);
+    CHECK(ism330_init_fifo(&bus, 0xA4, 0xA1) == DEV_OK);
+    static const uint8_t reg[] = {0x12, 0x12, 0x13, 0x10, 0x11,
+                                  0x0B, 0x0D, 0x09, 0x0A};
+    static const uint8_t val[] = {0x01, 0x44, 0x04, 0xA4, 0xA1,
+                                  0x80, 0x01, 0xAA, 0x06};
+    CHECK(f.writes == sizeof(reg));
+    for (unsigned i = 0; i < sizeof(reg); ++i) {
+        CHECK(f.write_reg[i] == reg[i]);
+        CHECK(f.write_val[i] == val[i]);
+    }
+    /* Different rates for the two: each nibble its own sensor's. */
+    healthy(&f);
+    f.fifo = true;
+    CHECK(ism330_init_fifo(&bus, 0x84, 0x91) == DEV_OK);
+    CHECK(f.regs[0x09] == 0x98);
+}
+
+static void test_fifo_words_status_and_reset(void) {
+    fake_regs_t f;
+    healthy(&f);
+    f.fifo = true;
+    dev_bus_t bus = fake_regs_bus(&f);
+    CHECK(ism330_init_fifo(&bus, 0xA4, 0xA1) == DEV_OK);
+    const int16_t g[3] = {1, -2, 300}, a[3] = {-32768, 0, 32767};
+    fake_regs_fifo_push(&f, ISM330_TAG_GYRO, 3, g);
+    fake_regs_fifo_push(&f, ISM330_TAG_ACCEL, 3, a);
+    uint16_t words = 0;
+    int overrun = 1;
+    CHECK(ism330_fifo_status(&bus, &words, &overrun) == DEV_OK);
+    CHECK(words == 2 && !overrun);
+    ism330_fifo_word_t w;
+    CHECK(ism330_fifo_word(&bus, &w) == DEV_OK);
+    CHECK(w.tag == ISM330_TAG_GYRO && w.cnt == 3);
+    CHECK(w.xyz[0] == 1 && w.xyz[1] == -2 && w.xyz[2] == 300);
+    CHECK(ism330_fifo_word(&bus, &w) == DEV_OK);
+    CHECK(w.tag == ISM330_TAG_ACCEL && w.cnt == 3);
+    CHECK(w.xyz[0] == -32768 && w.xyz[2] == 32767);
+    CHECK(ism330_fifo_status(&bus, &words, &overrun) == DEV_OK);
+    CHECK(words == 0);
+    /* Over 10 bits of count: DIFF_FIFO[9:8] is in FIFO_STATUS2. */
+    for (int i = 0; i < 300; ++i)
+        fake_regs_fifo_push(&f, ISM330_TAG_GYRO, 0, g);
+    CHECK(ism330_fifo_status(&bus, &words, &overrun) == DEV_OK);
+    CHECK(words == 300 && !overrun);
+    /* Full: the oldest is overwritten and the overrun reported. */
+    for (int i = 0; i < 200; ++i)
+        fake_regs_fifo_push(&f, ISM330_TAG_ACCEL, 0, a);
+    CHECK(ism330_fifo_status(&bus, &words, &overrun) == DEV_OK);
+    CHECK(words == ISM330_FIFO_WORDS && overrun);
+    /* Bypass then Continuous: empty, and batching again. */
+    CHECK(ism330_fifo_reset(&bus) == DEV_OK);
+    CHECK(f.regs[0x0A] == 0x06);
+    CHECK(ism330_fifo_status(&bus, &words, &overrun) == DEV_OK);
+    CHECK(words == 0 && !overrun);
+    fake_regs_fifo_push(&f, ISM330_TAG_GYRO, 1, g);
+    CHECK(ism330_fifo_status(&bus, &words, &overrun) == DEV_OK);
+    CHECK(words == 1);
+    /* The temperature alone, from OUT_TEMP_L/H. */
+    f.regs[0x20] = 0x34;
+    f.regs[0x21] = 0xF2;
+    int16_t t = 0;
+    CHECK(ism330_read_temp(&bus, &t) == DEV_OK && t == (int16_t)0xF234);
+    /* A dead bus is reported, not read as an empty FIFO. */
+    f.fail_after = (int)f.transfers;
+    CHECK(ism330_fifo_status(&bus, &words, &overrun) == DEV_ERR_BUS);
+    CHECK(ism330_fifo_word(&bus, &w) == DEV_ERR_BUS);
+    CHECK(ism330_fifo_reset(&bus) == DEV_ERR_BUS);
+}
+
 static void test_missing_arguments_are_refused(void) {
     CHECK(ism330_init(NULL) == DEV_ERR_PARAM);
     fake_regs_t f;
@@ -118,6 +194,8 @@ int main(void) {
     test_register_that_does_not_read_back_fails();
     test_bus_error_is_reported();
     test_read_decodes_the_burst();
+    test_fifo_init_batches_both_at_the_odr();
+    test_fifo_words_status_and_reset();
     test_missing_arguments_are_refused();
     puts("ism330dhcx: all tests passed");
     return 0;

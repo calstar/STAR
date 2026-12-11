@@ -34,6 +34,10 @@ namespace radio_link {
 
 /** PLACEHOLDER: lead to choose the real key before flight. */
 constexpr uint32_t kArmKey = 0xA5C3965Au;
+/** The flight computer's id in an Arm frame (its `target` byte); the ground
+ * stations send it, the rocket's Link checks it. Proposal pending review,
+ * like the key and window. */
+constexpr uint8_t kTargetId = 0x01;
 /** Max time between the two ARM frames. PLACEHOLDER pending review. */
 constexpr uint32_t kArmConfirmWindowMs = 2000;
 

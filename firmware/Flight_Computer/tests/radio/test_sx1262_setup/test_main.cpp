@@ -154,6 +154,34 @@ static void test_frequency_word_and_time_on_air(void) {
     TEST_ASSERT_EQUAL_UINT32(991232, lora_time_on_air_us(sf12, 10));
 }
 
+// The Arm preamble at every SF/BW the config allows: spans a whole sniff
+// period (33 + 1000 ms) and ends before the header timeout (1066 ms).
+static void test_wake_preamble_spans_a_sniff_at_every_setting(void) {
+    LoraConfig c = kDefaultLora;
+    c.sf = 9;
+    c.bw = 0x04;
+    TEST_ASSERT_EQUAL_UINT16(260, lora_wake_preamble(c));  // bench-tested
+    c.sf = 7;
+    c.bw = 0x06;
+    TEST_ASSERT_EQUAL_UINT16(4160, lora_wake_preamble(c));
+    const uint8_t bws[] = {0x04, 0x05, 0x06};
+    for (uint8_t sf = 7; sf <= 12; ++sf) {
+        for (uint8_t bw : bws) {
+            c.sf = sf;
+            c.bw = bw;
+            const uint32_t bw_hz = bw == 0x04   ? 125000
+                                   : bw == 0x05 ? 250000
+                                                : 500000;
+            const double ms =
+                lora_wake_preamble(c) * (double)(1u << sf) / bw_hz * 1000.0;
+            TEST_ASSERT_TRUE_MESSAGE(ms >= 1033.0,
+                                     "preamble shorter than a sniff");
+            TEST_ASSERT_TRUE_MESSAGE(ms <= 1066.0,
+                                     "preamble past the header wait");
+        }
+    }
+}
+
 static void test_configure_follows_the_datasheet_order(void) {
     Sx1262Setup radio(chip, control, kDefaultLora);
     TEST_ASSERT_EQUAL(SetupStep::Ok, radio.configure());
@@ -235,6 +263,30 @@ static void test_send_waits_for_tx_done_and_returns_to_rx(void) {
     TEST_ASSERT_EQUAL_HEX8(0xFF, chip.cmds[chip.find(0x8C, tx)][4]);
     TEST_ASSERT_TRUE(control.rx_switch);
     TEST_ASSERT_EQUAL_UINT32(1, radio.tx_ok());
+}
+
+static void test_send_with_a_long_preamble_only_for_that_packet(void) {
+    // Arm/Un-arm to a sniffing rocket: 300 symbols on this packet only.
+    Sx1262Setup radio(chip, control, kDefaultLora);
+    TEST_ASSERT_EQUAL(SetupStep::Ok, radio.configure());
+    chip.n_cmds = 0;
+    const uint8_t frame[16] = {0};
+    TEST_ASSERT_EQUAL(RadioStatus::Ok, radio.send(frame, sizeof frame, 300));
+    int pp = chip.find(0x8C);
+    TEST_ASSERT_EQUAL_HEX8(0x01, chip.cmds[pp][1]);  // 300 = 0x012C
+    TEST_ASSERT_EQUAL_HEX8(0x2C, chip.cmds[pp][2]);
+    // The chip timeout covers the longer packet.
+    LoraConfig long_cfg = kDefaultLora;
+    long_cfg.preamble = 300;
+    const uint32_t steps =
+        (2u * lora_time_on_air_us(long_cfg, sizeof frame) * 64u + 999u) / 1000u;
+    int tx = chip.find(0x83);
+    TEST_ASSERT_EQUAL_HEX8(static_cast<uint8_t>(steps >> 16), chip.cmds[tx][1]);
+    TEST_ASSERT_EQUAL_HEX8(static_cast<uint8_t>(steps >> 8), chip.cmds[tx][2]);
+    // Listening again with the configured 8 symbols.
+    int rx_pp = chip.find(0x8C, tx);
+    TEST_ASSERT_EQUAL_HEX8(0x00, chip.cmds[rx_pp][1]);
+    TEST_ASSERT_EQUAL_HEX8(0x08, chip.cmds[rx_pp][2]);
 }
 
 static void test_send_keeps_a_packet_that_just_arrived(void) {
@@ -391,9 +443,11 @@ static void test_start_continuous_after_duty_cycle(void) {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_frequency_word_and_time_on_air);
+    RUN_TEST(test_wake_preamble_spans_a_sniff_at_every_setting);
     RUN_TEST(test_configure_follows_the_datasheet_order);
     RUN_TEST(test_configure_names_the_failing_step);
     RUN_TEST(test_send_waits_for_tx_done_and_returns_to_rx);
+    RUN_TEST(test_send_with_a_long_preamble_only_for_that_packet);
     RUN_TEST(test_send_keeps_a_packet_that_just_arrived);
     RUN_TEST(test_send_times_out);
     RUN_TEST(test_send_refuses_bad_input_and_dead_chip);

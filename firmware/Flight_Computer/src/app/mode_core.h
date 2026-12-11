@@ -34,7 +34,7 @@ typedef struct {
 
 /* Idle sniff timing (SX1262 DS 13.1.7, p.71; Megan, #182): listen 33 ms,
  * sleep 1 s. The ground must send Arm / Un-arm with a preamble longer than
- * the sleep (>= 260 symbols, ~1.08 s at SF9/125 kHz) or it can be missed. */
+ * the sleep (~1065 ms of symbols, lora_wake_preamble) or it can be missed. */
 #define MODE_SNIFF_RX_MS 33U
 #define MODE_SNIFF_SLEEP_MS 1000U
 
