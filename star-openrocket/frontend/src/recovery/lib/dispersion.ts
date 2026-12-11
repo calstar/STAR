@@ -119,7 +119,6 @@ export interface DispersionInputs {
 
   /** Rigging: where each canopy rides on the shared line, m from the airframe,
    *  by Setup tab uid. Two or more set turn on the wake between canopies. */
-  linePositionM: Record<string, number | null>
 
   n: number
   seed: number
@@ -162,7 +161,6 @@ export function defaultInputs(mode: 'design' | 'lost' = 'design'): DispersionInp
     wSingle: lost ? 0.1 : 0,
     wBallistic: lost ? 0.05 : 0,
     singleKeepUid: null,
-    linePositionM: {},
     n: lost ? 2000 : 1000,
     seed: 0,
     sensitivity: true,
@@ -209,7 +207,7 @@ export function problems(ui: UiConfig, inp: DispersionInputs): string[] {
       && !fetched?.sources.some((s) => s.time_utc)) {
     out.push('A launch-time uncertainty needs timed wind sources.')
   }
-  const pos = ui.devices.map((d) => inp.linePositionM[d.uid]).filter((x): x is number => x != null)
+  const pos = ui.devices.map((d) => d.line_position_m ?? null).filter((x): x is number => x != null)
   if (new Set(pos).size !== pos.length) out.push('Two canopies are at the same place on the line.')
   if (inp.wNominal + inp.wPartial + inp.wSingle + inp.wBallistic <= 0) {
     out.push('At least one scenario needs a weight.')
@@ -221,6 +219,16 @@ export function problems(ui: UiConfig, inp: DispersionInputs): string[] {
     out.push('Set a rail heading, or switch to the lost-rocket form.')
   }
   return out
+}
+
+/** One line on whether the wake model will act, from the devices' line positions. */
+export function wakeNote(ui: UiConfig): string {
+  const n = ui.devices.filter((d) => d.line_position_m != null).length
+  if (n >= 2) return `Wake between canopies: on (${n} canopies placed on the line).`
+  if (n === 1) {
+    return 'Wake between canopies: off -- only one canopy has a line position. Set the other on its parachute card.'
+  }
+  return 'Wake between canopies: off -- set a line position on two or more parachute cards to model it.'
 }
 
 /** The fetched winds, if they belong to the current wind choice. */
@@ -242,7 +250,7 @@ export function buildSpec(ui: UiConfig, inp: DispersionInputs): Record<string, u
     m_c: d.m_c,
     trigger: d.trigger,
     delay: d.delay,
-    ...(inp.linePositionM[d.uid] != null ? { line_position_m: inp.linePositionM[d.uid] } : {}),
+    ...(d.line_position_m != null ? { line_position_m: d.line_position_m } : {}),
   }))
   const keepIdx = inp.singleKeepUid == null ? -1 : ui.devices.findIndex((d) => d.uid === inp.singleKeepUid)
   // Unique names: the backend refuses duplicates, and two "main"s happen.

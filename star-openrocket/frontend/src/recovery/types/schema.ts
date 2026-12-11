@@ -223,6 +223,15 @@ export interface UiDevice extends Device {
   catalog: CatalogProvenance | null
   /** Collapsed cards keep the device list readable at 4+ devices. */
   collapsed: boolean
+  /**
+   * Where this canopy rides on a shared recovery line: distance from the
+   * airframe, m. Null = not on a shared line. A fact about the rigging, so it
+   * lives on the device and is saved with it; the plain descent calculation
+   * does not use it (the wire `Device` has no such field), only the
+   * dispersion's wake model does. Optional only so configs saved before it
+   * existed still load; read it as `?? null`.
+   */
+  line_position_m?: number | null
 }
 
 /** Where the temperature profile's slope comes from. */

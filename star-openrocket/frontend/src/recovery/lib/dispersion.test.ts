@@ -14,9 +14,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-import { defaultUiConfig } from './serialise'
+import { defaultUiConfig, toStoredConfig, toWireConfig } from './serialise'
 import {
-  bearingDeg, buildSpec, cellsFor, defaultInputs, lastDoublingChange, problems, sharedWindSource,
+  bearingDeg, buildSpec, cellsFor, defaultInputs, lastDoublingChange, problems, sharedWindSource, wakeNote,
 } from './dispersion'
 import { toIso } from '../components/dispersion/DispersionPanel'
 import { niceCeil } from '../components/dispersion/DispersionMap'
@@ -43,9 +43,10 @@ const MEMBERS = {
                  source: 'test placeholder' },
 }
 
-function twoCanopies() {
+function twoCanopies(lo: number | null = null, hi: number | null = null) {
   const u = ui()
-  u.devices = [{ ...u.devices[0], uid: 'lo', name: 'drogue' }, { ...u.devices[0], uid: 'hi', name: 'main' }]
+  u.devices = [{ ...u.devices[0], uid: 'lo', name: 'drogue', line_position_m: lo },
+               { ...u.devices[0], uid: 'hi', name: 'main', line_position_m: hi }]
   return u
 }
 
@@ -140,14 +141,30 @@ describe('winds ahead, rigging, which canopy survives', () => {
   it('shared wind is still one blended source', () => {
     expect((buildSpec(ui(), defaultInputs('design')) as AnyRec).wind.members).toBeUndefined()
   })
-  it('line positions go only on the canopies that have one; duplicates are refused', () => {
-    const u = twoCanopies()
-    const spec = buildSpec(u, { ...defaultInputs('design'), linePositionM: { lo: 0, hi: 12.2 } }) as AnyRec
+  it('line positions come from the parachute cards, only on the canopies that have one', () => {
+    const spec = buildSpec(twoCanopies(0, 12.2), defaultInputs('design')) as AnyRec
     expect(spec.parachutes.map((p: AnyRec) => p.line_position_m)).toEqual([0, 12.2])
-    const one = buildSpec(u, { ...defaultInputs('design'), linePositionM: { hi: 12.2 } }) as AnyRec
+    const one = buildSpec(twoCanopies(null, 12.2), defaultInputs('design')) as AnyRec
     expect('line_position_m' in one.parachutes[0]).toBe(false)
-    expect(problems(u, { ...defaultInputs('design'), linePositionM: { lo: 5, hi: 5 } }).join(' '))
-      .toMatch(/same place/)
+    expect(problems(twoCanopies(5, 5), defaultInputs('design')).join(' ')).toMatch(/same place/)
+    // A config saved before the field existed has no key at all.
+    const old = twoCanopies()
+    old.devices = old.devices.map(({ line_position_m: _p, ...d }) => d)
+    expect(buildSpec(old, defaultInputs('design')).parachutes).toSatisfy(
+      (ps: AnyRec[]) => ps.every((p) => !('line_position_m' in p)))
+  })
+  it('says whether the wake will act', () => {
+    expect(wakeNote(twoCanopies(0, 12.2))).toMatch(/: on \(2/)
+    expect(wakeNote(twoCanopies(null, 12.2))).toMatch(/only one/)
+    expect(wakeNote(twoCanopies())).toMatch(/off/)
+  })
+  it('the position is not sent to the descent calculation (its Device forbids extras)', () => {
+    const wire = toWireConfig(twoCanopies(0, 12.2))
+    expect(wire.devices.every((d) => !('line_position_m' in d))).toBe(true)
+  })
+  it('the position is saved with the design', () => {
+    const stored = toStoredConfig(twoCanopies(0, 12.2))
+    expect(stored.devices.map((d) => d.line_position_m)).toEqual([0, 12.2])
   })
   it('"one canopy only" can name the survivor', () => {
     const u = twoCanopies()
@@ -159,9 +176,9 @@ describe('winds ahead, rigging, which canopy survives', () => {
     expect('keep' in smallest.scenarios.find((s: AnyRec) => s.kind === 'single')).toBe(false)
   })
   it('writes the rigged, sampled-wind fixture the backend validates', () => {
-    const spec = buildSpec(twoCanopies(), { ...defaultInputs('design'), n: 30, sensitivity: false,
+    const spec = buildSpec(twoCanopies(0, 12.2), { ...defaultInputs('design'), n: 30, sensitivity: false,
                                             wind: 'outlook', fetched: MEMBERS, wSingle: 0.1,
-                                            singleKeepUid: 'hi', linePositionM: { lo: 0, hi: 12.2 } })
+                                            singleKeepUid: 'hi' })
     writeFixture(FIXTURE_RIGGED, spec)
   })
 })
