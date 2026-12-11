@@ -117,6 +117,18 @@ behaves exactly as before.
   `sharedWith`) or denies. "Read" narrows to "see", so nobody copies what they
   cannot open, and `/browse` is empty.
 
+- `private` (with `curated`; on by default, so `curated` alone is the mode
+  above). Off -- what **EngineDesign, star-openrocket and feed-twin** run --
+  keeps the STAR set, the main design, asking to edit and the
+  creator-or-admin share rule, and hides nothing: everyone may open and copy
+  every design. The list is STAR, your own and those shared with you (for an
+  admin too); `/browse` is everyone else's, its rows carrying `star` and
+  `requestedByMe` so the dialog's **Everyone** tab can offer Request edit.
+  A design the whole team wants is starred into everyone's list rather than
+  found in somebody's folder. Moving an app onto it changed two things for its
+  users: anyone may now *open* any design read only (before, only copy it), and
+  only its creator or an admin changes its share list (before, any editor).
+
 Admins are the fixed list in `admins.py`, compared against `X-Auth-Email`.
 `STAR_ADMINS` adds emails on top — `STAR_ADMINS=local` in dev, where every
 request is the `local` user.

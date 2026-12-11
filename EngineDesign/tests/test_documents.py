@@ -126,6 +126,11 @@ def test_delete_is_gone(client):
         # Releasing a checkout is the other DELETE, and it drops a write token,
         # not a design.
         "/api/engine/documents/{doc_id}/checkout",
+        # The team's designs: taking one out of STAR, withdrawing your own
+        # request to edit, and unsetting the main one. None drops a design.
+        "/api/engine/documents/{doc_id}/star",
+        "/api/engine/documents/{doc_id}/access",
+        "/api/engine/documents/featured",
     }
 
 
@@ -150,15 +155,18 @@ def test_autosave_load_and_history(client):
     assert snap["config"] == cfg
 
 
-def test_history_needs_a_share(client):
-    """Bob naming Alice's config gets 404 without ?owner= (no such config of his
-    own) and 403 with it (hers, not shared) -- never her data."""
+def test_anyone_may_look_but_only_a_share_may_save(client):
+    """Every design is open to the whole team (``private`` off): Bob may read
+    Alice's history with ?owner=, as he could always copy it. Without ?owner=
+    it is 404 (no such design of his own), and taking it to save is 403."""
     a_id = _create(client, A)
     client.post(f"/api/engine/documents/{a_id}/autosave", headers=A,
                 json={"config": {"secret": 1}})
     assert client.get(f"/api/engine/documents/{a_id}/history", headers=B).status_code == 404
     assert client.get(f"/api/engine/documents/{a_id}/history",
-                      headers=B, params=OWNER_A).status_code == 403
+                      headers=B, params=OWNER_A).status_code == 200
+    assert client.post(f"/api/engine/documents/{a_id}/checkout",
+                       headers=B, params=OWNER_A).status_code == 403
 
 
 def test_history_readable_once_shared(client):
@@ -247,17 +255,22 @@ def test_share_replaces_the_whole_list_and_drops_the_owner(client):
     assert rec["sharedUpdatedBy"] == A["X-Auth-Email"]
 
     assert _share(client, a_id, [])["sharedWith"] == []
-    assert client.get(f"{BASE}/{a_id}/history", headers=B, params=OWNER_A).status_code == 403
+    assert client.post(f"{BASE}/{a_id}/checkout", headers=B, params=OWNER_A).status_code == 403
 
 
-def test_any_editor_may_reshare(client):
-    """No owner/editor distinction: a shared editor can change the share list,
-    including removing people. Revocation is housekeeping, not a boundary."""
+def test_only_the_creator_or_an_admin_may_reshare(client, monkeypatch):
+    """A shared editor edits; deciding who else does is the creator's or an
+    admin's, as in pid-designer. Bob, on the list, may not change it."""
+    monkeypatch.setenv("STAR_ADMINS", "admin@berkeley.edu")
     a_id = _create(client, A)
     _share(client, a_id, [B["X-Auth-Email"]])
-    rec = _share(client, a_id, ["carol@berkeley.edu"], headers=B, params=OWNER_A)
+    r = client.put(f"{BASE}/{a_id}/share", headers=B, params=OWNER_A,
+                   json={"sharedWith": ["carol@berkeley.edu"]})
+    assert r.status_code == 403
+    rec = _share(client, a_id, ["carol@berkeley.edu"],
+                 headers={"X-Auth-Email": "admin@berkeley.edu"}, params=OWNER_A)
     assert rec["sharedWith"] == ["carol@berkeley.edu"]
-    assert rec["sharedUpdatedBy"] == B["X-Auth-Email"]
+    assert rec["sharedUpdatedBy"] == "admin@berkeley.edu"
 
 
 def test_leave_removes_only_yourself(client):
@@ -288,7 +301,7 @@ def test_legacy_records_without_sharedwith_still_work(client, tmp_path):
     # The empty payload is `{config, ui}` now: a record with no stored working
     # copy loads as both halves empty, not just the config.
     assert client.get(f"{BASE}/old/load", headers=A).json() == {"config": {}, "ui": {}}
-    assert client.get(f"{BASE}/old/history", headers=B, params=OWNER_A).status_code == 403
+    assert client.post(f"{BASE}/old/checkout", headers=B, params=OWNER_A).status_code == 403
 
 
 # ── browse + copy: anyone may look, anyone may take a copy ───────────────────
@@ -352,13 +365,30 @@ _DOC_SCOPED = {
     "create_release": ("POST", "/release", {"label": "0.1"}),
     "list_releases": ("GET", "/releases", None),
     "get_release": ("GET", "/release/0.1", None),
+    "star_document": ("PUT", "/star", None),
+    "unstar_document": ("DELETE", "/star", None),
+    "request_access": ("POST", "/access", None),
+    "withdraw_access_request": ("DELETE", "/access", None),
+    "approve_access": ("POST", "/access/approve", {"email": "carol@berkeley.edu"}),
+    "deny_access": ("POST", "/access/deny", {"email": "carol@berkeley.edu"}),
+}
+
+#: The design-scoped routes anyone on the team may use on a design not shared
+#: with them: looking at it, and asking to edit it. Every design is open to the
+#: whole team (``private`` off); what stays closed is changing it.
+_OPEN_TO_ALL = {
+    "get_checkout", "load_document", "get_history", "get_version", "list_releases",
+    "get_release", "request_access", "withdraw_access_request",
 }
 
 #: Not design-scoped: no doc id, or exists precisely to reach configs you cannot edit.
 #: `rescue_document` sits with copy: it reads only the source's name and writes
 #: a new design into the caller's own list, never into the source.
 _UNSCOPED = {"list_documents", "browse_documents", "create_document", "copy_document",
-             "rescue_document"}
+             "rescue_document",
+             # The main design (admins choose it) and the requests you may
+             # answer: neither names a design in its path.
+             "get_featured", "set_featured", "clear_featured", "list_access_requests"}
 
 
 def _call(client, name, doc_id, headers, params):
@@ -375,17 +405,30 @@ def test_every_doc_scoped_route_is_listed():
     assert handlers == covered, f"unclassified endpoints: {handlers ^ covered}"
 
 
-@pytest.mark.parametrize("name", sorted(_DOC_SCOPED))
+@pytest.mark.parametrize("name", sorted(set(_DOC_SCOPED) - _OPEN_TO_ALL))
 def test_doc_scoped_route_forbids_an_unshared_owner(client, name):
     a_id = _create(client, A)
     assert _call(client, name, a_id, B, OWNER_A).status_code == 403, f"{name} leaked access"
 
 
+@pytest.mark.parametrize("name", sorted(_OPEN_TO_ALL))
+def test_looking_and_asking_are_open_to_the_team(client, name):
+    """Not 403. A version or release that does not exist is still 404: the
+    route answered about the design, which is the point."""
+    a_id = _create(client, A)
+    assert _call(client, name, a_id, B, OWNER_A).status_code in (200, 404), name
+
+
 @pytest.mark.parametrize("name", sorted(_DOC_SCOPED))
-def test_doc_scoped_route_404s_a_foreign_id_without_owner(client, tmp_path, name):
+def test_doc_scoped_route_404s_a_foreign_id_without_owner(client, tmp_path, monkeypatch, name):
     """Dropping `?owner=` must 404, never silently create an orphan working copy
     in the caller's own folder -- a failure `/flush` (a sendBeacon) could not
-    even report."""
+    even report.
+
+    Bob is an admin here: the STAR routes refuse anyone else before they look
+    the design up, and an admin, who may act on everything, is the case where
+    a missing owner would do the most harm."""
+    monkeypatch.setenv("STAR_ADMINS", B["X-Auth-Email"])
     a_id = _create(client, A)
     before = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*"))
     assert _call(client, name, a_id, B, {}).status_code == 404, f"{name} did not 404"

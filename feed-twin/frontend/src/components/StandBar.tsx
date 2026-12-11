@@ -22,6 +22,7 @@ import {
   primaryBtn,
   refOf,
   relativeTime,
+  useTeamDesigns,
   type DesignMeta,
   type DocRef,
 } from '@stardesign-ui';
@@ -83,6 +84,10 @@ export function StandBar() {
   useEffect(() => {
     void list();
   }, [list]);
+
+  // The team's stands: the main one, the STAR set and asking to edit
+  // (lib/stardesign-ui useTeamDesigns), as in EngineDesign and star-openrocket.
+  const team = useTeamDesigns(standApi, list);
 
   const act = async (work: () => Promise<unknown>) => {
     setError('');
@@ -339,6 +344,9 @@ export function StandBar() {
           onShare={(r, emails) => act(async () => { await standApi.share(r, emails); await list(); })}
           onLeave={(r) => act(async () => { await standApi.leave(r); await list(); })}
           onCopy={(r) => act(async () => { await standApi.copy(r); await list(); })}
+          featured={team.featured}
+          onFeature={team.onFeature}
+          curated={team.curated}
         />
       )}
     </div>
