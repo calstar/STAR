@@ -3,5 +3,9 @@
 -r requirements.txt
 pytest>=7.0
 pytest-timeout>=2.0
+# Reads the shipped FAR imagery (physics/data/far_imagery) in
+# tests/recovery/test_dispersion_maps.py, which check the JPEGs against their
+# manifest. The API image gets Pillow through matplotlib (requirements-flight.txt).
+pillow>=10
 
 # lib/stardesign is installed by the workflow, for the reason above.
