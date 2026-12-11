@@ -174,10 +174,14 @@ fn track_of(session: &Session, conf: &cfg::Values) -> Vec<super::ground::TrackPo
 
 fn plot_of(id: u32, session: &Session) -> FlightPlot {
     let conf = session.config.unwrap_or_else(cfg::defaults);
+    let (p0, baro_title) = match session.pad_pa() {
+        Some(p) => (p, "Baro altitude above the pad"),
+        None => (P0_PA, "Baro altitude (ISA)"),
+    };
     let pick = |t: u8, f: fn(&Decoded) -> Option<f64>| -> Vec<[f64; 2]> {
         session.records.get(&t).map_or_else(Vec::new, |rows| {
             rows.iter()
-                .filter_map(|(t_ms, d)| rec::decode(t, d, &conf, P0_PA).as_ref().and_then(f).map(|y| [*t_ms as f64 / 1000.0, y]))
+                .filter_map(|(t_ms, d)| rec::decode(t, d, &conf, p0).as_ref().and_then(f).map(|y| [*t_ms as f64 / 1000.0, y]))
                 .collect()
         })
     };
@@ -190,7 +194,7 @@ fn plot_of(id: u32, session: &Session) -> FlightPlot {
         id,
         charts: vec![
             chart(
-                "Baro altitude (ISA)",
+                baro_title,
                 "m",
                 vec![line("baro", pick(rec::REC_BARO, |d| if let Decoded::Baro(b) = d { Some(b.altitude_m) } else { None }))],
             ),
@@ -529,7 +533,8 @@ impl FlightsState {
             std::fs::write(folder.join("flight.slg"), raw).map_err(|e| e.to_string())?;
             std::fs::write(folder.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap()).map_err(|e| e.to_string())?;
             let (session, _) = load_folder(&folder)?;
-            emmc::export_csv(&session, &folder, P0_PA, CARD_SOURCES[self.card as usize]).map_err(|e| e.to_string())?;
+            emmc::export_csv(&session, &folder, session.pad_pa().unwrap_or(P0_PA), CARD_SOURCES[self.card as usize])
+                .map_err(|e| e.to_string())?;
             Ok(session)
         };
         match save() {

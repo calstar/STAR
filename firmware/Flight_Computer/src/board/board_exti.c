@@ -1,5 +1,7 @@
 #include "board_exti.h"
 
+#include <stddef.h>
+
 #include "board_time.h"
 #include "main.h"
 

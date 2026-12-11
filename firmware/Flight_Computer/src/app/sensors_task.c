@@ -88,7 +88,12 @@ static void sensors_task(void* argument) {
         }
         /* Launch/apogee/landing: looked for while the log records (ARMED
          * on), afresh each arming. Recorded only: nothing acts on them. */
-        sensors_core_detect(&core, flight_state_logs_to_emmc(app_state()));
+        bool detect = flight_state_logs_to_emmc(app_state());
+        if (detect && !core.detect_on) { /* arming: the latest det_* */
+            fc_config_t cfg = board_config_get();
+            core.settings.detect = sensors_settings(&cfg).detect;
+        }
+        sensors_core_detect(&core, detect);
         sensors_core_step(&core, flags, board_exti_last_us(ACCEL_INT_1_Pin),
                           board_time_us());
         osMutexRelease(snapshot_lock);

@@ -91,6 +91,9 @@ fn toy_flight(t: f64) -> (f64, f64, f64) {
     (1.0, (h_apo - 25.0 * (tc - t_apo)).max(0.0), -25.0)
 }
 
+/// The simulated pad's height above sea level (FAR, Mojave).
+pub const PAD_MSL_M: f64 = 700.0;
+
 fn pressure(alt_m: f64) -> f64 {
     101_325.0 * (1.0 - alt_m / 44330.8).powf(1.0 / 0.190263)
 }
@@ -159,12 +162,13 @@ pub fn build_log(epoch: u32, conf: &Values) -> BlockWriter {
             }
             if t >= next_b {
                 next_b += baro_dt;
-                let pr = pressure(alt) + rng.gauss(0.0, 3.0);
+                // The pad is at FAR's ~700 m, as the GNSS track below.
+                let pr = pressure(alt + PAD_MSL_M) + rng.gauss(0.0, 3.0);
                 w.append(rec::REC_BARO, ms, &rec::pack_baro(t_us, 2500, pr as i32));
             }
             if t >= next_g {
                 next_g += gnss_dt;
-                w.append(rec::REC_GNSS, ms, &gnss(t_us, alt + 700.0, vel, 12));
+                w.append(rec::REC_GNSS, ms, &gnss(t_us, alt + PAD_MSL_M, vel, 12));
             }
             t += imu_dt;
         }
@@ -619,6 +623,7 @@ impl FakeBoard {
             ("sensor_imu_overruns", U32, 0, "", ""),
             ("sensor_imu_resyncs", U32, 0, "", ""),
             ("sensor_imu_unstamped", U32, 0, "", ""),
+            ("sensor_detected", U8, 0, "", "NOTHING,LAUNCH,APOGEE,LANDING"),
             ("stream_rate_hz", U16, self.stream_rate as u32, "Hz", ""),
         ];
         let count = rows.len() as u8;

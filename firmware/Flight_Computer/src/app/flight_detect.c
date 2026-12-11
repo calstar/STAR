@@ -34,12 +34,24 @@ void flight_detect_reset(flight_detect_t* d, const flight_detect_params_t* p,
     d->accel_thr2 = thr * thr;
 }
 
+/* ISA troposphere pressure altitude, cm: 44330.77 m (1 - (p / 101325)^0.190263)
+ */
+static float pressure_altitude_cm(float pressure_pa) {
+    return 4433077.0f * (1.0f - powf(pressure_pa / 101325.0f, 0.190263f));
+}
+
 float flight_detect_altitude_cm(float pressure_pa, float ground_pa) {
-    /* ISA troposphere: h = 44330.77 m * (1 - (p / p0)^0.190263) */
+    /* The difference of the two pressure altitudes, not the formula with
+     * p0 = ground: that treats the pad as sea level and reads ~1.6 % high
+     * from a 700 m pad. */
     if (pressure_pa <= 0.0f || ground_pa <= 0.0f) {
         return 0.0f;
     }
-    return 4433077.0f * (1.0f - powf(pressure_pa / ground_pa, 0.190263f));
+    return pressure_altitude_cm(pressure_pa) - pressure_altitude_cm(ground_pa);
+}
+
+uint8_t flight_detect_seen(const flight_detect_t* d) {
+    return (uint8_t)((1U << (d->done > 3U ? 3U : d->done)) - 1U);
 }
 
 static int32_t to_cm(float cm) {

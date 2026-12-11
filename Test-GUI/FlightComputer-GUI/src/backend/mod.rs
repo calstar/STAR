@@ -708,6 +708,12 @@ impl Controller {
 
     /// Drain the link and route what came in.
     pub fn tick(&mut self) {
+        if let Some(log) = &mut self.radio_log {
+            if let Err(e) = log.tick(Instant::now()) {
+                self.radio_log = None;
+                self.sh.warn("Radio log stopped", e.to_string());
+            }
+        }
         // A board plugged in (or flashed) after the app started shows up on its own.
         if self.last_scan.elapsed() > PORT_SCAN {
             self.rescan();

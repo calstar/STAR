@@ -129,9 +129,9 @@ copy of each sensor (`sensors_core_t.*_latest`), sent at `rate_hz` (≤ 200). If
 the CDC IN endpoint is busy, the board **drops** the sample. It never waits, and
 it never delays a sensor task or the log writer.
 
-## 5. Config blob (version 2, 43 B)
+## 5. Config blob (version 3, 56 B)
 
-Header `u8 version (2), u8 reserved, u16 size (43)`, then the fields below in
+Header `u8 version (3), u8 reserved, u16 size (56)`, then the fields below in
 order, then `u32 CRC-32` (IEEE, the same function as `emmc_log_crc32`) over
 everything before it. Values are in physical units; the firmware maps them to
 register codes. The GUI's allowed sets (and their datasheet citations) are
@@ -158,6 +158,22 @@ register codes. The GUI's allowed sets (and their datasheet citations) are
 | 17 | highg_odr_hz | u16 | 50, 100, 400 (no 1000 Hz normal mode) | 400 |
 | 18 | baro_osr | u16 | 256, 512, 1024, 2048, 4096 | 4096 |
 | 19 | role | u8 | 0 transmitter (flight computer), 1 receiver (ground station); read at boot | 0 |
+| 20 | det_launch_mg | u16 | 1200 … 15999, and below the accel range (`imu_accel_fs_g` × 1000, refused as field 20) | 2500 |
+| 21 | det_launch_ms | u16 | 10 … 2000 | 100 |
+| 22 | det_launch_alt_m | u16 | 5 … 1000 | 30 |
+| 23 | det_apogee_min_ms | u16 | 0 … 60000 (after launch) | 3000 |
+| 24 | det_apogee_drop_m | u8 | 1 … 100 | 10 |
+| 25 | det_apogee_hold_ms | u16 | 50 … 5000 | 500 |
+| 26 | det_landing_band_m | u8 | 1 … 50 (±) | 3 |
+| 27 | det_landing_still_s | u8 | 1 … 120 | 5 |
+
+Fields 20–27 set launch/apogee/landing detection (`src/app/flight_detect.h`, §7
+event). It is recorded only: nothing acts on it. They are read at each Arm.
+
+**Version 2** (43 B: header, fields 1–19, CRC) is still read by the firmware, from
+USB, from a flash record or from a ground station's NVS, and by the app, from a
+board, a flight log's REC_CONFIG or a settings file. Its detection fields take their
+defaults, so a board updated with settings saved keeps them.
 
 The allowed values are what the firmware can run (`src/app/fc_config.c`
 `fc_config_check`), narrower than the chips in places: SF 7–12 and 125/250/500 kHz
@@ -171,7 +187,8 @@ frequency, SF or power.
 **When each setting takes effect on the board:** the radio at once (it reruns its
 start-up, which drops the link for a moment), the Idle interval from the next
 heartbeat, the IMU, high-g, barometer and GPS the next time they start (at Arm; they
-are off in SELF_TEST and IDLE, the only states that accept settings). Not done yet:
+are off in SELF_TEST and IDLE, the only states that accept settings), detection at
+each Arm. Not done yet:
 the REC_CONFIG log record below.
 
 ### Amateur (ham) operation
@@ -205,7 +222,7 @@ stays in the band**: `radio_freq_hz ± radio_bw_hz / 2` must be inside
   script's FLASH length becomes 384K.
 - **The config goes in every flight log.** On ARMED, right after
   SESSION_START, the board appends record **0x16 REC_CONFIG** carrying the active
-  blob (43 B). Without it a downloaded flight cannot know its accel and gyro LSB
+  blob (56 B; 43 B before version 3). Without it a downloaded flight cannot know its accel and gyro LSB
   sizes, so the GUI falls back to the defaults and labels the flight that way.
 
 ## 6. eMMC log access (the Flights tab)
@@ -282,7 +299,7 @@ little-endian, layouts in `src/app/status_report.h`):
 |---|---|---|---|
 | 0x01 | Heartbeat | rocket, Idle, ~10 s | `u8 state, u16 battery_mv (0 on USB), u32 uptime_s` |
 | 0x03 | Status | rocket, right after each heartbeat | `u8 state, u32 uptime_ms, u32 heartbeat_count, u16 adc[7]` (raw: VBAT, EXT_SENSE_1, PYRO_1/2_CONT, EXT_SENSE_2, ALT_CURR, CURR), `u16 battery_mv, u8 flags (bit 0 on USB), u8 live_mask, {u8 result, u8 value} x8` (self-test order; value: IMU/high-g WHO_AM_I, baro PROM CRC, radio start-up step, eMMC CMD13 state), `u16 radio_device_errors` (45 B) |
-| 0x21 | Telemetry | rocket, armed, every `hb_flight_ms` | `u8 state, u32 uptime_ms, u8 fresh \| fix_type << 4` (fresh bits = IMU, high-g, baro, GNSS new), `i16 accel[3], i16 gyro[3]` (ISM330DHCX raw), `i8 highg[3]` (raw), `u24 pressure_pa`, `i32 lat_e7, lon_e7`, `i24 hmsl_dm`, `i16 vel_n, vel_e, vel_d` (0.1 m/s), `u8 hacc, vacc` (0.5 m, 255 = or worse), `u8 sats` (44 B; `status_report.h`). Replaces 0x20, the unpacked 57 B v1, which the app still reads |
+| 0x21 | Telemetry | rocket, armed, every `hb_flight_ms` | `u8 state \| detected << 5` (state in bits 0–4; bits 5/6/7 = launch/apogee/landing detected this arming, logged only), `u32 uptime_ms, u8 fresh \| fix_type << 4` (fresh bits = IMU, high-g, baro, GNSS new), `i16 accel[3], i16 gyro[3]` (ISM330DHCX raw), `i8 highg[3]` (raw), `u24 pressure_pa`, `i32 lat_e7, lon_e7`, `i24 hmsl_dm`, `i16 vel_n, vel_e, vel_d` (0.1 m/s), `u8 hacc, vacc` (0.5 m, 255 = or worse), `u8 sats` (44 B; `status_report.h`). Replaces 0x20, the unpacked 57 B v1, which the app still reads |
 | 0x10 | Arm | ground | `u32 key, u32 ~key, u8 target` (`arm_gate.h`) |
 | 0x11 | UnArm | ground | — |
 

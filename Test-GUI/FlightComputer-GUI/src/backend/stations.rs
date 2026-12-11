@@ -200,6 +200,9 @@ impl Merge {
     }
 }
 
+/// The radio log reaches the disk at least this often.
+pub const LOG_FLUSH: Duration = Duration::from_secs(1);
+
 /// Every radio frame either station delivered, as it arrived: one JSON line
 /// each, `{"t": s since the log began, "station": "yagi", "rx": RADIO_RX hex}`.
 pub struct RadioLog {
@@ -208,6 +211,8 @@ pub struct RadioLog {
     t0: Instant,
     pub lines: u64,
     flushed: Instant,
+    /// Lines written since the last flush.
+    dirty: bool,
 }
 
 impl RadioLog {
@@ -218,7 +223,7 @@ impl RadioLog {
         let (y, mo, d, h, mi, s) = super::format::utc(t);
         let path = root.join(format!("Radio {y:04}-{mo:02}-{d:02} {h:02}{mi:02}{s:02}.jsonl"));
         let out = BufWriter::new(File::create(&path)?);
-        Ok(Self { out, path, t0: Instant::now(), lines: 0, flushed: Instant::now() })
+        Ok(Self { out, path, t0: Instant::now(), lines: 0, flushed: Instant::now(), dirty: false })
     }
 
     pub fn write(&mut self, now: Instant, station: &str, rx: &RadioRx) -> std::io::Result<()> {
@@ -229,15 +234,25 @@ impl RadioLog {
         });
         writeln!(self.out, "{line}")?;
         self.lines += 1;
-        // A crash loses at most a second of it.
-        if self.flushed.elapsed() >= Duration::from_secs(1) {
-            self.flushed = Instant::now();
+        self.dirty = true;
+        self.tick(now)
+    }
+
+    /// Flushes once a second while there is something unwritten. Called on
+    /// every frame and from the controller's pass, so the last frames reach
+    /// the disk even when the frames stop (out of range, landed) and a crash
+    /// comes before the next one: a crash loses at most a second.
+    pub fn tick(&mut self, now: Instant) -> std::io::Result<()> {
+        if self.dirty && now.saturating_duration_since(self.flushed) >= LOG_FLUSH {
+            self.flushed = now;
+            self.dirty = false;
             self.out.flush()?;
         }
         Ok(())
     }
 
     pub fn flush(&mut self) {
+        self.dirty = false;
         let _ = self.out.flush();
     }
 }
@@ -473,6 +488,23 @@ mod tests {
         let back = read_log(&path).unwrap();
         assert_eq!(back.iter().map(|l| (l.station.as_str(), l.rx.clone())).collect::<Vec<_>>(), [("yagi", a), ("monopole", b)]);
         assert!(path.file_name().unwrap().to_string_lossy().starts_with("Radio "));
+    }
+
+    #[test]
+    fn the_last_frames_reach_the_disk_when_the_frames_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = RadioLog::create(dir.path()).unwrap();
+        let t = Instant::now();
+        log.write(t, "yagi", &rx(1, 1)).unwrap();
+        log.write(t, "yagi", &rx(2, 1)).unwrap();
+        let on_disk = |log: &RadioLog| std::fs::read_to_string(&log.path).unwrap().lines().count();
+        // No frame comes after these two (the rocket landed out of range);
+        // only the controller's pass runs. The log is still open: a crash
+        // now must not lose them.
+        log.tick(t + Duration::from_millis(500)).unwrap();
+        log.tick(t + LOG_FLUSH + Duration::from_millis(10)).unwrap();
+        assert_eq!(on_disk(&log), 2, "both frames on the disk without another frame or a close");
+        assert!(!log.dirty);
     }
 
     #[test]

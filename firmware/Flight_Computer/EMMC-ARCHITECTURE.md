@@ -99,7 +99,10 @@ happened, when it thinks it happened, when it decided, the altitude above the
 pad and which sensor saw it. Nothing acts on it: no state change (the board
 stays ARMED through the flight, so LAUNCHED and RECOVERY are still never
 entered), no output. A download lists them in `events.csv` and
-`flight_events.csv`. The rules and thresholds are in `flight_detect.h`.
+`flight_events.csv`. The rules are in `flight_detect.h`; the thresholds are
+settings (config fields 20–27, the GUI's Config tab → Detection), read at each Arm.
+The telemetry frame carries what has been seen so far (state byte bits 5–7), so the
+ground station shows it live.
 
 This is one function, `flight_state_logs_to_emmc()`. Moving the start later
 is a one-line change, and its test pins the current choice.

@@ -112,6 +112,9 @@ impl Status {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Telemetry {
     pub state: u8,
+    /// What the rocket's detector has seen this arming (recorded only):
+    /// [DETECTED_LAUNCH], [DETECTED_APOGEE], [DETECTED_LANDING]. Packed frame only.
+    pub detected: u8,
     pub uptime_ms: u32,
     /// Bits: IMU, high-g, baro, GNSS new since the last frame.
     pub fresh: u8,
@@ -134,10 +137,18 @@ pub const FRESH_HIGHG: u8 = 2;
 pub const FRESH_BARO: u8 = 4;
 pub const FRESH_GNSS: u8 = 8;
 
+/// Bits of `detected`: the top three bits of the frame's state byte
+/// (status_report.h TELEMETRY_SEEN_*).
+pub const DETECTED_LAUNCH: u8 = 1;
+pub const DETECTED_APOGEE: u8 = 2;
+pub const DETECTED_LANDING: u8 = 4;
+pub const DETECTED_NAMES: [(u8, &str); 3] = [(DETECTED_LAUNCH, "Launch"), (DETECTED_APOGEE, "Apogee"), (DETECTED_LANDING, "Landing")];
+
 /// Packed telemetry, as status_report.h writes it (`telemetry_pack`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct TelemetryFields {
     pub state: u8,
+    pub detected: u8,
     pub uptime_ms: u32,
     pub fresh: u8,
     pub fix_type: u8,
@@ -165,7 +176,7 @@ fn div_round(x: i64, d: i64) -> i64 {
 impl TelemetryFields {
     /// The firmware's quantisation, for the simulated rocket and tests.
     pub fn pack(&self) -> Vec<u8> {
-        let mut v = vec![self.state];
+        let mut v = vec![(self.state & 0x1F) | (self.detected & 0x07) << 5];
         v.extend(self.uptime_ms.to_le_bytes());
         v.push((self.fresh & 0x0F) | (self.fix_type.min(15) << 4));
         for x in self.accel.iter().chain(&self.gyro) {
@@ -200,7 +211,8 @@ impl Telemetry {
             return Err(format!("telemetry is {} B, not {}", b.len(), Self::SIZE));
         }
         let mut r = Rd::new(b);
-        let (state, uptime_ms, flags) = (r.u8()?, r.u32()?, r.u8()?);
+        let (state_byte, uptime_ms, flags) = (r.u8()?, r.u32()?, r.u8()?);
+        let (state, detected) = (state_byte & 0x1F, state_byte >> 5);
         let mut i16s = [0i16; 6];
         for x in &mut i16s {
             *x = r.i16()?;
@@ -218,6 +230,7 @@ impl Telemetry {
         let t_us = uptime_ms.wrapping_mul(1000);
         Ok(Self {
             state,
+            detected,
             uptime_ms,
             fresh: flags & 0x0F,
             imu: crate::records::pack_imu(t_us, 0, [i16s[3], i16s[4], i16s[5]], [i16s[0], i16s[1], i16s[2]]),
@@ -243,6 +256,7 @@ impl Telemetry {
         let (lat_e7, lon_e7, hmsl_mm) = (r.u32()? as i32, r.u32()? as i32, r.u32()? as i32);
         Ok(Self {
             state,
+            detected: 0,
             uptime_ms,
             fresh,
             imu,
@@ -267,6 +281,7 @@ mod tests {
     fn packed_telemetry_round_trips_at_the_firmwares_resolution() {
         let f = TelemetryFields {
             state: 2,
+            detected: 0,
             uptime_ms: 1000,
             fresh: FRESH_IMU | FRESH_GNSS,
             fix_type: 3,
@@ -296,6 +311,13 @@ mod tests {
         assert_eq!(i16::from_le_bytes([t.imu[6], t.imu[7]]), -300, "rec_imu_t gyro x");
         assert_eq!(t.highg[4] as i8, -3);
         assert_eq!(i32::from_le_bytes(t.baro[8..12].try_into().unwrap()), 101_325);
+        assert_eq!(t.detected, 0);
+        // Detected events ride in the state byte's top bits (test_status_report.c too).
+        let seen = TelemetryFields { detected: DETECTED_LAUNCH | DETECTED_APOGEE, ..f.clone() };
+        let b = seen.pack();
+        assert_eq!(b[0], 2 | 0x03 << 5);
+        let t = Telemetry::unpack(frame_type::TELEMETRY, &b).unwrap();
+        assert_eq!((t.state, t.detected), (2, DETECTED_LAUNCH | DETECTED_APOGEE));
         let below = TelemetryFields { hmsl_mm: -2500, ..f };
         assert_eq!(Telemetry::unpack(frame_type::TELEMETRY, &below.pack()).unwrap().hmsl_mm, -2500);
         assert!(Telemetry::unpack(frame_type::TELEMETRY, &b[..43]).is_err());

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "emmc_log.h"
 #include "fc_config.h"
 #include "sensors_core.h"
 
@@ -142,8 +143,112 @@ static void test_sensor_registers_from_the_settings(void) {
     CHECK(s.imu_batch == 1);
 }
 
+static void test_detection_settings(void) {
+    fc_config_t d = fc_config_defaults();
+    /* The defaults are flight_detect's, in the settings' units. */
+    sensors_settings_t s = sensors_settings(&d);
+    flight_detect_params_t p = flight_detect_defaults();
+    CHECK(memcmp(&s.detect, &p, sizeof p) == 0);
+    /* Each field converts to its own parameter. */
+    fc_config_t c = d;
+    c.det_launch_mg = 3100;
+    c.det_launch_ms = 250;
+    c.det_launch_alt_m = 45;
+    c.det_apogee_min_ms = 12000;
+    c.det_apogee_drop_m = 7;
+    c.det_apogee_hold_ms = 800;
+    c.det_landing_band_m = 4;
+    c.det_landing_still_s = 9;
+    CHECK(fc_config_check(&c) == 0);
+    s = sensors_settings(&c);
+    CHECK(
+        s.detect.launch_accel_mg == 3100 &&
+        s.detect.launch_accel_us == 250000 && s.detect.launch_alt_cm == 4500 &&
+        s.detect.apogee_min_us == 12000000 && s.detect.apogee_drop_cm == 700 &&
+        s.detect.apogee_hold_us == 800000 && s.detect.landing_band_cm == 400 &&
+        s.detect.landing_still_us == 9000000);
+    /* ... and survives the blob. */
+    uint8_t blob[FC_CONFIG_SIZE];
+    fc_config_t back;
+    fc_config_pack(&c, blob);
+    CHECK(fc_config_unpack(blob, sizeof blob, &back) &&
+          fc_config_equal(&c, &back) && back.det_apogee_min_ms == 12000 &&
+          back.det_landing_still_s == 9);
+    /* Checks: each field's own range, and a launch threshold the accel can
+     * reach (a 2 g range saturates below 2.5 g). */
+    c = d;
+    c.det_launch_mg = 1000; /* the pad's own 1 g */
+    CHECK(fc_config_check(&c) == 20);
+    c = d;
+    c.imu_accel_fs_g = 2;
+    CHECK(fc_config_check(&c) == 20);
+    c.det_launch_mg = 1900;
+    CHECK(fc_config_check(&c) == 0);
+    c = d;
+    c.det_launch_ms = 5;
+    CHECK(fc_config_check(&c) == 21);
+    c = d;
+    c.det_launch_alt_m = 2000;
+    CHECK(fc_config_check(&c) == 22);
+    c = d;
+    c.det_apogee_min_ms = 60001;
+    CHECK(fc_config_check(&c) == 23);
+    c = d;
+    c.det_apogee_drop_m = 0;
+    CHECK(fc_config_check(&c) == 24);
+    c = d;
+    c.det_apogee_hold_ms = 10;
+    CHECK(fc_config_check(&c) == 25);
+    c = d;
+    c.det_landing_band_m = 0;
+    CHECK(fc_config_check(&c) == 26);
+    c = d;
+    c.det_landing_still_s = 0;
+    CHECK(fc_config_check(&c) == 27);
+}
+
+/* A version 2 blob (before the detection fields), built here byte by byte
+ * as the old firmware and GUI wrote it: still read, with detection at its
+ * defaults, from USB and from an old flash record. */
+static void test_version_2_blob_still_reads(void) {
+    fc_config_t d = fc_config_defaults();
+    d.radio_tx_dbm = 10; /* someone's saved setting */
+    uint8_t v3[FC_CONFIG_SIZE], v2[FC_CONFIG_V2_SIZE];
+    fc_config_pack(&d, v3);
+    memcpy(v2, v3, FC_CONFIG_V2_SIZE - 4U); /* the same first 35 B of fields */
+    v2[0] = 2;
+    v2[2] = FC_CONFIG_V2_SIZE;
+    v2[3] = 0;
+    uint32_t crc = emmc_log_crc32(v2, FC_CONFIG_V2_SIZE - 4U);
+    for (int i = 0; i < 4; ++i)
+        v2[FC_CONFIG_V2_SIZE - 4U + (unsigned)i] = (uint8_t)(crc >> (8 * i));
+    fc_config_t back;
+    memset(&back, 0x5A, sizeof back);
+    CHECK(fc_config_unpack(v2, sizeof v2, &back));
+    CHECK(back.radio_tx_dbm == 10 && fc_config_equal(&back, &d));
+    v2[8] ^= 1;
+    CHECK(!fc_config_unpack(v2, sizeof v2, &back)); /* its CRC still counts */
+    v2[8] ^= 1;
+    v2[2] = FC_CONFIG_SIZE; /* a v2 that claims v3's size */
+    CHECK(!fc_config_unpack(v2, sizeof v2, &back));
+    v2[2] = FC_CONFIG_V2_SIZE;
+    /* An old flash record: magic, sequence, the 43 B blob, erased padding */
+    uint8_t sector[2 * FC_CONFIG_RECORD];
+    memset(sector, 0xFF, sizeof sector);
+    const uint8_t head[8] = {0x46, 0x43, 0x43, 0x46, 7, 0, 0, 0};
+    memcpy(sector, head, 8);
+    memcpy(sector + 8, v2, sizeof v2);
+    uint32_t seq = 0;
+    size_t next = 0;
+    CHECK(fc_config_find(sector, sizeof sector, NULL, &back, &seq, &next));
+    CHECK(seq == 7 && next == 1 && back.radio_tx_dbm == 10 &&
+          back.det_launch_mg == 2500);
+}
+
 int main(void) {
     test_sensor_registers_from_the_settings();
+    test_detection_settings();
+    test_version_2_blob_still_reads();
     test_defaults_are_allowed_and_round_trip();
     test_check_names_the_first_bad_field();
     test_telemetry_rate_fits_the_modulation();

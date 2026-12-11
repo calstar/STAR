@@ -24,9 +24,13 @@
 #define IMU_US 1000U  /* 1 kHz is plenty here; the board feeds 6667 Hz */
 #define BARO_US 9040U /* the board's barometer step */
 
+/* The pad's height above sea level: the flights below start from it. */
+static double pad_msl_m = 0.0;
+
 /* ISA, the other way round from the code under test (h -> p). */
 static int32_t pressure_at(double h_m) {
-    return (int32_t)lround(P0 * pow(1.0 - h_m / 44330.77, 1.0 / 0.190263));
+    double msl = h_m + pad_msl_m;
+    return (int32_t)lround(P0 * pow(1.0 - msl / 44330.77, 1.0 / 0.190263));
 }
 
 typedef struct {
@@ -165,8 +169,15 @@ static void expect_flight(const events_t* e, uint32_t t0) {
 static void test_whole_flight(void) {
     flight_detect_t d = fresh();
     events_t e = {0};
+    CHECK(flight_detect_seen(&d) == 0);
     run(&d, flight, 0, t_land + 20.0, 0.5, 0.0, false, &e);
     expect_flight(&e, 0);
+    CHECK(flight_detect_seen(&d) == 0x07); /* launch, apogee, landing */
+    /* The same flight cut off before apogee: launch only. */
+    d = fresh();
+    e.n = 0;
+    run(&d, flight, 0, t_apogee, 0.5, 0.0, false, &e);
+    CHECK(e.n == 1 && flight_detect_seen(&d) == 0x01);
 }
 
 /* +-2.5 m of barometer noise (a turbulent ride under the chute): the
@@ -175,6 +186,17 @@ static void test_noisy_barometer(void) {
     flight_detect_t d = fresh();
     events_t e = {0};
     run(&d, flight, 0, t_land + 20.0, 2.5, 0.0, false, &e);
+    expect_flight(&e, 0);
+}
+
+/* The same flight from a pad 1500 m up (a high desert site): the heights
+ * are above the pad, not as if the pad were at sea level (~3.5 % high). */
+static void test_high_pad(void) {
+    pad_msl_m = 1500.0;
+    flight_detect_t d = fresh();
+    events_t e = {0};
+    run(&d, flight, 0, t_land + 20.0, 0.5, 0.0, false, &e);
+    pad_msl_m = 0.0;
     expect_flight(&e, 0);
 }
 
@@ -350,6 +372,9 @@ static void test_altitude_matches_the_standard_atmosphere(void) {
     CHECK(fabsf(flight_detect_altitude_cm(70108.5f, 101325.0f) - 300000.0f) <
           300.0f);
     CHECK(flight_detect_altitude_cm(101325.0f, 101325.0f) == 0.0f);
+    /* from a pad at 1000 m to 3000 m: 2000 m, not 2050 m */
+    CHECK(fabsf(flight_detect_altitude_cm(70108.5f, 89874.6f) - 200000.0f) <
+          300.0f);
     CHECK(flight_detect_altitude_cm(0.0f, 101325.0f) == 0.0f);
 }
 
@@ -358,6 +383,7 @@ int main(void) {
     test_altitude_matches_the_standard_atmosphere();
     test_whole_flight();
     test_noisy_barometer();
+    test_high_pad();
     test_clock_wraps_mid_flight();
     test_each_event_once_and_reset_starts_afresh();
     test_knock_is_not_a_launch_but_a_long_shove_is();

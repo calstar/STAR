@@ -82,7 +82,12 @@ bool flight_detect_imu(flight_detect_t* d, const rec_imu_t* s, rec_event_t* ev);
 bool flight_detect_baro(flight_detect_t* d, const rec_baro_t* s,
                         rec_event_t* ev);
 
-/* Barometric altitude of pressure_pa above ground_pa, cm (ISA). */
+/* What has been seen this arming: bit 0 launch, 1 apogee, 2 landing (each
+ * implies the ones before). */
+uint8_t flight_detect_seen(const flight_detect_t* d);
+
+/* Height of pressure_pa above where it was ground_pa, cm: the difference of
+ * their ISA pressure altitudes. */
 float flight_detect_altitude_cm(float pressure_pa, float ground_pa);
 
 #ifdef __cplusplus

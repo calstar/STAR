@@ -217,6 +217,19 @@ fn download_a_flight() {
         assert!(folder.join(name).metadata().map(|m| m.len() > 0).unwrap_or(false), "{name}");
     }
     assert!(shown.warnings.is_empty(), "flight 2 is scaled with its own config record: {:?}", shown.warnings);
+    // baro.csv's altitude is above the pad (the simulated pad is ~700 m up):
+    // ~0 before launch, and its apogee matches the flight's.
+    let baro = std::fs::read_to_string(folder.join("baro.csv")).unwrap();
+    let mut rows = baro.lines();
+    let col = rows.next().unwrap().split(',').position(|c| c == "altitude_m").expect("altitude_m column");
+    let alt: Vec<(f64, f64)> =
+        rows.map(|l| l.split(',').collect::<Vec<_>>()).map(|c| (c[0].parse::<f64>().unwrap() / 1000.0, c[col].parse().unwrap())).collect();
+    let pad: Vec<f64> = alt.iter().filter(|(t, _)| *t < 5.0).map(|a| a.1).collect();
+    assert!(pad.iter().all(|a| a.abs() < 3.0), "on the pad: {:?}", &pad[..5]);
+    let top = alt.iter().map(|a| a.1).fold(f64::MIN, f64::max);
+    assert!((top - 3178.0).abs() < 30.0, "toy apogee ~3178 m above the pad: {top}");
+    let txt = std::fs::read_to_string(folder.join("session.txt")).unwrap();
+    assert!(txt.contains("(the pad: the barometer's first second after arming)"), "{txt}");
     // The board's detector records launch and apogee; both land in the CSVs.
     let events = std::fs::read_to_string(folder.join("events.csv")).unwrap();
     assert!(events.contains("launch detected (accel): at t_us 5000000"), "{events}");
@@ -244,6 +257,7 @@ fn download_a_flight() {
     assert_eq!(plot.id, shown.plot_id);
     assert!(plot.charts.iter().all(|c| c.lines.iter().all(|l| !l.x.is_empty() && l.x.len() == l.y.len())));
     assert!(!plot.events.is_empty());
+    assert_eq!(plot.charts[0].title, "Baro altitude above the pad");
     // The Map tab's track: the log's GNSS fixes, in order, at the FAR pad, climbing.
     assert!(plot.track.len() > 10, "{} fixes", plot.track.len());
     assert!(plot.track.windows(2).all(|w| w[0].t < w[1].t));
@@ -529,6 +543,13 @@ fn on_the_ground_the_state_and_stages_are_the_rockets() {
     // the station itself (its own state row) still says IDLE.
     assert!(r.wait(15.0, |v| current(v) == Some("Launched")), "{:?}", current(&r.b.view()));
     assert_eq!(r.b.view().state.map(|s| s.0), Some("Rocket LAUNCHED".into()));
+    // The rocket's own launch detection comes down with the telemetry.
+    assert!(
+        r.wait(5.0, |v| v.ground.detected.first().is_some_and(|d| d.starts_with("Launch, heard at "))),
+        "{:?}",
+        r.b.view().ground.detected
+    );
+    assert!(r.b.view().ground.log.iter().any(|l| l.kind == "Event" && l.summary.starts_with("Launch detected by the rocket")));
     assert!(r.wait(5.0, |v| v.live.show_graphs && v.live.note.is_none()), "{:?}", r.b.view().live.note);
     // The Live readings come from the telemetry: GNSS filled, no temperatures.
     let batch = r.sink.live.lock().unwrap().last().cloned().unwrap();

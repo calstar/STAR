@@ -117,6 +117,14 @@ sensors_settings_t sensors_settings(const fc_config_t* c) {
         s.baro_osr_step++;
     }
     s.baro_step_us = step_us[s.baro_osr_step];
+    s.detect.launch_accel_mg = c->det_launch_mg;
+    s.detect.launch_accel_us = (uint32_t)c->det_launch_ms * 1000U;
+    s.detect.launch_alt_cm = (int32_t)c->det_launch_alt_m * 100;
+    s.detect.apogee_min_us = (uint32_t)c->det_apogee_min_ms * 1000U;
+    s.detect.apogee_drop_cm = (int32_t)c->det_apogee_drop_m * 100;
+    s.detect.apogee_hold_us = (uint32_t)c->det_apogee_hold_ms * 1000U;
+    s.detect.landing_band_cm = (int32_t)c->det_landing_band_m * 100;
+    s.detect.landing_still_us = (uint32_t)c->det_landing_still_s * 1000000U;
     return s;
 }
 
@@ -132,7 +140,10 @@ void sensors_core_init(sensors_core_t* c, uint32_t now_us) {
 
 void sensors_core_detect(sensors_core_t* c, bool on) {
     if (on && !c->detect_on) {
-        flight_detect_params_t p = flight_detect_defaults();
+        /* this arming's settings; none set (zero): the defaults */
+        flight_detect_params_t p = c->settings.detect.launch_accel_mg
+                                       ? c->settings.detect
+                                       : flight_detect_defaults();
         uint32_t ug = c->settings.imu_accel_ug;
         flight_detect_reset(&c->detect, &p, ug ? ug : 488U);
     }

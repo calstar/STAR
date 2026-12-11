@@ -61,6 +61,28 @@ pub fn flight_at(t: f64) -> (f64, f64, f64, f64, f64) {
     (east, 0.4 * east, up, vup, g)
 }
 
+/// What the rocket's detector (flight_detect.c) would have seen by `t`:
+/// launch 0.1 s into the burn, apogee once 10 m below the peak for 0.5 s,
+/// landing 5 s after touching down.
+pub fn detected_at(t: f64) -> u8 {
+    let (burn, g0, a) = (3.0, 9.80665, 8.0 * 9.80665);
+    let (v_bo, h_bo) = (a * burn, 0.5 * a * burn * burn);
+    let t_apo = burn + v_bo / g0;
+    let h_apo = h_bo + v_bo * v_bo / (2.0 * g0);
+    let t_down = t_apo + h_apo / 25.0;
+    let mut d = 0;
+    if t >= 0.1 {
+        d |= radio::DETECTED_LAUNCH;
+    }
+    if t >= t_apo + 10.0 / 25.0 + 0.5 {
+        d |= radio::DETECTED_APOGEE;
+    }
+    if t >= t_down + 5.0 {
+        d |= radio::DETECTED_LANDING;
+    }
+    d
+}
+
 fn toy_flight(t: f64) -> (f64, f64, f64) {
     let (burn, g0) = (3.0, 9.80665);
     if t < 0.0 {
@@ -215,6 +237,7 @@ impl SimSky {
                 let (lat, lon) = (PAD.0 + n / 111_320.0, PAD.1 + e / (111_320.0 * PAD.0.to_radians().cos()));
                 let fields = radio::TelemetryFields {
                     state: self.state,
+                    detected: detected_at(t),
                     uptime_ms: up_ms,
                     fresh: radio::FRESH_IMU | radio::FRESH_HIGHG | radio::FRESH_BARO | radio::FRESH_GNSS,
                     fix_type: 3,

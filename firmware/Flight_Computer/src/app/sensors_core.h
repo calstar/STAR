@@ -80,6 +80,7 @@ typedef struct {
     uint32_t imu_period_us, highg_period_us, baro_step_us;
     uint32_t imu_batch;    /* EV_IMU every this many edges (board_exti_ring) */
     uint32_t imu_accel_ug; /* accel sensitivity, ug/LSB (61 at 2 g .. 488) */
+    flight_detect_params_t detect; /* the det_* settings */
 } sensors_settings_t;
 
 sensors_settings_t sensors_settings(const fc_config_t* c);

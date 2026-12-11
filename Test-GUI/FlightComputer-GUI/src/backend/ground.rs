@@ -164,6 +164,9 @@ pub struct GroundView {
     pub merged: String,
     /// The second station's port, its state, and radio settings that differ.
     pub second: SecondView,
+    /// What the rocket's detector has seen this arming, as heard: "Launch,
+    /// heard at 12.3 s". Recorded only on the rocket: nothing acts on it.
+    pub detected: Vec<String>,
     /// Where Arm / Un-arm go out, or why they cannot.
     pub arm_via: String,
     pub can_arm: bool,
@@ -296,6 +299,10 @@ pub struct GroundState {
     telemetry: Option<Telemetry>,
     pad: Option<(i32, i32)>,
     was_armed: bool,
+    /// The rocket's detected launch/apogee/landing (radio::DETECTED_*) this
+    /// arming, and when each was first heard (s since the log began).
+    detected: u8,
+    detected_at: [Option<f64>; 3],
     place: String,
     where_note: String,
     track: Vec<[f64; 2]>,
@@ -384,6 +391,7 @@ impl GroundState {
         let t0 = *self.t0.get_or_insert(now);
         self.heard_at = Some(now);
         self.signal = Some((rx.rssi_dbm, rx.snr_db));
+        let mut new_events: Vec<&'static str> = Vec::new();
         let (kind, summary) = match rx.ty {
             ft::HEARTBEAT => match Heartbeat::unpack(&rx.payload) {
                 Ok(h) => {
@@ -405,6 +413,7 @@ impl GroundState {
             ft::TELEMETRY | ft::TELEMETRY_V1 => match Telemetry::unpack(rx.ty, &rx.payload) {
                 Ok(t) => {
                     self.note_tilt(sh, &t);
+                    new_events = self.note_detected(now.duration_since(t0).as_secs_f64(), &t);
                     self.note_fix(now, &t);
                     self.rocket = Some(t.state);
                     // The rocket's records, as-is: the Live tab graphs them.
@@ -460,6 +469,22 @@ impl GroundState {
             at,
             state: telemetry_state,
         });
+        for name in new_events {
+            self.log.push_front(LogRow {
+                t: format!("{at:.1} s"),
+                station: station.to_string(),
+                kind: "Event".into(),
+                // Not a frame of its own (like a Gap row): the telemetry
+                // frame that carried it is the row below.
+                seq: rx.seq,
+                seq_last: rx.seq,
+                count: 0,
+                rssi: String::new(),
+                summary: format!("{name} detected by the rocket (logged only, nothing fired)"),
+                at,
+                state: None,
+            });
+        }
         self.log.truncate(LOG_ROWS);
     }
 
@@ -574,6 +599,11 @@ impl GroundState {
                 t.num_sv
             )
         });
+        v.detected = radio::DETECTED_NAMES
+            .iter()
+            .zip(self.detected_at)
+            .filter_map(|((_, name), at)| at.map(|at| format!("{name}, heard at {at:.1} s")))
+            .collect();
         v.log = collapse(&self.log);
         v.busy = self.command.is_some();
         v.command = match &self.command {
@@ -597,6 +627,27 @@ impl GroundState {
             self.nose_axis = Some(ax);
             self.tilt = Some((deg, ok));
         }
+    }
+
+    /// New detected events in this frame (a new arming starts over). Bits
+    /// only ever add up within an arming; the first frame to carry one is
+    /// when it was heard (a lost frame delays it, it cannot lose it).
+    fn note_detected(&mut self, at: f64, t: &Telemetry) -> Vec<&'static str> {
+        if t.state >= state::ARMED && !self.was_armed {
+            self.detected = 0;
+            self.detected_at = [None; 3];
+        }
+        let new = t.detected & !self.detected;
+        self.detected |= t.detected;
+        radio::DETECTED_NAMES
+            .iter()
+            .enumerate()
+            .filter(|(_, (bit, _))| new & bit != 0)
+            .map(|(i, (_, name))| {
+                self.detected_at[i] = Some(at);
+                *name
+            })
+            .collect()
     }
 
     fn note_fix(&mut self, now: Instant, t: &Telemetry) {
@@ -930,6 +981,56 @@ mod tests {
             want.iter().map(|(k, c, t, a, b)| (k.to_string(), *c, t.to_string(), *a, *b)).collect();
         assert_eq!(rows, want);
         assert_eq!(collapse(&log)[4].station, "yagi, monopole", "a run names every station that heard it first");
+    }
+
+    #[test]
+    fn detected_events_show_once_each_and_start_over_on_a_new_arming() {
+        let mut sh = Shared {
+            client: Default::default(),
+            notices: Vec::new(),
+            active_config: None,
+            values: Vec::new(),
+            flights_root: std::env::temp_dir().join("star-ground-detected-test"),
+        };
+        let mut live = live::LiveState::default();
+        let mut g = GroundState::default();
+        let mut seq = 0u16;
+        let mut send = |g: &mut GroundState, st: u8, detected: u8| {
+            seq += 1;
+            let f = radio::TelemetryFields { state: st, detected, ..Default::default() };
+            let rx = RadioRx { ty: ft::TELEMETRY, seq, rssi_dbm: -80.0, snr_db: 5.0, payload: f.pack() };
+            g.on_radio(&sh, &mut live, Link::Primary, "yagi", rx);
+        };
+        let events = |g: &GroundState| -> Vec<String> {
+            let mut e: Vec<String> = g.log.iter().filter(|r| r.kind == "Event").map(|r| r.summary.clone()).collect();
+            e.reverse();
+            e
+        };
+        send(&mut g, state::ARMED, 0);
+        assert!(g.view(true).detected.is_empty());
+        send(&mut g, state::ARMED, radio::DETECTED_LAUNCH);
+        send(&mut g, state::ARMED, radio::DETECTED_LAUNCH);
+        // The frame that first carried apogee was lost: the next one still says it.
+        send(&mut g, state::ARMED, radio::DETECTED_LAUNCH | radio::DETECTED_APOGEE | radio::DETECTED_LANDING);
+        let v = g.view(true);
+        assert_eq!(v.detected.len(), 3, "{:?}", v.detected);
+        assert!(v.detected[0].starts_with("Launch, heard at ") && v.detected[2].starts_with("Landing, heard at "));
+        assert_eq!(
+            events(&g),
+            [
+                "Launch detected by the rocket (logged only, nothing fired)",
+                "Apogee detected by the rocket (logged only, nothing fired)",
+                "Landing detected by the rocket (logged only, nothing fired)"
+            ]
+        );
+        // Un-armed, then armed again: a new flight starts with nothing seen.
+        send(&mut g, state::IDLE, 0);
+        send(&mut g, state::ARMED, 0);
+        assert!(g.view(true).detected.is_empty());
+        send(&mut g, state::ARMED, radio::DETECTED_LAUNCH);
+        assert_eq!(g.view(true).detected.len(), 1);
+        assert_eq!(events(&g).len(), 4);
+        sh.notices.clear();
     }
 
     #[test]

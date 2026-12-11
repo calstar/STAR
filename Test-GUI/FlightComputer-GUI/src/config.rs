@@ -20,7 +20,11 @@ use std::ops::{Index, IndexMut};
 
 use crate::emmc::crc32; // IEEE CRC-32, the one the eMMC log uses (emmc_log_crc32)
 
-pub const CONFIG_VERSION: u8 = 2;
+pub const CONFIG_VERSION: u8 = 3;
+/// Version 2 (43 B) ends at `role`; it is still read, with the detection
+/// fields at their defaults (older boards and older flight logs).
+pub const V2_SIZE: usize = 43;
+const V2_N: usize = 19;
 const HEADER: usize = 4; // u8 version, u8 reserved, u16 size (whole blob incl. CRC)
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +134,7 @@ impl Field {
     }
 }
 
-pub const N: usize = 19;
+pub const N: usize = 27;
 
 pub fn fields() -> &'static [Field; N] {
     &FIELDS
@@ -238,13 +242,46 @@ static FIELDS: [Field; N] = [
         .labels(&[(0, "Transmitter (flight computer)"), (1, "Receiver (ground station)")])
         .source("firmware src/app/fc_config.h FC_ROLE_*: read at boot")
         .help("What this board runs. Save, then reboot the board for a change to take effect."),
+    // ---- launch / apogee / landing detection (recorded only)
+    Field::new(20, "det_launch_mg", "Detection", "Launch: acceleration", Ty::U16, 2500, "mg")
+        .limits(1200, 15_999)
+        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it; above the pad's 1 g, and below the IMU's accel range (checked with it)")
+        .help("Launch is logged when the total acceleration stays at or above this for the time below. Pick it below the motor's liftoff acceleration and above anything the rocket sees on the pad."),
+    Field::new(21, "det_launch_ms", "Detection", "Launch: for at least", Ty::U16, 100, "ms")
+        .limits(10, 2000)
+        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it")
+        .help("How long the acceleration must hold without a break. A knock on the pad is shorter."),
+    Field::new(22, "det_launch_alt_m", "Detection", "Launch (barometer backup): height", Ty::U16, 30, "m")
+        .limits(5, 1000)
+        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it")
+        .help("Launch is also logged when the barometer reads this far above the pad, in case the accelerometer missed it."),
+    Field::new(23, "det_apogee_min_ms", "Detection", "Apogee: not before", Ty::U16, 3000, "ms after launch")
+        .limits(0, 60_000)
+        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it")
+        .help("No apogee is logged before this. Set it longer than the motor burn plus a margin: transonic flight can fool the barometer."),
+    Field::new(24, "det_apogee_drop_m", "Detection", "Apogee: drop below the peak", Ty::U8, 10, "m")
+        .limits(1, 100)
+        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it")
+        .help("Apogee is logged once the altitude is this far below its highest point (and the motor is not pushing)."),
+    Field::new(25, "det_apogee_hold_ms", "Detection", "Apogee: drop held for", Ty::U16, 500, "ms")
+        .limits(50, 5000)
+        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it")
+        .help("How long the drop must hold without a break. A short barometer glitch is ignored."),
+    Field::new(26, "det_landing_band_m", "Detection", "Landing: altitude within", Ty::U8, 3, "± m")
+        .limits(1, 50)
+        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it")
+        .help("Landing is logged when the altitude stays within this band for the time below."),
+    Field::new(27, "det_landing_still_s", "Detection", "Landing: still for", Ty::U8, 5, "s")
+        .limits(1, 120)
+        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it")
+        .help("How long the altitude must stay in the band. Under a parachute it moves several metres a second, so it never settles there."),
 ];
 
-pub const GROUPS: [&str; 6] = ["Radio", "GNSS", "IMU", "High-g", "Barometer", "Board"];
+pub const GROUPS: [&str; 7] = ["Radio", "GNSS", "IMU", "High-g", "Barometer", "Board", "Detection"];
 
 pub const SIZE: usize = {
     // header + body + CRC-32; body sizes in FIELDS order (checked in a test)
-    HEADER + (4 + 1 + 4 + 1 + 1 + 2 + 2 + 2 + 2 + 2) + (2 + 1 + 1) + (2 + 1 + 2) + 2 + 2 + 1 + 4
+    HEADER + (4 + 1 + 4 + 1 + 1 + 2 + 2 + 2 + 2 + 2) + (2 + 1 + 1) + (2 + 1 + 2) + 2 + 2 + 1 + (2 + 2 + 2 + 2 + 1 + 2 + 1 + 1) + 4
 };
 
 pub fn index(key: &str) -> usize {
@@ -335,19 +372,22 @@ pub fn unpack(blob: &[u8]) -> Result<Values, String> {
     }
     let version = blob[0];
     let size = u16::from_le_bytes([blob[2], blob[3]]) as usize;
-    if version != CONFIG_VERSION {
-        return Err(format!("config version {version}; this app reads version {CONFIG_VERSION}"));
+    let (want, n) = match version {
+        CONFIG_VERSION => (SIZE, N),
+        2 => (V2_SIZE, V2_N),
+        _ => return Err(format!("config version {version}; this app reads versions 2 and {CONFIG_VERSION}")),
+    };
+    if size != want || blob.len() < want {
+        return Err(format!("config size {size} (blob {} B); expected {want} for version {version}", blob.len()));
     }
-    if size != SIZE || blob.len() < SIZE {
-        return Err(format!("config size {size} (blob {} B); expected {SIZE}", blob.len()));
-    }
-    let crc = u32::from_le_bytes(blob[SIZE - 4..SIZE].try_into().unwrap());
-    if crc32(&blob[..SIZE - 4]) != crc {
+    let crc = u32::from_le_bytes(blob[want - 4..want].try_into().unwrap());
+    if crc32(&blob[..want - 4]) != crc {
         return Err("config CRC mismatch".into());
     }
     let mut i = HEADER;
-    let mut out = [0i64; N];
-    for (k, f) in fields().iter().enumerate() {
+    // Version 2 has no detection fields: they stay at their defaults.
+    let mut out = defaults().0;
+    for (k, f) in fields().iter().enumerate().take(n) {
         let s = &blob[i..i + f.ty.size()];
         out[k] = match f.ty {
             Ty::U8 => s[0] as i64,
@@ -405,6 +445,13 @@ pub fn problems(v: &Values) -> Vec<(&'static Field, String)> {
             ));
         }
     }
+    let (launch, fs) = (v["det_launch_mg"], v["imu_accel_fs_g"]);
+    if by_key("det_launch_mg").check(launch).is_none() && by_key("imu_accel_fs_g").check(fs).is_none() && launch >= fs * 1000 {
+        out.push((
+            by_key("det_launch_mg"),
+            format!("Launch: acceleration: {launch} mg is at or above the IMU's ±{fs} g range, so it is never reached"),
+        ));
+    }
     if v["gnss_constellations"] & GNSS_GPS == 0 {
         out.push((by_key("gnss_constellations"), "GPS must stay enabled".into()));
     }
@@ -461,7 +508,10 @@ mod tests {
     fn size_matches_fields_and_protocol_md() {
         let body: usize = fields().iter().map(|f| f.ty.size()).sum();
         assert_eq!(SIZE, HEADER + body + 4);
-        assert_eq!(SIZE, 43); // PROTOCOL.md §5
+        assert_eq!(SIZE, 56); // PROTOCOL.md §5
+        let v2: usize = fields()[..V2_N].iter().map(|f| f.ty.size()).sum();
+        assert_eq!(V2_SIZE, HEADER + v2 + 4);
+        assert_eq!(fields()[V2_N - 1].key, "role");
     }
 
     #[test]
@@ -520,6 +570,55 @@ mod tests {
         keys.sort();
         keys.dedup();
         assert_eq!(keys, vec!["gnss_constellations", "radio_sf", "radio_tx_dbm"]);
+    }
+
+    #[test]
+    fn detection_defaults_match_flight_detect() {
+        // firmware src/app/flight_detect.c flight_detect_defaults()
+        let d = defaults();
+        let got: Vec<i64> = [
+            "det_launch_mg",
+            "det_launch_ms",
+            "det_launch_alt_m",
+            "det_apogee_min_ms",
+            "det_apogee_drop_m",
+            "det_apogee_hold_ms",
+            "det_landing_band_m",
+            "det_landing_still_s",
+        ]
+        .iter()
+        .map(|k| d[*k])
+        .collect();
+        assert_eq!(got, [2500, 100, 30, 3000, 10, 500, 3, 5]);
+    }
+
+    #[test]
+    fn launch_threshold_must_be_reachable() {
+        let two_g = defaults().with("imu_accel_fs_g", 2);
+        let p = problems(&two_g);
+        assert!(p.iter().any(|(f, m)| f.key == "det_launch_mg" && m.contains("never reached")), "{p:?}");
+        assert!(problems(&two_g.with("det_launch_mg", 1900)).is_empty());
+        assert!(problems(&defaults().with("det_launch_mg", 1000)).iter().any(|(f, _)| f.key == "det_launch_mg"));
+    }
+
+    #[test]
+    fn version_2_blobs_still_read() {
+        // A version 2 blob as the older firmware and app wrote it, by hand:
+        // header, the first 19 fields (35 B), CRC-32.
+        let d = defaults().with("radio_tx_dbm", 10).with("det_launch_mg", 4000);
+        let v3 = pack(&d).unwrap();
+        let mut v2 = vec![2u8, 0, V2_SIZE as u8, 0];
+        v2.extend_from_slice(&v3[HEADER..V2_SIZE - 4]);
+        let crc = crc32(&v2);
+        v2.extend_from_slice(&crc.to_le_bytes());
+        let back = unpack(&v2).unwrap();
+        assert_eq!(back["radio_tx_dbm"], 10, "the old fields are read");
+        assert_eq!(back["det_launch_mg"], 2500, "the new ones are the defaults");
+        v2[2] = SIZE as u8;
+        assert!(unpack(&v2).unwrap_err().contains("expected 43"));
+        let mut bad = pack(&d).unwrap();
+        bad[0] = 4;
+        assert!(unpack(&bad).unwrap_err().contains("version 4"));
     }
 
     #[test]

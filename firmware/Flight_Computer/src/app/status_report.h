@@ -52,7 +52,9 @@ typedef struct {
  * Telemetry (0x21, 44 B), packed for airtime: one frame timestamp instead of
  * one per record, and the GNSS fix at the resolution its own accuracy allows.
  *
- *   0  u8   state                     flight_state_t
+ *   0  u8   state | detected << 5     flight_state_t (bits 0-4); bits 5/6/7:
+ *                                     launch/apogee/landing detected
+ *                                     (flight_detect, recorded only)
  *   1  u32  uptime_ms
  *   5  u8   fresh | fix_type << 4     TELEMETRY_* bits; u-blox fix type 0..15
  *   6  i16  accel[3]                  ISM330DHCX raw (records.h)
@@ -68,8 +70,14 @@ typedef struct {
  * telemetry_t holds full-resolution inputs; telemetry_unpack gives back what
  * the frame carried (sensor timestamps and temperatures are not sent: 0).
  */
+/* Bits of telemetry_t.detected: what flight_detect has seen this arming. */
+#define TELEMETRY_SEEN_LAUNCH 0x01U
+#define TELEMETRY_SEEN_APOGEE 0x02U
+#define TELEMETRY_SEEN_LANDING 0x04U
+
 typedef struct {
-    uint8_t state;
+    uint8_t state;    /* flight_state_t, < 32 */
+    uint8_t detected; /* TELEMETRY_SEEN_* */
     uint32_t uptime_ms;
     uint8_t fresh;
     rec_imu_t imu;

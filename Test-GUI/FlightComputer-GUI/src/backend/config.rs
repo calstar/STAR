@@ -54,10 +54,18 @@ pub fn export_json(v: &Values) -> String {
 
 pub fn import_json(text: &str) -> Result<Values, String> {
     let doc: ConfigFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    if doc.config_version != cfg::CONFIG_VERSION {
-        return Err(format!("file is config version {}, this app reads {}", doc.config_version, cfg::CONFIG_VERSION));
+    let mut values = doc.values;
+    match doc.config_version {
+        cfg::CONFIG_VERSION => {}
+        // Exported before the detection settings: those get their defaults.
+        2 => {
+            for f in cfg::fields().iter().filter(|f| f.group == "Detection") {
+                values.entry(f.key.to_string()).or_insert(f.default);
+            }
+        }
+        v => return Err(format!("file is config version {v}, this app reads 2 and {}", cfg::CONFIG_VERSION)),
     }
-    Values::from_map(&doc.values)
+    Values::from_map(&values)
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -567,8 +575,17 @@ mod tests {
     fn json_round_trip_and_rejections() {
         let v = cfg::defaults().with("radio_sf", 10);
         assert_eq!(import_json(&export_json(&v)).unwrap(), v);
-        let wrong = export_json(&v).replace("\"config_version\": 2", "\"config_version\": 3");
+        let wrong = export_json(&v).replace("\"config_version\": 3", "\"config_version\": 9");
         assert!(import_json(&wrong).unwrap_err().contains("version"));
+        // A version 2 export (no detection settings) still imports, with
+        // the detection settings at their defaults.
+        let mut old: serde_json::Value = serde_json::from_str(&export_json(&v)).unwrap();
+        old["config_version"] = 2.into();
+        old["values"].as_object_mut().unwrap().retain(|k, _| !k.starts_with("det_"));
+        assert_eq!(import_json(&old.to_string()).unwrap(), v);
+        // ... but a version 3 file still needs every setting.
+        old["config_version"] = 3.into();
+        assert!(import_json(&old.to_string()).unwrap_err().contains("missing"));
         let unknown = export_json(&v).replace("\"radio_sf\"", "\"radio_spreading\"");
         assert!(import_json(&unknown).is_err());
     }

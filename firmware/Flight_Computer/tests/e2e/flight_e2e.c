@@ -769,7 +769,11 @@ static void check_gps(void) {
  * a 1.8 km coast, back to the pad at 10 s. Altitudes from kBaro by the
  * ISA formula in double precision here, not the detector's. */
 static double isa_m(int32_t p, int32_t p0) {
-    return 44330.77 * (1.0 - pow((double)p / p0, 0.190263));
+    /* height above where it was p0: the difference of the two ISA pressure
+     * altitudes (not p0 taken as sea level) */
+    double h = 44330.77 * (1.0 - pow(p / 101325.0, 0.190263));
+    double h0 = 44330.77 * (1.0 - pow(p0 / 101325.0, 0.190263));
+    return h - h0;
 }
 
 static void check_flight_events(void) {
