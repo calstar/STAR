@@ -97,8 +97,13 @@ store = DesignStore(
     # sign-in, where every caller is ``local``). scripts/demo.sh writes the
     # file itself. It is edited like any other stand: by its owner and its
     # share list.
+    # And the STAR set beside it, as in EngineDesign and star-openrocket:
+    # admins choose the team's stands, anyone may ask to edit one, nothing is
+    # hidden (``private`` off).
     featured=True,
     main_admin_only=False,
+    curated=True,
+    private=False,
     is_admin=lambda request: admins.is_admin(request, userdata.store),
 )
 

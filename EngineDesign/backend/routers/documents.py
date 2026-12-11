@@ -21,6 +21,7 @@ import os
 
 from pydantic import BaseModel
 
+from stardesign import admins
 from stardesign.documents import (  # noqa: F401  (re-exported for callers)
     CopyPayload,
     DesignStore,
@@ -68,6 +69,16 @@ store = DesignStore(
     # is being actively autosaved. The on-close /flush ignores this.
     micro_interval=int(os.environ.get("ENGINE_MICRO_INTERVAL", "300")),
     empty_payload=lambda: {"config": {}, "ui": {}},
+    # The team's designs (lib/stardesign README, "Open to all, and the main
+    # design"): admins choose a STAR set and a main design that head everyone's
+    # list; anyone may ask to edit a design and its creator or an admin approves.
+    # Not private: every design stays open and copyable by everyone, the rest of
+    # the team's work under Everyone in the Change dialog.
+    featured=True,
+    main_admin_only=False,
+    curated=True,
+    private=False,
+    is_admin=lambda request: admins.is_admin(request, userdata.store),
 )
 
 router = make_router(store, prefix="/api/engine/documents")

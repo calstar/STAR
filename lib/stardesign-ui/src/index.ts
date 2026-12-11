@@ -15,6 +15,8 @@ export {
   requestCheckoutNotifications,
 } from './CheckoutControl';
 export { useCheckout } from './useCheckout';
+export { useTeamDesigns } from './useTeamDesigns';
+export type { TeamDesigns } from './useTeamDesigns';
 export { ReadOnlyProvider, useReadOnly, useDisabled } from './readOnly';
 export { btn, primaryBtn, dangerBtn, warningBtn, successBtn, ghostBtn, relativeTime } from './theme';
 export { getStoredTheme, getInitialTheme, applyTheme } from './colorScheme';
