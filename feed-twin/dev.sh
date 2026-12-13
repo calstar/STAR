@@ -52,6 +52,10 @@ dev_preflight() {
   fi
 }
 
+# Dev has no sign-in: every request is `local`, and only an admin may delete
+# an artifact nobody is recorded as having added (the shipped ones).
+export STAR_ADMINS="${STAR_ADMINS:-local}"
+
 # --reload-dir for the physics core too: it is pip-installed from
 # ../lib/feedtwin, so uvicorn does not watch it by default.
 dev_pane backend  ".venv/bin/python3 -m uvicorn backend.main:app --reload --reload-dir . --reload-dir ../lib/feedtwin --port $API_PORT"

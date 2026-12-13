@@ -169,6 +169,12 @@ very bugs they were written for.
   **never the vents**: the cart's vent lines stay plugged into the rocket until launch
   (`roles.vent_branches`), so rocket only a tank still vents through the cart's vent
   valve. It is a build-time choice, so changing it opens a new stand.
+- **The stand's air is the engine's; the gauge zero is not.** `Session.ambient` is
+  the physical ambient (vent ends, open vessels, the unlit chamber): the ambient the
+  engine states when `Setup.engine_ambient` is on (the default; the team, 2026-12-02),
+  else the standard atmosphere. `gauge.ATMOSPHERE` is only the gauge zero for drawn and
+  wire values. New physics reads `self.ambient`, never the constant. `burn_setup` pins
+  the field off.
 - **Adiabatic is an assumption, not a fact.** Line walls (`feedtwin.comps.wall`) model
   the heat a tube and its fittings give the gas during a flow, which is worth ~50 psi
   of tank pressure late in a nitrogen burn. **On by default** in the library `Setup`,

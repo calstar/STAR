@@ -87,6 +87,8 @@ Two things kept the gauge convention, and neither is a display question:
   against `psig()` traces off the wire; a note at its head says to add 14.696.
 * **Not decided here:** the site-ambient question in ADR 0004's Consequences. The
   psig hover uses the standard atmosphere, as the DAQ does.
+  (2026-12-02: the stand's physical ambient now follows the engine, ADR 0004;
+  the psig hover and the wire are unchanged.)
 
 ## Alternatives considered
 

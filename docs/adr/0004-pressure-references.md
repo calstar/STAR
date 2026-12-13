@@ -71,3 +71,8 @@ the same drawn number meaning two things a few lines apart:
   627 m), feedtwin's trip against the standard atmosphere, a ~1 psi difference. The
   DAQ's gauge zero is standard; the wall feels the site. Pick one when a vessel's limit
   is close enough for a psi to matter.
+* **Decided 2026-12-02 (the team): the stand's air is the engine's.** The physical
+  ambient -- vent ends, open vessels, the unlit chamber -- is the ambient the engine
+  states (`Setup.engine_ambient`, `Session.ambient`). The gauge zero stays the
+  standard atmosphere. The MAWP question above is still open: the trip compares
+  against the drawn limit converted at the standard atmosphere.

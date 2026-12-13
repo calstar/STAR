@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping
 
 from feedtwin.session.core import PAD_HOLD_S, Sample, Session, Setup
-from feedtwin.session.gauge import ATMOSPHERE, PSI, from_psig, psia, psig, say
+from feedtwin.session.gauge import PSI, from_psig, psia, psig, say
 from feedtwin.session.model import Model
 from feedtwin.session.network_trace import NetworkTrace
 from feedtwin.session.hookup import Hookup
@@ -58,6 +58,8 @@ def burn_setup(**changes: Any) -> Setup:
         # benchmark (docs/PHYSICS-BENCHMARK.md 2.x) is the scheme it was stated
         # at. A study case asks for line walls itself.
         "line_walls": False,
+        # The stand in its engine's air (2026-12-02): the same again.
+        "engine_ambient": False,
         # The ullage against its dry wall only (2026-10-06): on in the library
         # and the cockpit, off here for the same reason as line walls.
         "ullage_wall_by_level": False,
@@ -374,13 +376,13 @@ def reachable_lockup(session: Session, lockup: float) -> tuple[float, str]:
                 "the tanks were primed at the bottle."
             )
             lockup = bottle.pressure
-    if lockup < ATMOSPHERE:
+    if lockup < session.ambient:
         note = (
             f"The regulator locks up at {say(lockup, 1)}, under atmosphere: it is "
             f"shut at these knobs, and the tanks were primed at "
-            f"{say(ATMOSPHERE, 1)}. Turn the dome up to press them."
+            f"{say(session.ambient, 1)}. Turn the dome up to press them."
         )
-        lockup = ATMOSPHERE
+        lockup = session.ambient
     return lockup, note
 
 

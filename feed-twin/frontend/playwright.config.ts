@@ -71,6 +71,8 @@ export default defineConfig({
       cwd: appRoot,
       url: `${API}/api/health`,
       env: {
+        // No sign-in here: every request is `local`, who may then delete shipped artifacts.
+        STAR_ADMINS: 'local',
         FEEDTWIN_LIBRARY,
         USERDATA_DIR,
         ENGINE_DESIGN_URL: NOWHERE,

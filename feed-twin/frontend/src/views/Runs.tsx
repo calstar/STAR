@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  deleteRun,
   diffRuns,
   explainCancel,
   explainRuns,
@@ -231,6 +232,18 @@ export function Runs() {
   const toggle = (r: RunSummary) =>
     setPicked((p) => (p.includes(key(r)) ? p.filter((k) => k !== key(r)) : [...p, key(r)].slice(-2)));
 
+  // The viewer is not known here: every row offers it and the server answers 403 for a run that is not theirs.
+  const remove = (r: RunSummary) => {
+    if (!window.confirm(`Delete run ${r.id}? Its run record is deleted for good and cannot be recovered.`)) return;
+    deleteRun(r.id, r.owner)
+      .then(() => {
+        setRuns((l) => l.filter((x) => key(x) !== key(r)));
+        setPicked((p) => p.filter((k) => k !== key(r)));
+        setError('');
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  };
+
   const shown = chosen.map((r) => records[key(r)]).filter((r): r is RunRecord => !!r);
   const unlit = runs.filter((r) => !lit(r)).length;
   const listed = showUnlit ? runs : runs.filter((r) => lit(r) || picked.includes(key(r)));
@@ -321,6 +334,7 @@ export function Runs() {
                 </th>
               </>
             )}
+            <th className="w-6" />
           </tr>
         </thead>
         <tbody>
@@ -403,12 +417,25 @@ export function Runs() {
                     </td>
                   </>
                 )}
+                <td className="text-right">
+                  <button
+                    className="px-1 text-gray-600 hover:text-[var(--bad)]"
+                    aria-label={`Delete run ${r.id}`}
+                    title="Delete this run record"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      remove(r);
+                    }}
+                  >
+                    ×
+                  </button>
+                </td>
               </tr>
             );
           })}
           {listed.length === 0 && (
             <tr>
-              <td colSpan={COLUMNS.length + 8} className="py-6 text-center text-gray-500">
+              <td colSpan={COLUMNS.length + 9} className="py-6 text-center text-gray-500">
                 {runs.length ? 'No burns that lit. ' : 'No runs yet. '}A burn is recorded here when it ends.
               </td>
             </tr>

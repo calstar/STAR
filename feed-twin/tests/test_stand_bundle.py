@@ -205,6 +205,19 @@ def test_a_bundle_edited_by_hand_is_refused() -> None:
     assert "changed after it was exported" in response.json()["detail"]
 
 
+@pytest.mark.parametrize("text", ["[]", "null", '{"foo": 1}'])
+def test_a_bundle_whose_drawing_is_not_a_pid_is_refused(text: str) -> None:
+    stand, _ = _stand()
+    out = _export(stand)
+    out["drawing"] = {
+        **out["drawing"],
+        "text": text,
+        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+    }
+    response = client.post("/api/twin/bundle/import", json=out)
+    assert response.status_code == 422, response.text
+
+
 def test_a_newer_bundle_or_another_file_is_refused() -> None:
     stand, _ = _stand()
     out = _export(stand)

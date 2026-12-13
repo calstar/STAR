@@ -6,6 +6,29 @@ and which test or benchmark holds it. Format: newest first. A change that moves 
 result names it under **Changed results**; a reader comparing two runs should
 be able to find why they differ.
 
+## Unreleased — 2026-12-02: the stand sits in its engine's air
+
+### Changed results
+- **The stand's ambient is the engine's** (`Setup.engine_ambient`, on by default;
+  the team, 2026-12-02). An engine states the ambient it was sampled at (a card's
+  site, Layer X's elevation). Every vent end, open vessel and the unlit chamber now
+  sit there; before, one constant was both the gauge zero and the stand's air, and a
+  card at 94.07 kPa idled its chamber at 13.64 psia beside tanks vented to 14.70.
+  Moved, on the sample LE4 stand: an empty or vented vessel reads -1.05 psig (13.64
+  psia) where it read 0.00. Not moved: a T-0 burn (tanks primed at lockup, the
+  chamber already the card's): 3.834 s, 23,591.9 N s, 6152.9 N mean before and after.
+  Off, or with an engine that states no ambient (the simplified engine, a card at
+  sea level), nothing moves: `test_the_engines_air_changes_nothing_it_has_nothing_to_say_about`.
+  `burn_setup` pins it off, so the benchmark study is the scheme it was stated at.
+- The gauge zero is not the stand's air: `gauge.ATMOSPHERE`, every drawn and wire
+  conversion, burst over the safety factor and a relief set against MAWP stay on the
+  standard atmosphere, as the DAQ's zero is (ADR 0004).
+
+### Changed
+- `Session.ambient` carries the stand's air to `TankSim`, `BottleSim`, the lockup
+  floor (`burn.py`) and the watcher's open-path and air checks; the module constant
+  `core.AMBIENT` no longer does physics. A refactor first, bit for bit, then the switch.
+
 ## Unreleased — 2026-11-02: component numerics (review round 2)
 
 ### Changed results

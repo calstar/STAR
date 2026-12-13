@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import threading
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 import os
@@ -95,6 +96,9 @@ class Library:
         self.blobs = self.root / "blobs"
         self.manifest_path = self.root / "manifest.json"
         self.blobs.mkdir(parents=True, exist_ok=True)
+        # Held across each read-modify-write of the manifest, hidden and removed
+        # files; reentrant because add() calls the others.
+        self._lock = threading.RLock()
 
     # ----------------------------------------------------------- the manifest
 
@@ -178,34 +182,35 @@ class Library:
         imported with, and re-importing it -- the obvious thing to try -- was
         precisely the operation that did nothing.
         """
-        digest = hashlib.sha256(data).hexdigest()
-        artifact_id = digest[:12]
+        with self._lock:
+            digest = hashlib.sha256(data).hexdigest()
+            artifact_id = digest[:12]
 
-        existing = next((a for a in self._read() if a.id == artifact_id), None)
-        if existing is not None:
-            if summary is not None and summary != existing.summary:
-                existing = self._resummarise(existing, summary)
-            # Imported again, a hidden artifact is back in the lists.
-            self._keep_hidden(self.hidden() - {artifact_id})
-            return existing, True
+            existing = next((a for a in self._read() if a.id == artifact_id), None)
+            if existing is not None:
+                if summary is not None and summary != existing.summary:
+                    existing = self._resummarise(existing, summary)
+                # Imported again, a hidden artifact is back in the lists.
+                self._keep_hidden(self.hidden() - {artifact_id})
+                return existing, True
 
-        filename = f"{artifact_id}{suffix}"
-        (self.blobs / filename).write_bytes(data)
+            filename = f"{artifact_id}{suffix}"
+            (self.blobs / filename).write_bytes(data)
 
-        artifact = Artifact(
-            id=artifact_id,
-            kind=kind,
-            name=name,
-            sha256=digest,
-            size=len(data),
-            imported_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            source=source,
-            filename=filename,
-            notes=notes,
-            summary=summary or {},
-        )
-        self._write([*self._read(), artifact])
-        return artifact, False
+            artifact = Artifact(
+                id=artifact_id,
+                kind=kind,
+                name=name,
+                sha256=digest,
+                size=len(data),
+                imported_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                source=source,
+                filename=filename,
+                notes=notes,
+                summary=summary or {},
+            )
+            self._write([*self._read(), artifact])
+            return artifact, False
 
     def _resummarise(self, artifact: Artifact, summary: dict[str, object]) -> Artifact:
         """Replace one artifact's summary in place, keeping its id and bytes.
@@ -214,9 +219,10 @@ class Library:
         the artifact really was imported when it says it was, and the summary
         being re-derived is not a new import.
         """
-        updated = replace(artifact, summary=summary)
-        self._write([updated if a.id == artifact.id else a for a in self._read()])
-        return updated
+        with self._lock:
+            updated = replace(artifact, summary=summary)
+            self._write([updated if a.id == artifact.id else a for a in self._read()])
+            return updated
 
     # ------------------------------------------------------------ attachments
     #
@@ -316,16 +322,18 @@ class Library:
 
     def forget(self, *marks: str) -> None:
         """Record ``marks`` as removed on purpose: seeding leaves them out."""
-        wanted = {m for m in marks if m}
-        known = self.forgotten()
-        if not wanted <= known:
-            self._keep_forgotten(known | wanted)
+        with self._lock:
+            wanted = {m for m in marks if m}
+            known = self.forgotten()
+            if not wanted <= known:
+                self._keep_forgotten(known | wanted)
 
     def unforget(self, *marks: str) -> None:
         """Lift the marks, so seeding puts those back."""
-        known = self.forgotten()
-        if known & set(marks):
-            self._keep_forgotten(known - set(marks))
+        with self._lock:
+            known = self.forgotten()
+            if known & set(marks):
+                self._keep_forgotten(known - set(marks))
 
     # ---------------------------------------------------------------- hidden
     #
@@ -356,22 +364,24 @@ class Library:
 
     def hide(self, artifact_id: str) -> None:
         """Take an artifact out of the lists, keeping its bytes."""
-        self.get(artifact_id)
-        self._keep_hidden(self.hidden() | {artifact_id})
+        with self._lock:
+            self.get(artifact_id)
+            self._keep_hidden(self.hidden() | {artifact_id})
 
     def remove(self, artifact_id: str) -> None:
-        self._keep_hidden(self.hidden() - {artifact_id})
-        artifacts = self._read()
-        kept = [a for a in artifacts if a.id != artifact_id]
-        if len(kept) == len(artifacts):
-            raise LibraryError(f"no artifact {artifact_id!r} to remove")
-        gone = next(a for a in artifacts if a.id == artifact_id)
-        self._write(kept)
-        blob = self.blobs / gone.filename
-        if blob.exists():
-            blob.unlink()
-        for attached in self.blobs.glob(f"{artifact_id}.*.json"):
-            attached.unlink()
+        with self._lock:
+            self._keep_hidden(self.hidden() - {artifact_id})
+            artifacts = self._read()
+            kept = [a for a in artifacts if a.id != artifact_id]
+            if len(kept) == len(artifacts):
+                raise LibraryError(f"no artifact {artifact_id!r} to remove")
+            gone = next(a for a in artifacts if a.id == artifact_id)
+            self._write(kept)
+            blob = self.blobs / gone.filename
+            if blob.exists():
+                blob.unlink()
+            for attached in self.blobs.glob(f"{artifact_id}.*.json"):
+                attached.unlink()
 
     def clear(self) -> None:
         """Empty the store. For tests; there is no route that calls this."""

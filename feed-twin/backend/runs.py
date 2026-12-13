@@ -116,7 +116,7 @@ class RunStore:
         record = {**record, "id": run_id, "owner": user}
         path = self.folder(user) / f"{run_id}.json"
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(record, indent=1, default=_jsonable))
+        tmp.write_text(json.dumps(_finite(record), indent=1, default=_jsonable))
         tmp.replace(path)
         self._summarise(path, record)
         return record
@@ -128,7 +128,7 @@ class RunStore:
         side = path.with_name(f"{path.stem}{SUMMARY_SUFFIX}")
         tmp = side.with_suffix(".tmp")
         try:
-            tmp.write_text(json.dumps(out, default=_jsonable))
+            tmp.write_text(json.dumps(_finite(out), default=_jsonable))
             tmp.replace(side)
         except OSError:
             pass  # the list reads the record instead
@@ -245,6 +245,18 @@ def summary(record: Mapping[str, Any]) -> dict[str, Any]:
         "mass_error_ppm": solver.get("unexplained_ppm", solver.get("mass_error_ppm")),
         "code": record.get("code"),
     }
+
+
+def _finite(value: Any) -> Any:
+    """``None`` for NaN/inf, all the way down: json.dumps writes them as bare
+    ``NaN``/``Infinity`` (invalid JSON) and never offers a float to ``default``."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Mapping):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(v) for v in value]
+    return value
 
 
 def _jsonable(value: Any) -> Any:
