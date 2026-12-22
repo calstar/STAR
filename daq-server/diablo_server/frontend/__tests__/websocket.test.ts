@@ -156,9 +156,6 @@ describe('WebSocketClient', () => {
   });
 
   it('should carry a valvePlan on a state_transition', async () => {
-    // Retiming the mains, or holding one side shut, rides on the same transition as the duration.
-    // The sequencer decides whether a state may accept one at all (never the burn) — this only
-    // checks the field survives the client.
     const client = new WebSocketClient(['ws://test:8081']);
     client.connect();
     await vi.waitFor(() => {
@@ -185,8 +182,6 @@ describe('WebSocketClient', () => {
   });
 
   it('should omit valvePlan entirely when nothing differs from the config', async () => {
-    // The opt-in half: the backend only appends ":VALVES=..." when the field is present, so an
-    // untouched valve card has to leave it absent and the frame stays what it always was.
     const client = new WebSocketClient(['ws://test:8081']);
     client.connect();
     await vi.waitFor(() => {

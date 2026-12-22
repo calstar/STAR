@@ -180,27 +180,15 @@ bool SequencerService::transitionTo(const std::string& state_name) {
 
 bool SequencerService::transitionTo(const std::string& state_name, uint32_t requested_hold_ms,
                                     std::string* refusal_reason) {
-    // Resolve on the worker, not here. fromName() reads the config-declared state table, which
-    // the worker owns — resolving on the caller's thread would read it from an arbitrary thread.
-    // enqueueAndWait blocks until the lambda has run, so refusal_reason stays alive throughout.
-    return enqueueAndWait([this, state_name, requested_hold_ms, refusal_reason]() {
-        State to = StateMachine::fromName(state_name);
-        if (to == State::UNKNOWN) {
-            std::cerr << "[SequencerService] Unknown state: " << state_name << std::endl;
-            if (refusal_reason)
-                *refusal_reason = "unknown state";
-            return false;
-        }
-        return doTransitionTo(to, requested_hold_ms, refusal_reason);
-    });
+    return transitionTo(state_name, requested_hold_ms, ValvePlan{}, refusal_reason);
 }
 
 bool SequencerService::transitionTo(const std::string& state_name, uint32_t requested_hold_ms,
                                     const ValvePlan& plan, std::string* refusal_reason) {
-    // The plan is captured BY VALUE and the pointer handed on points at that copy. enqueueAndWait
-    // blocks until the worker has run the lambda, so the copy outlives every use of the pointer —
-    // and a copy rather than a reference because a caller is free to let its own plan die the
-    // moment this returns.
+    // Resolve on the worker, not here. fromName() reads the config-declared state table, which
+    // the worker owns — resolving on the caller's thread would read it from an arbitrary thread.
+    // enqueueAndWait blocks until the lambda has run, so refusal_reason and the captured copy of
+    // the plan stay alive throughout.
     return enqueueAndWait([this, state_name, requested_hold_ms, plan, refusal_reason]() {
         State to = StateMachine::fromName(state_name);
         if (to == State::UNKNOWN) {
@@ -225,18 +213,11 @@ bool SequencerService::transitionTo(State to, uint32_t requested_hold_ms,
     });
 }
 
-/**
- * How long the state is held so that the REFERENCE VALVE is open for the requested duration.
- *
- * A pure function of the three numbers, called from the validation below and again when the hold
- * is armed, because those two must agree: the validation refuses a plan whose valves open after
- * the window ends, and a different arithmetic in the arming would refuse against one window and
- * then run another.
- */
+/** How long to hold the state so the reference valve is open for the requested duration. Shared
+ *  by the plan validation and the hold arming, which must agree. */
 static uint32_t holdWindowMs(uint32_t requested_ms, uint32_t open_delay_ms,
                              uint32_t close_delay_ms) {
-    const int64_t want = static_cast<int64_t>(requested_ms) +
-                         static_cast<int64_t>(open_delay_ms) -
+    const int64_t want = static_cast<int64_t>(requested_ms) + static_cast<int64_t>(open_delay_ms) -
                          static_cast<int64_t>(close_delay_ms);
     // Clamp rather than wrap: unsigned underflow here would become a ~49-day hold, valves open.
     return want > 0 ? static_cast<uint32_t>(want) : 1;
@@ -245,33 +226,25 @@ static uint32_t holdWindowMs(uint32_t requested_ms, uint32_t open_delay_ms,
 SequencerService::HoldReference SequencerService::holdReferenceFor(State to, const HoldRule& rule,
                                                                    const ValvePlan* plan) const {
     const std::string state_name = StateMachine::name(to);
-    const std::string ret_name = rule.return_state != State::UNKNOWN
-                                     ? StateMachine::name(rule.return_state)
-                                     : std::string();
+    const std::string ret_name =
+        rule.return_state != State::UNKNOWN ? StateMachine::name(rule.return_state) : std::string();
 
-    // What a valve's entry delay actually is on this run: the plan's if it names it, the CSV's
-    // otherwise. Only the ENTRY side can be retimed — the close happens in the return state, which
-    // no plan describes, so its stagger always comes from the CSV.
+    // Only the entry delay can be retimed: the close happens in the return state, which no plan
+    // describes.
+    auto to_ms = [](double s) {
+        return static_cast<uint32_t>(s * 1000.0 + 0.5);
+    };
     auto open_ms = [&](const std::string& role) -> uint32_t {
-        if (plan) {
-            const auto ov = plan->find(role);
-            if (ov != plan->end())
-                return ov->second.hold_shut ? 0u : ov->second.delay_ms;
-        }
-        return static_cast<uint32_t>(actuator_commander_.delayForRole(state_name, role) * 1000.0 +
-                                     0.5);
+        if (const ValveOverride* ov = findOverride(plan, role))
+            return ov->hold_shut ? 0u : ov->delay_ms;
+        return to_ms(actuator_commander_.delayForRole(state_name, role));
     };
     auto close_ms = [&](const std::string& role) -> uint32_t {
-        if (ret_name.empty())
-            return 0u;
-        return static_cast<uint32_t>(actuator_commander_.delayForRole(ret_name, role) * 1000.0 +
-                                     0.5);
+        return ret_name.empty() ? 0u : to_ms(actuator_commander_.delayForRole(ret_name, role));
     };
     auto held_shut = [&](const std::string& role) {
-        if (!plan)
-            return false;
-        const auto ov = plan->find(role);
-        return ov != plan->end() && ov->second.hold_shut;
+        const ValveOverride* ov = findOverride(plan, role);
+        return ov && ov->hold_shut;
     };
 
     HoldReference ref;
@@ -284,10 +257,7 @@ SequencerService::HoldReference SequencerService::holdReferenceFor(State to, con
     if (rule.gate_actuator.empty())
         return ref;  // no gate configured: the window is the STATE's, as it always was
 
-    // The gate is held shut. Measure on the first valve that does open instead, so the requested
-    // duration still means "how long the thing being characterized was open". Ties break on the
-    // name only to make the choice deterministic — it is logged, and two valves opening together
-    // give the same window either way.
+    // The gate is held shut: measure on the earliest valve that does open (ties: first by name).
     for (const auto& [role, pos] : actuator_commander_.positionsForState(state_name)) {
         if (pos != 1 || held_shut(role))
             continue;
@@ -345,15 +315,11 @@ bool SequencerService::doTransitionTo(State to, uint32_t requested_hold_ms,
         }
     }
 
-    // Validate a per-run valve plan on the same terms, in the same place, and for the same reason
-    // as the hold above: before the abort broadcast, before the overrides are cleared, before the
-    // resend loop stops, before a single valve moves. A refused plan leaves the rig exactly where
-    // it was — never a transition that then runs some other valve timing than the one asked for.
+    // Validate a valve plan here, like the hold above, so a refusal leaves the rig where it was.
     if (plan && !plan->empty()) {
         std::string why;
         if (!has_rule || !rule.gui_settable) {
-            // The same gate the client-settable duration passes. The burn state is never
-            // gui_settable, so no frame can retime the valves of a burn.
+            // Same gate as the client-settable duration; the burn is never gui_settable.
             why = "valve plan not permitted for this state";
         } else {
             const std::string to_name = StateMachine::name(to);
@@ -369,9 +335,7 @@ bool SequencerService::doTransitionTo(State to, uint32_t requested_hold_ms,
                     break;
                 }
                 if (it->second != 1) {
-                    // A plan may only ever move a valve towards shut. Retiming a CLOSE would hold
-                    // a valve OPEN inside a state whose column shuts it — a flow path the config
-                    // does not have, invented by a client.
+                    // Retiming a CLOSE would hold a valve open in a state that shuts it.
                     why = "\"" + role + "\" is not opened by " + to_name +
                           " — a plan can only retime or hold shut a valve the state opens";
                     break;
@@ -382,14 +346,11 @@ bool SequencerService::doTransitionTo(State to, uint32_t requested_hold_ms,
             if (why.empty() && opening == 0)
                 why = "the plan holds every valve shut — nothing would flow";
             if (why.empty()) {
-                // A valve asked to open at or after the end of the window never opens at all: the
-                // expiry transition bumps the schedule generation and its pending stage is
-                // abandoned. Nothing is stranded, but the operator would weigh a catch believing
-                // both sides flowed, so it is refused rather than logged.
+                // A delay at or past the window's end never fires: the expiry abandons the stage.
                 const HoldReference ref = holdReferenceFor(to, rule, plan);
-                const uint32_t hold = holdWindowMs(
-                    requested_hold_ms != 0 ? requested_hold_ms : rule.default_ms,
-                    ref.open_delay_ms, ref.close_delay_ms);
+                const uint32_t hold =
+                    holdWindowMs(requested_hold_ms != 0 ? requested_hold_ms : rule.default_ms,
+                                 ref.open_delay_ms, ref.close_delay_ms);
                 for (const auto& [role, ov] : *plan) {
                     if (ov.hold_shut || ov.delay_ms < hold)
                         continue;
@@ -574,10 +535,7 @@ bool SequencerService::doTransitionTo(State to, uint32_t requested_hold_ms,
         // The requested duration is what the REFERENCE valve should be open for, so the state is
         // held for that valve's stagger plus the duration. Without this, a 1 s request on a state
         // whose main opens 1 s late would close everything exactly as the main opened — zero flow.
-        //
-        // The reference is the configured gate, unless this run's plan retimed it or held it shut
-        // (see holdReferenceFor). Resolved here rather than read from the rule because a plan is a
-        // property of this entry, not of the config the rule was built from.
+        // The reference is the configured gate unless this run's plan retimed or shut it.
         const uint32_t requested = requested_hold_ms != 0 ? requested_hold_ms : rule.default_ms;
         const HoldReference ref = holdReferenceFor(to, rule, plan);
         // Both staggers. The entry delay pushes the valve's opening later, so the state must be
@@ -592,8 +550,8 @@ bool SequencerService::doTransitionTo(State to, uint32_t requested_hold_ms,
             std::cout << "[SequencerService] Valve plan on " << StateMachine::name(to)
                       << ": window measured on \""
                       << (ref.role.empty() ? std::string("(the state)") : ref.role) << "\" (+"
-                      << ref.open_delay_ms << " ms / -" << ref.close_delay_ms
-                      << " ms), holding " << hold_ms << " ms" << std::endl;
+                      << ref.open_delay_ms << " ms / -" << ref.close_delay_ms << " ms), holding "
+                      << hold_ms << " ms" << std::endl;
         const State return_state = rule.return_state;
         // The controller is told a burn started only when it owns the valves. When the sequencer
         // owns them there is no notifier at all rather than a suppressed one — nothing to forget
