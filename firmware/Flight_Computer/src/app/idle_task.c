@@ -111,7 +111,7 @@ static idle_command_t poll_command(void* ctx) {
     if (osMessageQueueGet(commands, &c, NULL, 0) != osOK) {
         return IDLE_CMD_NONE;
     }
-    return c == MODE_CMD_ARM ? IDLE_CMD_ARM : IDLE_CMD_DISARM;
+    return c == MODE_CMD_ARM ? IDLE_CMD_ARM : IDLE_CMD_ABORT;
 }
 
 /* Checked by board_sleep with the scheduler suspended. */
@@ -126,26 +126,21 @@ static void idle_task(void* argument) {
     (void)board_sleep_init();
     config.heartbeat_interval_ms = board_config_get().hb_idle_ms;
     (void)idle_init(&idle, &config, &port, NULL);
-    bool came_from_boot = true;
     for (;;) {
         if (!want_active) {
             (void)osThreadFlagsWait(EV_MODE, osFlagsWaitAny, osWaitForever);
             continue;
         }
-        /* From self-test: a heartbeat at once. Back from ARMED (an Un-arm):
-         * after the ground's second Un-arm frame, or it is not heard. */
-        fc_config_t cfg = board_config_get();
-        (void)idle_enter_quiet(&idle, osKernelGetTickCount(),
-                               came_from_boot ? 0U
-                                              : fc_config_unarm_quiet_ms(&cfg));
-        came_from_boot = false;
+        /* A heartbeat at once: from self-test, and after an Abort, which acts
+         * on the pair's second frame, so the ground is listening again. */
+        (void)idle_enter(&idle, osKernelGetTickCount());
         while (want_active) {
             bool pending = radio_task_arm_pending();
             bringup_leds_note_awake(!pending);
             bringup_leds_refresh();
             idle_result_t r = idle_on_wake(&idle, osKernelGetTickCount());
             if (r.event == IDLE_EVENT_ARM_REQUESTED) {
-                app_set_state(flight_state_next(FLIGHT_IDLE, FLIGHT_EV_ARM));
+                app_event(FLIGHT_EV_ARM);
                 break;
             }
             if (radio_task_arm_pending()) {

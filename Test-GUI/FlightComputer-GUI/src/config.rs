@@ -10,21 +10,21 @@
 //! re-checks every field and refuses (BAD_VALUE, detail = field id) anything
 //! outside these sets: the app's check is a convenience, not the guard.
 //!
-//! Defaults are what the firmware does today with its compile-time constants
-//! (chips/dev_ism330dhcx.c, app/sensors_core.h, app/gnss_core.h). The radio
-//! defaults are placeholders: nothing has picked them yet (Flight_Computer
-//! README, "Decisions for the lead").
+//! Defaults are the firmware's (app/fc_config.c fc_config_defaults);
+//! tests/usb_frame.rs compiles that file and compares every field.
 
 use std::collections::BTreeMap;
 use std::ops::{Index, IndexMut};
 
 use crate::emmc::crc32; // IEEE CRC-32, the one the eMMC log uses (emmc_log_crc32)
 
-pub const CONFIG_VERSION: u8 = 3;
-/// Version 2 (43 B) ends at `role`; it is still read, with the detection
-/// fields at their defaults (older boards and older flight logs).
-pub const V2_SIZE: usize = 43;
-const V2_N: usize = 19;
+pub const CONFIG_VERSION: u8 = 4;
+/// Versions 2 and 3 (older boards, flight logs and settings files) are still
+/// read. Both had a role byte after these fields, which is skipped; version 2
+/// ended there, so its detection fields take their defaults.
+const BEFORE_ROLE: usize = 18;
+const V3_SIZE: usize = 56;
+const V2_SIZE: usize = 43;
 const HEADER: usize = 4; // u8 version, u8 reserved, u16 size (whole blob incl. CRC)
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,7 +134,7 @@ impl Field {
     }
 }
 
-pub const N: usize = 27;
+pub const N: usize = 26;
 
 pub fn fields() -> &'static [Field; N] {
     &FIELDS
@@ -184,8 +184,8 @@ static FIELDS: [Field; N] = [
         .help("How often the board radios its status while idle on the pad."),
     Field::new(10, "hb_flight_ms", "Radio", "Telemetry interval (armed / in flight)", Ty::U16, 200, "ms")
         .limits(50, 60_000)
-        .source("firmware src/app/fc_config.c: >= 50 ms, and the 51-byte telemetry frame on air for at most 80 % of it, so an armed rocket still hears an Un-arm")
-        .help("How often the armed board radios its latest sensor readings: 200 ms is 5 Hz (an SF9 frame is 82 ms on air, so the radio is busy 41 % of the time and listens for Un-arm the rest). The time on air, how busy the radio is and the battery it costs show below."),
+        .source("firmware src/app/fc_config.c: >= 50 ms, and the 51-byte telemetry frame on air for at most 80 % of it, so an armed rocket still hears an Abort")
+        .help("How often the armed board radios its latest sensor readings: 200 ms is 5 Hz (an SF9 frame is 82 ms on air, so the radio is busy 41 % of the time and listens for Abort the rest). The time on air, how busy the radio is and the battery it costs show below."),
     // ---- GNSS (MAX-M10S)
     Field::new(11, "gnss_rate_ms", "GNSS", "Navigation rate", Ty::U16, 100, "ms")
         .choices(&[100, 125, 200, 250, 500, 1000])
@@ -236,25 +236,19 @@ static FIELDS: [Field; N] = [
         .labels(&[(256, "256 (0.6 ms)"), (512, "512 (1.2 ms)"), (1024, "1024 (2.3 ms)"), (2048, "2048 (4.5 ms)"), (4096, "4096 (9.0 ms)")])
         .source("TE MS5611-01BA03 datasheet p.3 (max conversion time per OSR)")
         .help("Barometer oversampling. Higher is less noise but slower. Pressure comes once per conversion (the temperature it needs is re-read every tenth): ~100 Hz at 4096."),
-    // ---- what this board is
-    Field::new(19, "role", "Board", "Role", Ty::U8, 0, "")
-        .choices(&[0, 1])
-        .labels(&[(0, "Transmitter (flight computer)"), (1, "Receiver (ground station)")])
-        .source("firmware src/app/fc_config.h FC_ROLE_*: read at boot")
-        .help("What this board runs. Save, then reboot the board for a change to take effect."),
-    // ---- launch / apogee / landing detection (recorded only)
+    // ---- launch / apogee / landing detection (launch moves the board to LAUNCHED; the rest is recorded only)
     Field::new(20, "det_launch_mg", "Detection", "Launch: acceleration", Ty::U16, 2500, "mg")
         .limits(1200, 15_999)
-        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it; above the pad's 1 g, and below the IMU's accel range (checked with it)")
-        .help("Launch is logged when the total acceleration stays at or above this for the time below. Pick it below the motor's liftoff acceleration and above anything the rocket sees on the pad."),
+        .source("firmware src/app/flight_detect.h; above the pad's 1 g, and below the IMU's accel range (checked with it)")
+        .help("Launch is detected (the board goes to LAUNCHED and ignores Abort) when the total acceleration stays at or above this for the time below. Pick it below the motor's liftoff acceleration and above anything the rocket sees on the pad."),
     Field::new(21, "det_launch_ms", "Detection", "Launch: for at least", Ty::U16, 100, "ms")
         .limits(10, 2000)
-        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it")
+        .source("firmware src/app/flight_detect.h")
         .help("How long the acceleration must hold without a break. A knock on the pad is shorter."),
     Field::new(22, "det_launch_alt_m", "Detection", "Launch (barometer backup): height", Ty::U16, 30, "m")
         .limits(5, 1000)
-        .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it")
-        .help("Launch is also logged when the barometer reads this far above the pad, in case the accelerometer missed it."),
+        .source("firmware src/app/flight_detect.h")
+        .help("Launch is also detected when the barometer reads this far above the pad, in case the accelerometer missed it."),
     Field::new(23, "det_apogee_min_ms", "Detection", "Apogee: not before", Ty::U16, 3000, "ms after launch")
         .limits(0, 60_000)
         .source("firmware src/app/flight_detect.h; recorded only, nothing acts on it")
@@ -277,11 +271,11 @@ static FIELDS: [Field; N] = [
         .help("How long the altitude must stay in the band. Under a parachute it moves several metres a second, so it never settles there."),
 ];
 
-pub const GROUPS: [&str; 7] = ["Radio", "GNSS", "IMU", "High-g", "Barometer", "Board", "Detection"];
+pub const GROUPS: [&str; 6] = ["Radio", "GNSS", "IMU", "High-g", "Barometer", "Detection"];
 
 pub const SIZE: usize = {
     // header + body + CRC-32; body sizes in FIELDS order (checked in a test)
-    HEADER + (4 + 1 + 4 + 1 + 1 + 2 + 2 + 2 + 2 + 2) + (2 + 1 + 1) + (2 + 1 + 2) + 2 + 2 + 1 + (2 + 2 + 2 + 2 + 1 + 2 + 1 + 1) + 4
+    HEADER + (4 + 1 + 4 + 1 + 1 + 2 + 2 + 2 + 2 + 2) + (2 + 1 + 1) + (2 + 1 + 2) + 2 + 2 + (2 + 2 + 2 + 2 + 1 + 2 + 1 + 1) + 4
 };
 
 pub fn index(key: &str) -> usize {
@@ -374,8 +368,9 @@ pub fn unpack(blob: &[u8]) -> Result<Values, String> {
     let size = u16::from_le_bytes([blob[2], blob[3]]) as usize;
     let (want, n) = match version {
         CONFIG_VERSION => (SIZE, N),
-        2 => (V2_SIZE, V2_N),
-        _ => return Err(format!("config version {version}; this app reads versions 2 and {CONFIG_VERSION}")),
+        3 => (V3_SIZE, N),
+        2 => (V2_SIZE, BEFORE_ROLE),
+        _ => return Err(format!("config version {version}; this app reads versions 2 to {CONFIG_VERSION}")),
     };
     if size != want || blob.len() < want {
         return Err(format!("config size {size} (blob {} B); expected {want} for version {version}", blob.len()));
@@ -388,6 +383,9 @@ pub fn unpack(blob: &[u8]) -> Result<Values, String> {
     // Version 2 has no detection fields: they stay at their defaults.
     let mut out = defaults().0;
     for (k, f) in fields().iter().enumerate().take(n) {
+        if k == BEFORE_ROLE && version < 4 {
+            i += 1; // the old role
+        }
         let s = &blob[i..i + f.ty.size()];
         out[k] = match f.ty {
             Ty::U8 => s[0] as i64,
@@ -436,7 +434,7 @@ pub fn problems(v: &Values) -> Vec<(&'static Field, String)> {
             out.push((
                 by_key("hb_flight_ms"),
                 format!(
-                    "Telemetry interval: a telemetry frame is {:.0} ms on air, {:.0} % of {} ms (at most {:.0} %, so the armed rocket still hears an Un-arm)",
+                    "Telemetry interval: a telemetry frame is {:.0} ms on air, {:.0} % of {} ms (at most {:.0} %, so the armed rocket still hears an Abort)",
                     busy * v["hb_flight_ms"] as f64,
                     busy * 100.0,
                     v["hb_flight_ms"],
@@ -508,10 +506,7 @@ mod tests {
     fn size_matches_fields_and_protocol_md() {
         let body: usize = fields().iter().map(|f| f.ty.size()).sum();
         assert_eq!(SIZE, HEADER + body + 4);
-        assert_eq!(SIZE, 56); // PROTOCOL.md §5
-        let v2: usize = fields()[..V2_N].iter().map(|f| f.ty.size()).sum();
-        assert_eq!(V2_SIZE, HEADER + v2 + 4);
-        assert_eq!(fields()[V2_N - 1].key, "role");
+        assert_eq!(SIZE, 55); // PROTOCOL.md §5
     }
 
     #[test]
@@ -536,23 +531,6 @@ mod tests {
         assert_eq!(unpack(&blob).unwrap(), d);
         let neg = d.with("radio_tx_dbm", -9);
         assert_eq!(unpack(&pack(&neg).unwrap()).unwrap()["radio_tx_dbm"], -9);
-    }
-
-    #[test]
-    fn defaults_match_the_firmware_today() {
-        // app/fc_config.c: the IMU at 6667 Hz (CTRL1_XL 0xA4, CTRL2_G 0xA1), ±16 g, ±4000 dps;
-        // app/sensors_core.h: high-g 400 Hz; app/gnss_core.h: 100 ms, airborne 4g.
-        let d = defaults();
-        assert_eq!((d["imu_odr_hz"], d["imu_accel_fs_g"], d["imu_gyro_fs_dps"]), (6667, 16, 4000));
-        // SF9 at 500 kHz, telemetry every 200 ms (field test 2026-12-05).
-        assert_eq!((d["radio_sf"], d["radio_bw_hz"], d["hb_flight_ms"]), (9, 500_000, 200));
-        assert_eq!(d["highg_odr_hz"], 400);
-        assert_eq!((d["gnss_rate_ms"], d["gnss_dyn_model"]), (100, 8));
-        // radio/sx1262_setup.h kDefaultLora and bringup_task.c, as fc_config_defaults().
-        assert_eq!((d["radio_tx_dbm"], d["radio_preamble"], d["hb_self_test_ms"]), (22, 8, 1000));
-        // records.h hard-codes these scales; the defaults must reproduce them.
-        assert_eq!(accel_mg_per_lsb(d["imu_accel_fs_g"]), Some(0.488));
-        assert_eq!(gyro_mdps_per_lsb(d["imu_gyro_fs_dps"]), Some(140.0));
     }
 
     #[test]
@@ -603,24 +581,36 @@ mod tests {
         assert!(problems(&defaults().with("det_launch_mg", 1000)).iter().any(|(f, _)| f.key == "det_launch_mg"));
     }
 
+    /// An older version's blob, as that firmware and app wrote it: header, the
+    /// 18 fields before the role (34 B), the role, version 3's detection, CRC.
+    fn old_blob(v: &Values, version: u8, role: u8) -> Vec<u8> {
+        let v4 = pack(v).unwrap();
+        let mut b = vec![version, 0, if version == 3 { 56 } else { 43 }, 0];
+        b.extend_from_slice(&v4[HEADER..HEADER + 34]);
+        b.push(role);
+        if version == 3 {
+            b.extend_from_slice(&v4[HEADER + 34..SIZE - 4]);
+        }
+        let crc = crc32(&b);
+        b.extend_from_slice(&crc.to_le_bytes());
+        b
+    }
+
     #[test]
-    fn version_2_blobs_still_read() {
-        // A version 2 blob as the older firmware and app wrote it, by hand:
-        // header, the first 19 fields (35 B), CRC-32.
-        let d = defaults().with("radio_tx_dbm", 10).with("det_launch_mg", 4000);
-        let v3 = pack(&d).unwrap();
-        let mut v2 = vec![2u8, 0, V2_SIZE as u8, 0];
-        v2.extend_from_slice(&v3[HEADER..V2_SIZE - 4]);
-        let crc = crc32(&v2);
-        v2.extend_from_slice(&crc.to_le_bytes());
+    fn older_blobs_still_read() {
+        let d = defaults().with("radio_tx_dbm", 10).with("det_launch_mg", 4000).with("det_landing_still_s", 77);
+        for role in [0, 1] {
+            assert_eq!(unpack(&old_blob(&d, 3, role)).unwrap(), d, "version 3: all but the role");
+        }
+        let mut v2 = old_blob(&d, 2, 0);
         let back = unpack(&v2).unwrap();
         assert_eq!(back["radio_tx_dbm"], 10, "the old fields are read");
         assert_eq!(back["det_launch_mg"], 2500, "the new ones are the defaults");
         v2[2] = SIZE as u8;
         assert!(unpack(&v2).unwrap_err().contains("expected 43"));
         let mut bad = pack(&d).unwrap();
-        bad[0] = 4;
-        assert!(unpack(&bad).unwrap_err().contains("version 4"));
+        bad[0] = 5;
+        assert!(unpack(&bad).unwrap_err().contains("version 5"));
     }
 
     #[test]

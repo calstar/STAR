@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use star_fc::backend::format::Tone;
 use star_fc::backend::live::PLOT_ACCEL;
-use star_fc::backend::{Backend, Command, Mode, Options, Sink, View};
+use star_fc::backend::{Backend, Command, Controller, Mode, Options, Sink, View};
 use star_fc::fake_board::{monotonic, FakeBoard};
 use star_fc::fake_station::{SIM_MONOPOLE, SIM_YAGI};
 
@@ -166,25 +166,8 @@ fn idle_shows_its_heartbeats_newest_first() {
 
 #[test]
 fn ground_arms_the_rocket_retrying_until_it_shows_it() {
-    let r = Rig::new();
-    // Role = receiver: saved, and taken at the next boot (a reconnect to the
-    // simulator is a power cycle: a new board reading the same flash).
-    r.send(Command::ConfigEdit { key: "role".into(), text: "1".into() });
-    r.send(Command::ConfigSave);
-    assert!(r.wait(10.0, |v| v.config.banner.starts_with("Saved.")), "{}", r.b.view().config.banner);
-    std::thread::sleep(Duration::from_millis(1500)); // a value round or so
-    let v = r.b.view();
-    assert_eq!(v.mode.mode, Mode::Bench, "a saved role waits for the reboot");
-    assert_eq!(v.state.map(|s| s.0), Some("IDLE".into()), "still the transmitter it booted as");
-    r.send(Command::Disconnect);
-    assert!(r.wait(5.0, |v| !v.link.open));
-    r.send(Command::Connect);
-    assert!(r.wait(5.0, |v| v.ground.show), "a receiver shows the Ground tab");
-    assert_eq!(r.b.view().mode.tabs, ["rocket", "map", "config"]);
-    assert!(r.wait(5.0, |v| v.ground.chips.len() == 8), "the rocket's Status report arrives");
-    // What the real receiver does: it stays in SELF_TEST and keeps no flight log.
-    assert!(r.b.view().status.self_test.is_empty(), "its own boot check is not shown");
-    assert!(r.b.view().status.note.as_deref().is_some_and(|n| n.contains("receiver")));
+    let r = Rig::on(SIM_YAGI);
+    assert!(r.wait(15.0, |v| v.ground.chips.len() == 8), "the rocket's Status report arrives");
     let g = r.b.view().ground;
     assert_eq!(g.rocket.as_ref().map(|x| x.0.as_str()), Some("IDLE"));
     assert_eq!((g.chips[0].value.as_str(), g.chips[0].expected.as_str()), ("0x6B (WHO_AM_I)", "0x6B"));
@@ -195,10 +178,111 @@ fn ground_arms_the_rocket_retrying_until_it_shows_it() {
     assert!(r.wait(15.0, |v| v.ground.command.starts_with("Armed")), "{}", r.b.view().ground.command);
     assert!(r.b.view().ground.command.contains("after 2 tries"), "{}", r.b.view().ground.command);
     assert!(r.wait(5.0, |v| v.live.show_graphs), "the rocket's telemetry draws the Live graphs");
-    assert_eq!(r.b.view().state.map(|s| s.0), Some("Rocket ARMED".into()), "the rocket's state, not the receiver's SELF_TEST");
-    r.send(Command::GroundUnarm);
-    assert!(r.wait(10.0, |v| v.ground.command.starts_with("Un-armed")), "{}", r.b.view().ground.command);
-    assert_eq!(r.b.view().ground.log[0].kind, "Status", "newest first: the Idle report after the heartbeat");
+    assert_eq!(r.b.view().state.map(|s| s.0), Some("Rocket ARMED".into()), "the rocket's state, not the station's IDLE");
+    r.send(Command::GroundAbort);
+    assert!(r.wait(10.0, |v| v.ground.command.starts_with("Aborted")), "{}", r.b.view().ground.command);
+    assert!(r.wait(5.0, |v| v.ground.log[0].kind == "Status"), "newest first: the Idle report after the heartbeat");
+}
+
+/// The controller itself, so a test can pull a station's cable.
+struct Pad {
+    c: Controller,
+    _dir: tempfile::TempDir,
+}
+
+impl Pad {
+    /// Connected to simulated stations, the rocket heard in IDLE.
+    fn new(first: &str, second: Option<&str>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = Options { sim_flash: dir.path().join("flash.bin"), flights_root: dir.path().join("flights"), connect_sim: false };
+        let mut p = Self { c: Controller::new(&opts), _dir: dir };
+        p.c.connect(first);
+        assert!(p.wait(5.0, |v| v.ground.can_arm), "{}", p.c.conn);
+        if let Some(port) = second {
+            p.c.command(Command::StationConnect { port: port.into() });
+            assert!(p.wait(5.0, |v| v.ground.second.ready));
+        }
+        assert!(p.wait(15.0, |v| p_state(v) == "Rocket IDLE"), "no heartbeat");
+        p
+    }
+
+    fn wait(&mut self, secs: f64, until: impl Fn(&View) -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs_f64(secs);
+        loop {
+            self.c.tick();
+            if until(&self.c.view()) {
+                return true;
+            }
+            if Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn said(&self) -> String {
+        self.c.view().ground.command
+    }
+}
+
+fn p_state(v: &View) -> String {
+    v.state.as_ref().map_or_else(String::new, |s| s.0.clone())
+}
+
+#[test]
+fn abort_preempts_a_retrying_arm() {
+    let mut p = Pad::new(SIM_YAGI, None);
+    // The rocket misses the first Arm, so the app is waiting to send it again.
+    p.c.command(Command::GroundArm);
+    assert!(p.said().starts_with("Arm: try 1"), "{}", p.said());
+    p.c.command(Command::GroundAbort);
+    assert!(p.said().starts_with("Abort: try 1"), "at once, not after the Arm: {}", p.said());
+    // The rocket was last heard in IDLE, but before the Abort: no proof.
+    assert!(!p.wait(1.0, |v| !v.ground.busy), "confirmed by an old frame: {}", p.said());
+    assert!(p.wait(15.0, |v| !v.ground.busy));
+    assert!(p.said().starts_with("Aborted (the rocket confirmed it)"), "{}", p.said());
+    assert!(!p.wait(4.0, |v| p_state(v) != "Rocket IDLE"), "the Arm was not cancelled: {}", p_state(&p.c.view()));
+}
+
+#[test]
+fn abort_goes_out_on_the_second_station_when_the_first_is_down() {
+    let mut p = Pad::new(SIM_YAGI, Some(SIM_MONOPOLE));
+    p.c.command(Command::GroundArm);
+    assert!(p.wait(15.0, |v| v.ground.command.starts_with("Armed")), "{}", p.said());
+    p.c.sh.client.close("unplugged");
+    assert!(p.wait(1.0, |v| !v.link.ready));
+    let v = p.c.view();
+    assert!(v.mode.mode == Mode::Ground && v.ground.show, "the second station carries on");
+    assert_eq!(p_state(&v), "Rocket ARMED", "what was heard is kept");
+    assert_eq!(v.ground.arm_via, "Arm and Abort go out on the monopole station");
+    p.c.command(Command::GroundAbort);
+    assert!(p.wait(4.0, |v| v.ground.command.starts_with("Aborted")), "{}", p.said());
+    assert_eq!(p_state(&p.c.view()), "Rocket IDLE");
+}
+
+#[test]
+fn a_command_stays_on_its_station() {
+    let mut p = Pad::new(SIM_MONOPOLE, None);
+    p.c.command(Command::GroundArm);
+    // The yagi would be picked for a new command, not for this one's retry.
+    p.c.command(Command::StationConnect { port: SIM_YAGI.into() });
+    assert!(p.wait(2.0, |v| v.ground.second.ready && v.ground.busy));
+    assert_eq!(p.c.view().ground.arm_via, "Arm and Abort go out on the monopole station");
+    // Its station goes away: the command ends and says so, it does not hang.
+    p.c.sh.client.close("unplugged");
+    assert!(p.wait(1.0, |v| !v.ground.busy));
+    assert_eq!(p.said(), "Not armed: its ground station disconnected");
+}
+
+#[test]
+fn abort_after_launch_says_it_is_refused() {
+    let mut p = Pad::new(SIM_YAGI, None);
+    p.c.command(Command::GroundArm);
+    assert!(p.wait(20.0, |v| p_state(v) == "Rocket LAUNCHED"), "{}", p.said());
+    p.c.command(Command::GroundAbort);
+    assert!(p.wait(5.0, |v| !v.ground.busy));
+    assert_eq!(p.said(), "Not aborted: the rocket has launched and ignores Abort now");
+    assert_eq!(p_state(&p.c.view()), "Rocket LAUNCHED");
 }
 
 #[test]
@@ -380,7 +464,7 @@ fn either_station_alone_hears_arms_and_tracks() {
         let name = if port == SIM_YAGI { "yagi" } else { "monopole" };
         assert!(r.wait(8.0, |v| v.ground.stations.len() == 1 && !v.ground.merged.is_empty()), "{port}: {:?}", r.b.view().ground.merged);
         assert!(r.b.view().ground.can_arm, "{port}: {}", r.b.view().ground.arm_via);
-        assert_eq!(r.b.view().ground.arm_via, format!("Arm and Un-arm go out on the {name} station"));
+        assert_eq!(r.b.view().ground.arm_via, format!("Arm and Abort go out on the {name} station"));
         r.send(Command::GroundArm);
         assert!(r.wait(15.0, |v| v.ground.command.starts_with("Armed")), "{port}: {}", r.b.view().ground.command);
         assert!(r.wait(20.0, |_| r.b.ground_track().points.iter().any(|p| p.alt > 610.0 + 500.0)), "{port}: track");
@@ -394,20 +478,19 @@ fn two_stations_heard_as_one_and_the_yagi_arms() {
     let r = Rig::on(SIM_MONOPOLE);
     let v = r.b.view();
     assert!(v.link.station, "a Heltec: the window hides the Flights tab");
-    assert_eq!(v.ground.arm_via, "Arm and Un-arm go out on the monopole station", "alone, it arms");
+    assert_eq!(v.ground.arm_via, "Arm and Abort go out on the monopole station", "alone, it arms");
 
     r.send(Command::StationConnect { port: SIM_YAGI.into() });
     assert!(r.wait(5.0, |v| v.ground.second.ready && v.ground.can_arm), "{:?}", r.b.view().ground.second);
     assert!(r.b.view().ground.second.text.ends_with("heltec yagi"), "{}", r.b.view().ground.second.text);
-    assert_eq!(r.b.view().ground.arm_via, "Arm and Un-arm go out on the yagi station");
+    assert_eq!(r.b.view().ground.arm_via, "Arm and Abort go out on the yagi station");
     assert!(r.b.view().ground.second.mismatch.is_empty(), "both on the defaults");
 
     // Two on the same antenna (two monopoles, 2026-12-05): the first-connected
     // station sends, and the line names it by its board ID.
     r.send(Command::StationAntenna { second: true, antenna: 0 });
     assert!(
-        r.wait(5.0, |v| v.ground.can_arm
-            && v.ground.arm_via.starts_with("Arm and Un-arm go out on the first-connected monopole station (")),
+        r.wait(5.0, |v| v.ground.can_arm && v.ground.arm_via.starts_with("Arm and Abort go out on the first-connected monopole station (")),
         "{}",
         r.b.view().ground.arm_via
     );
@@ -416,14 +499,14 @@ fn two_stations_heard_as_one_and_the_yagi_arms() {
     assert!(r.wait(5.0, |v| v.link.text.ends_with("heltec yagi")), "{}", r.b.view().link.text);
     r.send(Command::StationAntenna { second: true, antenna: 1 });
     assert!(
-        r.wait(5.0, |v| v.ground.can_arm && v.ground.arm_via.starts_with("Arm and Un-arm go out on the first-connected yagi station (")),
+        r.wait(5.0, |v| v.ground.can_arm && v.ground.arm_via.starts_with("Arm and Abort go out on the first-connected yagi station (")),
         "{}",
         r.b.view().ground.arm_via
     );
     r.send(Command::StationAntenna { second: false, antenna: 0 });
     assert!(r.wait(5.0, |v| v.ground.can_arm), "{}", r.b.view().ground.arm_via);
     assert!(r.wait(5.0, |v| v.ground.second.text.ends_with("heltec yagi") && v.link.text.ends_with("heltec monopole")));
-    assert_eq!(r.b.view().ground.arm_via, "Arm and Un-arm go out on the yagi station");
+    assert_eq!(r.b.view().ground.arm_via, "Arm and Abort go out on the yagi station");
     assert!(r.wait(8.0, |v| v.ground.stations.len() == 2 && !v.ground.merged.is_empty()));
 
     // The monopole is the first link; Arm goes out on the second.
@@ -507,13 +590,13 @@ fn each_mode_shows_only_its_own_tabs() {
     assert_eq!(tab_list(&v), ["rocket", "map", "config"], "one Rocket tab: state, Arm, telemetry, GPS, stations");
     assert!(!v.mode.self_test && v.mode.map_track == "ground" && v.live.radio);
     assert!(!v.mode.can_replay && v.mode.replay_note.starts_with("Disconnect the board"));
-    // Config: the radio and the rocket's IMU ranges; a Heltec is always a receiver.
+    // Config: the radio and the rocket's IMU ranges.
     let keys: Vec<String> = v.config.groups.iter().flat_map(|g| g.fields.iter().map(|f| f.key.clone())).collect();
     for k in ["radio_sf", "radio_tx_dbm", "imu_accel_fs_g", "imu_gyro_fs_dps"] {
         assert!(keys.iter().any(|x| x == k), "{k} missing: {keys:?}");
     }
-    for k in ["role", "gnss_rate_ms", "hb_idle_ms", "baro_osr", "highg_odr_hz", "imu_odr_hz"] {
-        assert!(!keys.iter().any(|x| x == k), "{k} shown on a Heltec: {keys:?}");
+    for k in ["gnss_rate_ms", "hb_idle_ms", "baro_osr", "highg_odr_hz", "imu_odr_hz"] {
+        assert!(!keys.iter().any(|x| x == k), "{k} shown on a ground station: {keys:?}");
     }
     assert!(r.field("radio_tx_dbm").help.contains("-9 dBm"));
     // Status: no empty self-test list, no rows that never change on a Heltec.

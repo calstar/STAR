@@ -6,7 +6,7 @@
  *
  * What it does
  *   Recording starts when the state machine enters ARMED and continues
- *   through LAUNCHED and RECOVERY; Un-arm closes the session. Self-test and
+ *   through LAUNCHED and RECOVERY; Abort closes the session. Self-test and
  *   Idle never touch the eMMC. (flight_state_logs_to_emmc.)
  *
  * How (see EMMC-ARCHITECTURE.md for why)

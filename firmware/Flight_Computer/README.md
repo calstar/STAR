@@ -24,7 +24,7 @@ The real radio driver and the message format come in later PRs.
 
 LED1 (PB9) is yellow. LED2 (PE0) is green. There is no third lamp.
 
-Agreed with Inez on 2026-11-13: armed is a fast green blink with yellow off, not solid green. Solid green already means a self-test FAIL, and it stays solid after arming so a failed chip is still obvious. A warning blinks green with the yellow heartbeat. The first Arm frame is a yellow double-blink until the second frame. Idle is one yellow flash about every 10 seconds. Un-arm returns to that Idle flash.
+Agreed with Inez on 2026-11-13: armed is a fast green blink with yellow off, not solid green. Solid green already means a self-test FAIL, and it stays solid after arming so a failed chip is still obvious. A warning blinks green with the yellow heartbeat. The first Arm frame is a yellow double-blink until the second frame. Idle is one yellow flash about every 10 seconds. Abort returns to that Idle flash.
 
 ## Architecture
 
@@ -111,9 +111,9 @@ Run all of them on a laptop: `cd firmware/Flight_Computer && pio test -e native`
 
 ### On two boards (2026-11-08)
 
-Board A flight firmware (role transmitter), board B the same firmware with config
-`role` = receiver (`src/app/ground_task.c`), a laptop on B's USB. Frames and the
-ground's Arm/Un-arm are in `Test-GUI/FlightComputer-GUI/PROTOCOL.md` section 8.
+Board A flight firmware, board B the same firmware in the receiver role it had then
+(removed since: the Heltec ground station replaced it), a laptop on B's USB. Frames and the
+ground's Arm/Abort are in `Test-GUI/FlightComputer-GUI/PROTOCOL.md` section 8.
 
 | Check | Result |
 |---|---|
@@ -128,19 +128,11 @@ second Arm frame was always lost to the sniff's header wait (the radio now
 listens continuously while an Arm is pending); the eMMC's polled EXT_CSD read
 was starved at Arm and the disk went FAULT (no task switch during that read).
 
-### Not done yet
+### Decisions for the lead
 
-Nothing here has run on a real radio or on the STM32.
+- The frequency (915 MHz fits the Wio module; 137 MHz does not), the real ARM key, the confirm window, the target id, whether ARM needs a real secret.
 
-- Chip start-up: `radio_probe()`, frequency, LoRa settings, TCXO, DC-DC, RF switch. Two requirements for it: LoRa CRC on (otherwise `crc_errors()` never counts anything), and `start_rx_continuous()` after start-up and after every send.
-- Stack: with the buffers in `Link` and `Sx1262`, `Link::poll` uses 32 bytes and `Sx1262::receive` 48 (arm-none-eabi-g++ -O2 `-fstack-usage`); the two objects hold about 0.8 KB between them, so allocate them statically, once per radio task.
-- The real `SpiBus` (STM32 HAL SPI plus the BUSY pin) and the pin map.
-- A function that defines `radio_probe` / `radio_receive` / `radio_send` on top of `Sx1262`.
-- A board build environment for the STM32H723.
-- The send path (`radio_send`) on the real chip.
-- Hardware bring-up: first packet over the air.
-- Decisions for the lead: frequency (915 MHz fits the Wio module; 137 MHz does not), the real ARM key, the confirm window, the target id, whether ARM needs a real secret.
-- Decision for the lead: what happens when the ground station reboots. Its sequence counter restarts, and every ARM is rejected as stale until the rocket reboots (pinned by `test_ground_reboot_rejects_arm_until_rocket_reboots`). Options: the ground saves its counter and keeps counting, or ARM carries a session number that resets the rocket's window.
+A ground station that restarts keeps its sequence counter in flash (`firmware/Ground_Station`), so its next Arm or Abort is not stale. The rocket keeps one counter for all senders, though: a second station whose counter is behind is refused until it passes the last number the rocket accepted.
 
 ### Known limits of the message format
 

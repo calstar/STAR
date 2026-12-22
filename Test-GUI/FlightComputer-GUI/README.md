@@ -40,10 +40,9 @@ a Mac or `COMn` on Windows, and the port list puts ST's USB IDs first.
 The app works in one of two modes, from what it is connected to, and shows only that
 mode's tabs. The mode is named in the top bar, so a tab is never mistaken for a broken one.
 
-- **Bench: flight computer over USB.** The flight computer itself (role Transmitter):
+- **Bench: flight computer over USB.** The flight computer itself:
   Status, Live, Config, Flights, Map.
-- **Ground station: rocket over radio.** A Heltec ground station, or a flight computer whose
-  Role is Receiver: Rocket, Map, Config. Everything about the rocket was heard over the
+- **Ground station: rocket over radio.** A Heltec ground station: Rocket, Map, Config. Everything about the rocket was heard over the
   radio. A radio log being replayed is this mode too (Rocket, Map, Flights).
 - With nothing connected: Status, Flights (open a downloaded flight, replay a radio log), Map.
 
@@ -51,9 +50,9 @@ mode's tabs. The mode is named in the top bar, so a tab is never mistaken for a 
 |---|---|---|
 | **Status** | bench | Health first, one line per subsystem (battery, GNSS, storage, radio, sensors), worded from the board's value table (firmware `src/app/gui_map.c`). Below, folded: every value row as sent (flags in words, ADC counts with volts; a row added in the firmware appears with no app change) and the board's firmware, ID, uptime and USB frame counts. The self-test per chip beside it. |
 | **Live** | bench | The board sends its newest sample of each sensor at 1–200 Hz (default 50); plots of accel, gyro, high-g, baro altitude and GNSS altitude, last 30 s. Hovering one plot shows every plot's values at that instant. A debug view: the full-rate data goes to the eMMC. |
-| **Rocket** | ground | The rocket as heard: its state and flight stages, **Arm / Un-arm** (sent again until the rocket's own frames show the new state; there is no radio ACK), last heard and signal; its telemetry plots (once armed) beside the GPS card (position, course, tilt, bearing and range from the ground station); then the two stations, its last Status report (each chip's value read back vs expected, every ADC count with volts) and the frames heard, a run of telemetry folded into one row. PROTOCOL.md section 8. |
-| **Config** | both | Every setting, with the board's value shown only where it differs from the new one: LoRa (frequency, SF, bandwidth, coding rate, power, preamble, sync word, heartbeat intervals), GNSS, IMU, high-g, baro. *Apply* runs it, *Save to flash* makes the board boot with it. The radio link card leads with three verdicts (does telemetry fit, can Un-arm get through, range); time on air and duty under *Details*. On a ground station only the radio settings and the rocket's IMU ranges (they scale its telemetry) are shown. Import/export as JSON. |
-| **Flights** | bench | The eMMC as a file list: one row per flight (Arm to Un-arm) with start time (UTC, if GPS had a fix), length and size. *Download* saves a folder per flight under `Documents/STAR Flights/` with the raw blocks, CSVs per sensor and an events file, then plots it. *Wipe card* needs you to type WIPE. |
+| **Rocket** | ground | The rocket as heard: its state and flight stages, **Arm / Abort** (each asks for a second click within 5 s, then is sent again until a frame the rocket sends afterwards shows the new state; there is no radio ACK). Abort works until launch is detected, is never blocked by an Arm still retrying (it replaces it), and ends the log and returns the rocket to Idle, last heard and signal; its telemetry plots (once armed) beside the GPS card (position, course, tilt, bearing and range from the ground station); then the two stations, its last Status report (each chip's value read back vs expected, every ADC count with volts) and the frames heard, a run of telemetry folded into one row. PROTOCOL.md section 8. |
+| **Config** | both | Every setting, with the board's value shown only where it differs from the new one: LoRa (frequency, SF, bandwidth, coding rate, power, preamble, sync word, heartbeat intervals), GNSS, IMU, high-g, baro. *Apply* runs it, *Save to flash* makes the board boot with it. The radio link card leads with three verdicts (does telemetry fit, can Abort get through, range); time on air and duty under *Details*. On a ground station only the radio settings and the rocket's IMU ranges (they scale its telemetry) are shown. Import/export as JSON. |
+| **Flights** | bench | The eMMC as a file list: one row per flight (Arm to Abort) with start time (UTC, if GPS had a fix), length and size. *Download* saves a folder per flight under `Documents/STAR Flights/` with the raw blocks, CSVs per sensor and an events file, then plots it. *Wipe card* needs you to type WIPE. |
 | **Map** | both | The rocket's GPS track on an offline map: on the bench the flight open on the Flights tab, on the ground the one heard over the radio (live or replayed). The newest fix's coordinates and height sit beside its dot (in 3D, at its height); the ground station's set position and the FAR launch site are pinned. **2D** is the path on the ground; **3D** tilts the view, raises the pack's terrain and draws the path at its altitude with a curtain to the ground. *Follow* keeps the rocket in view while it moves; *Fit* frames the whole flight. Without a map pack the track is drawn on a grid. See [Map packs](#map-packs). |
 
 A recording (from Arm to *Stop*) shows in the top bar, from every tab. It is written as it
@@ -73,11 +72,12 @@ Rocket tab's **Ground stations** card, pick the other's port and press *Connect*
   radio frame's sequence number and content. The first copy is the rocket's; a second copy
   only counts toward that station's share. The card shows, per station, frames heard,
   share of what the rocket sent, frames no other station heard, and signal. It also shows
-  how many frames every station lost. Each station hears the other's Arm and Un-arm; those
+  how many frames every station lost. Each station hears the other's Arm and Abort; those
   are logged as "Arm (ours)" and kept out of the merge and its loss count.
-- **Either one alone works**, Arm included: one station, on either antenna, receives,
-  tracks and arms by itself.
-- **With both, the yagi arms.** Arm and Un-arm go out on the station set as the yagi.
+- **Either one alone works**, Arm and Abort included: one station, on either antenna, receives,
+  tracks and arms by itself. If the first station drops out, the second carries on: the
+  Rocket tab stays and Abort goes out through it.
+- **With both, the yagi arms.** Arm and Abort go out on the station set as the yagi.
   With both set the same (two monopoles, as flown), the first-connected station arms.
 - **Which is which** is each board's own setting, kept in its flash: nothing on the board
   can tell what is screwed into its antenna port. A new board says monopole. *Set yagi* /

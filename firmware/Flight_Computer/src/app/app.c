@@ -1,11 +1,9 @@
 #include "app.h"
 
-#include "board_config.h"
 #include "bringup_task.h"
 #include "cmsis_os2.h"
 #include "emmc_stm32.h"
 #include "gnss_task.h"
-#include "ground_task.h"
 #include "health_task.h"
 #include "idle_task.h"
 #include "mode.h"
@@ -45,13 +43,10 @@ static bool start_nand(void) {
 }
 
 static void on_radio_command(radio_command_t command) {
-    app_command(command == RADIO_CMD_ARM ? MODE_CMD_ARM : MODE_CMD_DISARM);
+    app_command(command == RADIO_CMD_ARM ? MODE_CMD_ARM : MODE_CMD_ABORT);
 }
 
 bool app_start(void) {
-    if (board_config_boot_role() == FC_ROLE_RECEIVER) {
-        return ground_start(); /* the ground station: the radio only */
-    }
     health_task_init(); /* before the workers it watches */
     bool ok = start_emmc();
     if (!ok) {

@@ -17,6 +17,7 @@ add_executable(test_core
     ${FC}/app/emmc_log.c
     ${FC}/app/flight_state.c
     ${FC}/app/status_report.c
+    ${FC}/radio/arm_gate.cpp  # what the rocket makes of what is sent
     ${FC}/radio/frame.cpp
     ${FC}/chips/sx1262_setup.cpp
     ${FC}/chips/sx1262.cpp)

@@ -68,15 +68,10 @@ bool idle_init(idle_t* idle, const idle_config_t* config,
 }
 
 bool idle_enter(idle_t* idle, uint32_t now_ms) {
-    return idle_enter_quiet(idle, now_ms, 0U);
-}
-
-bool idle_enter_quiet(idle_t* idle, uint32_t now_ms, uint32_t quiet_ms) {
     if (idle == NULL || !idle->initialized) {
         return false;
     }
-    /* The first wake at or after now + quiet_ms sends a heartbeat. */
-    idle->next_heartbeat_ms = now_ms + quiet_ms;
+    idle->next_heartbeat_ms = now_ms; /* the first wake sends one */
     idle->entered = true;
     return true;
 }
@@ -187,7 +182,7 @@ idle_result_t idle_on_wake(idle_t* idle, uint32_t now_ms) {
             result.event = IDLE_EVENT_ARM_REQUESTED;
             return result;
         }
-        /* IDLE_CMD_DISARM (or anything unknown): already disarmed, ignore. */
+        /* IDLE_CMD_ABORT (or anything unknown): already in Idle, ignore. */
     }
 
     /* 2. Heartbeat when due. Time decides, not the wake source, so a radio

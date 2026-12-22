@@ -344,7 +344,7 @@ static void test_flight_keeps_recording(void) {
     log_new(&log, &d);
     flight_state_t s = FLIGHT_IDLE;
     const flight_event_t evs[] = {FLIGHT_EV_ARM, FLIGHT_EV_LAUNCH_DETECTED,
-                                  FLIGHT_EV_UNARM, FLIGHT_EV_APOGEE_DETECTED};
+                                  FLIGHT_EV_ABORT, FLIGHT_EV_APOGEE_DETECTED};
     uint8_t x = 1;
     for (unsigned i = 0; i < 4; ++i) {
         flight_state_t n = flight_state_next(s, evs[i]);
@@ -356,7 +356,7 @@ static void test_flight_keeps_recording(void) {
     emmc_log_flush(&log);
     drain(&log, 0);
     decode(&d);
-    /* START, data, STATE(A->L), data, data (un-arm ignored), STATE(L->R),
+    /* START, data, STATE(A->L), data, data (abort ignored), STATE(L->R),
      * data */
     CHECK(img.count == 7);
     CHECK(img.rec[2].type == EMMC_REC_STATE &&
@@ -681,7 +681,7 @@ static void test_sessions_across_hole(void) {
     free(d.blocks);
 }
 
-/* Un-arm seals the last chunk, but the writer may not have written it yet
+/* Abort seals the last chunk, but the writer may not have written it yet
  * when the GUI asks. open() writes the backlog first, so the session list
  * and the block count include the end of the flight. */
 static void test_open_writes_backlog(void) {

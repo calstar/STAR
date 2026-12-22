@@ -72,14 +72,12 @@ void Core::begin(const fc_config_t* saved, Antenna antenna,
                  uint16_t seq_start) {
     tx_seq_ = seq_start;
     seq_saved_ = seq_start;
-    has_saved_ = saved != nullptr && fc_config_check(saved) == 0 &&
-                 saved->role == FC_ROLE_RECEIVER;
+    has_saved_ = saved != nullptr && fc_config_check(saved) == 0;
     if (has_saved_) {
         saved_ = *saved;
         active_ = *saved;
     } else {
         active_ = fc_config_defaults();
-        active_.role = FC_ROLE_RECEIVER;
     }
     antenna_ = antenna;
     apply();
@@ -142,7 +140,6 @@ void Core::send_values() {
         const char *name, *unit, *labels;
     };
     const Row rows[] = {
-        {kU8, FC_ROLE_RECEIVER, "role", "", "TRANSMITTER,RECEIVER"},
         {kU8, kStateIdle, "state", "", FLIGHT},
         {kU8, flags(), "flags", "", ""},
         {kU8, static_cast<uint8_t>(antenna_), "antenna", "", "MONOPOLE,YAGI"},
@@ -198,7 +195,6 @@ void Core::handle_config(uint8_t type, uint8_t seq, const uint8_t* p,
             } else {
                 if (p[0] == 2) {
                     c = fc_config_defaults();
-                    c.role = FC_ROLE_RECEIVER;
                 } else {
                     c = p[0] == 0 ? active_ : saved_;
                 }
@@ -211,8 +207,6 @@ void Core::handle_config(uint8_t type, uint8_t seq, const uint8_t* p,
                 ack(type, seq, kBadFrame, 0);
             } else if ((bad = fc_config_check(&c)) != 0) {
                 ack(type, seq, kBadValue, bad);
-            } else if (c.role != FC_ROLE_RECEIVER) {
-                ack(type, seq, kBadValue, 19);  // a ground station receives
             } else {
                 const bool radio =
                     !same_radio(lora_from(c), lora_from(active_));
@@ -238,7 +232,6 @@ void Core::handle_config(uint8_t type, uint8_t seq, const uint8_t* p,
                 active_ = saved_;
             } else {
                 active_ = fc_config_defaults();
-                active_.role = FC_ROLE_RECEIVER;
             }
             apply();
             ack(type, seq, kOk, 0);
@@ -246,15 +239,16 @@ void Core::handle_config(uint8_t type, uint8_t seq, const uint8_t* p,
     }
 }
 
-// The rocket's radio_task_ground_command, from the ground: the Arm pair (two
-// consecutive sequence numbers, the second right after the first) or Un-arm
-// twice, each with a preamble long enough to span a sniffing rocket's sleep.
+// The Arm or the Abort pair (two consecutive sequence numbers, the second right
+// after the first), each with a preamble long enough to span a sniffing
+// rocket's sleep.
 void Core::ground_command(uint8_t type, uint8_t seq) {
     if (setup_ != radio_link::SetupStep::Ok) {
         ack(type, seq, kRadioError, 0xFF);
         return;
     }
-    const bool arm = type == kRadioArm;
+    const FrameType frame =
+        type == kRadioArm ? FrameType::Arm : FrameType::Abort;
     uint8_t p[radio_link::kArmLen];
     radio_link::put_u32(p, radio_link::kArmKey);
     radio_link::put_u32(p + 4, ~radio_link::kArmKey);
@@ -262,8 +256,8 @@ void Core::ground_command(uint8_t type, uint8_t seq) {
     const uint16_t preamble =
         radio_link::lora_wake_preamble(lora_from(active_));
     // Reserve the pair's numbers in flash before they go on the air. If the
-    // flash fails the command still goes (an Un-arm must); a reboot may then
-    // reuse a number, and the rocket refuses that Arm: the safe direction.
+    // flash fails the command still goes (an Abort must); a reboot may then
+    // reuse a number, and the rocket refuses that command.
     if (static_cast<int16_t>(static_cast<uint16_t>(seq_saved_ - tx_seq_)) < 2) {
         const uint16_t next = static_cast<uint16_t>(tx_seq_ + kSeqBlock);
         if (host_.save_seq(next)) {
@@ -276,9 +270,7 @@ void Core::ground_command(uint8_t type, uint8_t seq) {
         uint8_t buf[radio_link::kFrameMaxLen];
         size_t n = 0;
         const FrameStatus fs = radio_link::encode_frame(
-            arm ? FrameType::Arm : FrameType::UnArm, tx_seq_, p,
-            arm ? radio_link::kArmLen : radio_link::kUnArmLen, buf, sizeof buf,
-            n);
+            frame, tx_seq_, p, sizeof p, buf, sizeof buf, n);
         if (fs != FrameStatus::Ok) {
             ack(type, seq, kRadioError, 0x100 + static_cast<uint8_t>(fs));
             return;
@@ -407,7 +399,7 @@ void Core::handle(const uint8_t* f, size_t len) {
             }
             break;
         case kRadioArm:
-        case kRadioUnarm:
+        case kRadioAbort:
             ground_command(type, seq);
             break;
         case kScan:

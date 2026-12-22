@@ -156,13 +156,7 @@ static std::vector<uint8_t> blob(const fc_config_t& c) {
     return b;
 }
 
-static fc_config_t receiver_defaults() {
-    fc_config_t c = fc_config_defaults();
-    c.role = FC_ROLE_RECEIVER;
-    return c;
-}
-
-static void test_starts_on_defaults_as_a_receiver_at_arm_power() {
+static void test_starts_on_defaults_at_arm_power() {
     FakeRadio r;
     FakeHost h;
     Core core(r, h);
@@ -172,15 +166,19 @@ static void test_starts_on_defaults_as_a_receiver_at_arm_power() {
     CHECK(l.freq_hz == 915000000u && l.sf == 9 && l.bw == 0x06 && l.cr == 1);
     CHECK(l.preamble == 8 && l.sync_word == 0x1424);
     CHECK(l.power_dbm == kArmPowerDbm && kArmPowerDbm == -9);
-    CHECK(core.active().role == FC_ROLE_RECEIVER);
 
-    // A rocket's config in NVS (role 0) is not run: defaults instead.
-    fc_config_t rocket = fc_config_defaults();
-    rocket.radio_sf = 8;
+    // Saved settings are run; ones the checks refuse are not: defaults instead.
+    fc_config_t saved = fc_config_defaults();
+    saved.radio_sf = 8;
     FakeRadio r2;
     Core core2(r2, h);
-    core2.begin(&rocket, Antenna::Monopole);
-    CHECK(r2.configs[0].sf == 9);
+    core2.begin(&saved, Antenna::Monopole);
+    CHECK(r2.configs[0].sf == 8);
+    saved.radio_sf = 5;
+    FakeRadio r3;
+    Core core3(r3, h);
+    core3.begin(&saved, Antenna::Monopole);
+    CHECK(r3.configs[0].sf == 9);
 }
 
 static void test_hello_names_the_station() {
@@ -249,7 +247,7 @@ static void test_config_is_checked_applied_and_saved() {
     core.begin(nullptr, Antenna::Monopole);
 
     // Too slow for 10 Hz telemetry: the flight computer's own rule, field 10.
-    fc_config_t slow = receiver_defaults();
+    fc_config_t slow = fc_config_defaults();
     slow.radio_sf = 9;
     slow.radio_bw_hz = 125000;
     auto b = blob(slow);
@@ -257,14 +255,8 @@ static void test_config_is_checked_applied_and_saved() {
     expect_ack(drain(h), kConfigSet, 1, kBadValue, 10);
     CHECK(r.configs.size() == 1);
 
-    // A transmitter's config: refused, field 19 (role).
-    fc_config_t tx = fc_config_defaults();
-    b = blob(tx);
-    request(core, kConfigSet, 2, b.data(), (uint16_t)b.size());
-    expect_ack(drain(h), kConfigSet, 2, kBadValue, 19);
-
     // A new frequency: the radio starts again with it, still at arm power.
-    fc_config_t c = receiver_defaults();
+    fc_config_t c = fc_config_defaults();
     c.radio_freq_hz = 903500000;
     b = blob(c);
     request(core, kConfigSet, 3, b.data(), (uint16_t)b.size());
@@ -325,13 +317,25 @@ static void test_arms_with_the_wake_preamble() {
     // ~1065 ms at SF9/500 kHz (the default): 1040 symbols of 1.024 ms.
     CHECK(r.sent[0].preamble == 1040 && r.sent[1].preamble == 1040);
 
-    request(yagi, kRadioUnarm, 11);
-    expect_ack(drain(h), kRadioUnarm, 11, kOk, 0);
+    // Abort: the same pair, key and preamble. The rocket's own gate takes it.
+    request(yagi, kRadioAbort, 11);
+    expect_ack(drain(h), kRadioAbort, 11, kOk, 0);
     CHECK(r.sent.size() == 4);
-    CHECK(radio_link::decode_frame(r.sent[2].bytes.data(),
-                                   r.sent[2].bytes.size(),
-                                   a) == radio_link::FrameStatus::Ok);
-    CHECK(a.type == FrameType::UnArm && a.payload_len == 0);
+    CHECK(r.sent[2].preamble == 1040 && r.sent[3].preamble == 1040);
+    radio_link::ArmGate gate(radio_link::kTargetId);
+    using radio_link::ArmAction;
+    const ArmAction want[] = {ArmAction::Pending, ArmAction::Arm,
+                              ArmAction::Pending, ArmAction::Abort};
+    for (int i = 0; i < 4; ++i) {
+        CHECK(radio_link::decode_frame(r.sent[i].bytes.data(),
+                                       r.sent[i].bytes.size(),
+                                       a) == radio_link::FrameStatus::Ok);
+        CHECK(gate.on_frame(a, 1100u * i) == want[i]);
+    }
+    // The retired un-arm request is not an alias.
+    request(yagi, 0x41, 13);
+    expect_ack(drain(h), 0x41, 13, kNotImplemented, 0);
+    CHECK(r.sent.size() == 4);
 
     // The radio fails: RADIO_ERROR with its status, and no second packet.
     r.result = RadioStatus::ErrTimeout;
@@ -364,24 +368,24 @@ static void test_value_table_once_a_second() {
     core.begin(nullptr, Antenna::Yagi);
     core.tick();
     auto f = drain(h);
-    CHECK(f.size() == 20);
-    // Row 1, "state": IDLE, so the app lets the config be edited.
-    CHECK(f[1].type == kValue && f[1].p[0] == 1 && f[1].p[1] == 20 &&
-          f[1].p[3] == 1);
-    CHECK(strcmp((const char*)f[1].p.data() + 7, "state") == 0);
-    CHECK(strcmp((const char*)f[3].p.data() + 7, "antenna") == 0 &&
-          f[3].p[3] == 1);
-    // Row 4, "front_end": the board's revision, as the host detected it.
-    CHECK(strcmp((const char*)f[4].p.data() + 7, "front_end") == 0 &&
-          f[4].p[3] == kFemKct8103l);
+    CHECK(f.size() == 19);
+    // Row 0, "state": IDLE, so the app lets the config be edited.
+    CHECK(f[0].type == kValue && f[0].p[0] == 0 && f[0].p[1] == 19 &&
+          f[0].p[3] == 1);
+    CHECK(strcmp((const char*)f[0].p.data() + 7, "state") == 0);
+    CHECK(strcmp((const char*)f[2].p.data() + 7, "antenna") == 0 &&
+          f[2].p[3] == 1);
+    // Row 3, "front_end": the board's revision, as the host detected it.
+    CHECK(strcmp((const char*)f[3].p.data() + 7, "front_end") == 0 &&
+          f[3].p[3] == kFemKct8103l);
     // Flags: on USB, RAM differs from flash, running defaults.
-    CHECK(f[2].p[3] == (0x01 | 0x02 | 0x08));
+    CHECK(f[1].p[3] == (0x01 | 0x02 | 0x08));
     h.now += 999;
     core.tick();
     CHECK(drain(h).empty());
     h.now += 1;
     core.tick();
-    CHECK(drain(h).size() == 20);
+    CHECK(drain(h).size() == 19);
 }
 
 static void test_flight_computer_only_requests_are_refused() {
@@ -428,7 +432,7 @@ static void test_a_reboot_never_reuses_a_sequence_number() {
         Core c(r, h);
         c.begin(nullptr, Antenna::Monopole, h.seq_saved);
         for (int i = 0; i < 40; ++i) {
-            request(c, i % 2 ? kRadioUnarm : kRadioArm, (uint8_t)(i + 1));
+            request(c, i % 2 ? kRadioAbort : kRadioArm, (uint8_t)(i + 1));
             (void)drain(h);
             for (const Sent& s : r.sent) {
                 const uint16_t q = frame_seq(s);
@@ -532,7 +536,7 @@ static void test_scan_refuses_what_it_cannot_do() {
 int main() {
     test_scan_reports_each_channel_and_returns_to_its_own();
     test_scan_refuses_what_it_cannot_do();
-    test_starts_on_defaults_as_a_receiver_at_arm_power();
+    test_starts_on_defaults_at_arm_power();
     test_hello_names_the_station();
     test_heard_frames_go_to_usb_as_radio_rx();
     test_config_is_checked_applied_and_saved();

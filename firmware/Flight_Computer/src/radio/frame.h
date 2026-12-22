@@ -17,7 +17,7 @@
  *   Heartbeat   state u8, battery_mV u16, uptime_s u32          (7 bytes)
  *   SelfTest    result_bits u16, battery_mV u16                 (4 bytes)
  *   Arm         key u32, ~key u32, target_id u8                 (9 bytes)
- *   UnArm       (empty)                                         (0 bytes)
+ *   Abort       as Arm                                          (9 bytes)
  *
  * Every number here is a proposal pending review (see README.md).
  */
@@ -50,14 +50,14 @@ enum class FrameType : uint8_t {
     Telemetry = 0x21,  // rocket -> ground, armed: latest sensors, packed
                        // (0x20 was the unpacked 57 B v1: retired)
     Arm = 0x10,        // ground -> rocket
-    UnArm = 0x11,      // ground -> rocket
+    Abort = 0x12,      // ground -> rocket (0x11 was the unkeyed UnArm:
+                       // retired, never reuse it)
 };
 
 /** Required payload length per type. */
 constexpr uint8_t kHeartbeatLen = 7;
 constexpr uint8_t kSelfTestLen = 4;
-constexpr uint8_t kArmLen = 9;
-constexpr uint8_t kUnArmLen = 0;
+constexpr uint8_t kArmLen = 9;  // Arm and Abort
 // Layouts in src/app/status_report.h (STATUS_REPORT_LEN, TELEMETRY_LEN).
 constexpr uint8_t kStatusLen = 45;
 constexpr uint8_t kTelemetryLen = 44;

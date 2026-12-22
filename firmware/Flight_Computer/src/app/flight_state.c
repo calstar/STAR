@@ -7,7 +7,7 @@ flight_state_t flight_state_next(flight_state_t state, flight_event_t event) {
         case FLIGHT_IDLE:
             return event == FLIGHT_EV_ARM ? FLIGHT_ARMED : state;
         case FLIGHT_ARMED:
-            if (event == FLIGHT_EV_UNARM) {
+            if (event == FLIGHT_EV_ABORT) {
                 return FLIGHT_IDLE;
             }
             return event == FLIGHT_EV_LAUNCH_DETECTED ? FLIGHT_LAUNCHED : state;

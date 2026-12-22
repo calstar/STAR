@@ -18,26 +18,14 @@ void ArmGate::tick(uint32_t now_ms) {
     }
 }
 
-void ArmGate::note_seq(uint16_t seq) {
-    if (!have_last_ || seq_newer(seq, last_seq_)) {
-        last_seq_ = seq;
-        have_last_ = true;
-    }
-}
-
 ArmAction ArmGate::on_frame(const Frame& f, uint32_t now_ms) {
     tick(now_ms);
 
-    if (f.type == FrameType::UnArm) {
-        pending_ = false;
-        note_seq(f.seq);
-        return ArmAction::Disarm;
-    }
-    if (f.type != FrameType::Arm) {
+    if (f.type != FrameType::Arm && f.type != FrameType::Abort) {
         return ArmAction::None;
     }
 
-    // From here on, any rejection also cancels a pending first ARM.
+    // From here on, any rejection also cancels a pending first frame.
     const uint32_t key = get_u32(f.payload);
     const uint32_t key_inv = get_u32(f.payload + 4);
     const uint8_t target = f.payload[8];
@@ -54,14 +42,17 @@ ArmAction ArmGate::on_frame(const Frame& f, uint32_t now_ms) {
         pending_ = false;
         return ArmAction::RejectStale;
     }
-    note_seq(f.seq);
+    last_seq_ = f.seq;
+    have_last_ = true;
 
-    if (pending_ && f.seq == static_cast<uint16_t>(pending_seq_ + 1u)) {
+    if (pending_ && f.type == pending_type_ &&
+        f.seq == static_cast<uint16_t>(pending_seq_ + 1u)) {
         pending_ = false;
-        return ArmAction::Arm;
+        return f.type == FrameType::Arm ? ArmAction::Arm : ArmAction::Abort;
     }
-    // First valid ARM, or the second one was not consecutive: start over.
+    // First valid frame, or the second one was not its pair: start over.
     pending_ = true;
+    pending_type_ = f.type;
     pending_seq_ = f.seq;
     pending_ms_ = now_ms;
     return ArmAction::Pending;

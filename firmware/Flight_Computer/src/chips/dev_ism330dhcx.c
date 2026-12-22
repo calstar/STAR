@@ -178,24 +178,6 @@ int ism330_read(const dev_bus_t* bus, ism330_sample_t* out) {
     return DEV_OK;
 }
 
-int ism330_fifo_word(const dev_bus_t* bus, ism330_fifo_word_t* out) {
-    if (!bus || !out) {
-        return DEV_ERR_PARAM;
-    }
-    const uint8_t tx[8] = {(uint8_t)(SPI_READ | REG_FIFO_DATA_OUT_TAG)};
-    uint8_t rx[8];
-    if (bus->xfer(bus->ctx, tx, rx, sizeof(tx)) != DEV_OK) {
-        return DEV_ERR_BUS;
-    }
-    /* TAG_SENSOR[7:3], TAG_CNT[2:1], TAG_PARITY[0] (Table 158, p.85) */
-    out->tag = (uint8_t)(rx[1] >> 3);
-    out->cnt = (uint8_t)((rx[1] >> 1) & 0x03U);
-    for (int i = 0; i < 3; ++i) {
-        out->xyz[i] = le16(&rx[2 + 2 * i]);
-    }
-    return DEV_OK;
-}
-
 int ism330_fifo_burst(const dev_bus_t* bus, ism330_fifo_word_t* out,
                       uint16_t n) {
     if (!bus || !out || n > ISM330_BURST_MAX) {
@@ -213,6 +195,8 @@ int ism330_fifo_burst(const dev_bus_t* bus, ism330_fifo_word_t* out,
     if (bus->xfer(bus->ctx, tx, rx, len) != DEV_OK) {
         return DEV_ERR_BUS;
     }
+    /* Per word: TAG_SENSOR[7:3], TAG_CNT[2:1], TAG_PARITY[0] (Table 158,
+     * p.85), then the six data bytes. */
     for (uint16_t k = 0; k < n; ++k) {
         const uint8_t* w = &rx[1U + 7U * k];
         out[k].tag = (uint8_t)(w[0] >> 3);

@@ -59,8 +59,8 @@ pub enum Purpose {
     LogWipe,
     LogTest, // LOG_TEST: the eMMC write/read-back check
     LogSelect,
-    Ground,   // RADIO_ARM / RADIO_UNARM to a receiver board
-    SelfTest, // SELF_TEST: the board checks its chips again
+    Ground { id: u32 }, // RADIO_ARM / RADIO_ABORT to a ground station
+    SelfTest,           // SELF_TEST: the board checks its chips again
     // The ground stations (stations.rs): which antenna a Heltec is, and the
     // second station's radio settings.
     StationSet { link: stations::Link },
@@ -106,9 +106,10 @@ pub enum Command {
     FlightCheckCard,
     FlightCard { card: u8 }, // which card the Flights tab reads: 0 eMMC, 1 SD NAND (the backup)
     DismissNotice,
-    // Receiver board: Arm / Un-arm the rocket, retried until it shows it.
+    // Arm the rocket, or abort (before launch), retried until it shows it.
+    // Abort replaces an Arm still being retried.
     GroundArm,
-    GroundUnarm,
+    GroundAbort,
     // Ground station position: from the rocket's latest fix, typed, or none.
     GroundStationFromFix,
     GroundStationSet { text: String },
@@ -170,10 +171,9 @@ pub enum Mode {
     /// Nothing connected (and no replay): the offline tools only.
     #[default]
     None,
-    /// The flight computer itself on the bench, over USB (role TRANSMITTER).
+    /// The flight computer itself on the bench, over USB .
     Bench,
-    /// A ground station (a Heltec, or a flight computer with role RECEIVER),
-    /// or a radio log being replayed: the rocket is heard over the radio.
+    /// A ground station (firmware/Ground_Station), or a radio log being replayed: the rocket is heard over the radio.
     Ground,
 }
 
@@ -416,27 +416,35 @@ impl Controller {
         });
     }
 
-    /// The link Arm and Un-arm go out on: the yagi station, or a flight
-    /// computer in the receiver role (it arms from wherever it is). Two
-    /// stations on the same antenna (two monopoles, the field setup of
-    /// 2026-12-05): the one the app connected to first, named by board ID.
-    fn arming_link(&self) -> Result<Link, String> {
+    /// This link is a ground station that can send now.
+    fn station_ready(&self, link: Link) -> bool {
+        match link {
+            Link::Primary => self.sh.client.is_ready() && stations::is_station(self.sh.client.info.as_ref()),
+            Link::Second => self.second.as_ref().is_some_and(|s| s.client.is_ready() && stations::is_station(s.client.info.as_ref())),
+        }
+    }
+
+    fn any_open(&self) -> bool {
+        self.sh.client.is_open() || self.second.as_ref().is_some_and(|s| s.client.is_open())
+    }
+
+    /// The link a new Arm or Abort goes out on. One station ready: that one,
+    /// whichever antenna and port it is. Two: the yagi, pointed at the rocket.
+    /// Two on the same antenna (two monopoles, the field setup of
+    /// 2026-12-05): the one the app connected to first, a rule the operator
+    /// chooses by connecting that board first (arm_via names it by board ID).
+    fn sending_link(&self) -> Result<Link, String> {
         if self.replay.is_some() {
             return Err("Replaying a radio log: nothing is sent".into());
         }
-        if !self.sh.client.is_ready() || !self.receiver() {
-            return Err("No receiver connected".into());
-        }
-        if !self.second.as_ref().is_some_and(|s| s.client.is_ready()) {
-            return Ok(Link::Primary); // one station, whichever antenna it is on
-        }
-        // Two: the yagi sends, pointed at the rocket. Two on the same antenna:
-        // the first-connected one, a rule the operator chooses by connecting
-        // that board first (arm_via names it by its board ID).
-        let names = [self.station_name(Link::Primary), self.station_name(Link::Second)];
-        match (names[0] == "yagi", names[1] == "yagi") {
+        match (self.station_ready(Link::Primary), self.station_ready(Link::Second)) {
+            (false, false) => Err("No ground station connected".into()),
+            (true, false) => Ok(Link::Primary),
             (false, true) => Ok(Link::Second),
-            _ => Ok(Link::Primary),
+            (true, true) => {
+                let yagi = |l| self.station_name(l) == "yagi";
+                Ok(if yagi(Link::Second) && !yagi(Link::Primary) { Link::Second } else { Link::Primary })
+            }
         }
     }
 
@@ -474,7 +482,7 @@ impl Controller {
     }
 
     fn start_replay(&mut self, path: &std::path::Path) {
-        if self.sh.client.is_open() {
+        if self.any_open() {
             return self.sh.warn("Replay", REPLAY_BUSY);
         }
         match Replay::new(path) {
@@ -542,12 +550,12 @@ impl Controller {
     fn route_station(&mut self, link: Link, purpose: Purpose, res: Result<Frame, String>) {
         use Purpose::*;
         match purpose {
-            Ground => {
+            Ground { id } => {
                 let client = match (link, self.second.as_mut()) {
                     (Link::Second, Some(s)) => &mut s.client,
                     _ => &mut self.sh.client,
                 };
-                self.ground.on_reply(client, res)
+                self.ground.on_reply(client, id, res)
             }
             StationSet { .. } => match config::ack_of(res) {
                 Ok(()) => self.client_mut(link).request(msg::GET_STATUS, &[], Status),
@@ -647,19 +655,27 @@ impl Controller {
             FlightWipe { confirm } => self.flights.wipe(&mut self.sh, &confirm),
             FlightCheckCard => self.flights.check_card(&mut self.sh),
             FlightCard { card } => self.flights.select_card(&mut self.sh, card),
-            GroundArm | GroundUnarm => match self.arming_link() {
-                Ok(link) => {
-                    let arm = c == GroundArm;
-                    let client = match (link, self.second.as_mut()) {
-                        (Link::Second, Some(s)) => &mut s.client,
-                        _ => &mut self.sh.client,
-                    };
-                    self.ground.command(client, arm)
+            GroundArm | GroundAbort => {
+                // An Abort that replaces an Arm goes out on the Arm's station:
+                // on the other one it would collide with the Arm still on the air.
+                let pinned = self.ground.command_link().filter(|l| self.station_ready(*l));
+                match pinned.map_or_else(|| self.sending_link(), Ok) {
+                    Ok(link) => {
+                        let client = match (link, self.second.as_mut()) {
+                            (Link::Second, Some(s)) => &mut s.client,
+                            _ => &mut self.sh.client,
+                        };
+                        if c == GroundArm {
+                            self.ground.arm(link, client)
+                        } else {
+                            self.ground.abort(link, client)
+                        }
+                    }
+                    Err(e) => self.sh.warn(if c == GroundArm { "Not armed" } else { "Not aborted" }, e),
                 }
-                Err(e) => self.sh.warn(if c == GroundArm { "Not armed" } else { "Not un-armed" }, e),
-            },
+            }
             StationConnect { port } => {
-                if ready && self.receiver() && self.ports.iter().any(|(d, _)| *d == port) {
+                if self.station_ready(Link::Primary) && self.ports.iter().any(|(d, _)| *d == port) {
                     self.connect_second(&port)
                 }
             }
@@ -720,14 +736,16 @@ impl Controller {
                     self.conn = format!("Connected: {}  ·  firmware {}", self.port_label(&self.port), info.fw_git);
                     self.live.restart();
                     self.heartbeats.clear();
-                    self.ground.clear();
-                    self.radio_log = None; // a new log for this connection
+                    if !self.station_ready(Link::Second) {
+                        self.ground.clear();
+                        self.radio_log = None; // a new log for this connection
+                    } // else the second station carried on: so do its rocket and any command
                     self.replay = None;
                     self.sh.client.request(msg::GET_STATUS, &[], Purpose::Status);
                     self.live.push_stream(&mut self.sh);
                     self.config.read_board(&mut self.sh, true);
                     // The flight log is read once the board turns out to be on the
-                    // bench: a ground station keeps none (a receiver's card is off).
+                    // bench: a ground station keeps none .
                     self.flights_pending = true;
                 }
                 Event::Disconnected(why) => {
@@ -772,9 +790,8 @@ impl Controller {
         self.tick_second();
         self.tick_replay();
         self.note_armed();
-        // Arm/Un-arm: confirmed yet, or send again, on the link it went out on.
-        if self.ground.busy() {
-            let link = self.arming_link().unwrap_or(Link::Primary);
+        // Arm/Abort: confirmed yet, or send again, on the link it went out on.
+        if let Some(link) = self.ground.command_link() {
             let client = match (link, self.second.as_mut()) {
                 (Link::Second, Some(s)) => &mut s.client,
                 _ => &mut self.sh.client,
@@ -808,7 +825,7 @@ impl Controller {
             LogInfo { .. } | LogSessions { .. } | LogRead { .. } | LogAbort | LogWipe | LogTest | LogSelect => {
                 self.flights.on_reply(&mut self.sh, purpose, res)
             }
-            Ground | StationSet { .. } | StationConfigRead | StationConfigSet | StationConfigSave => {
+            Ground { .. } | StationSet { .. } | StationConfigRead | StationConfigSet | StationConfigSave => {
                 self.route_station(Link::Primary, purpose, res)
             }
             SelfTest => self.on_self_test(res),
@@ -838,21 +855,12 @@ impl Controller {
         self.sh.client.is_ready() && self.last_heartbeat.elapsed() > HEARTBEAT_LIMIT
     }
 
-    /// What is connected: see [`Mode`]. A board counts once it has sent its
-    /// value table (its role row says transmitter or receiver; a Heltec's INFO
-    /// says so at once).
+    /// What is connected: see [`Mode`]. A ground station's INFO says it is one.
     pub fn mode(&self) -> Mode {
-        let info = self.sh.client.info.as_ref();
-        if self.sh.client.is_ready() {
-            if stations::is_station(info) || self.receiver() {
-                Mode::Ground
-            } else if self.sh.values.is_empty() {
-                Mode::None // connecting: the role is not known yet
-            } else {
-                Mode::Bench
-            }
-        } else if self.replay.is_some() {
-            Mode::Ground
+        if self.sh.client.is_ready() && !self.station_ready(Link::Primary) {
+            Mode::Bench
+        } else if self.station_ready(Link::Primary) || self.station_ready(Link::Second) || self.replay.is_some() {
+            Mode::Ground // the second station carries on when the first drops out
         } else {
             Mode::None
         }
@@ -860,29 +868,24 @@ impl Controller {
 
     fn mode_view(&self) -> ModeView {
         let mode = self.mode();
-        let station = stations::is_station(self.sh.client.info.as_ref());
         let open = self.sh.client.is_open();
         let tabs: &[&str] = match mode {
             Mode::None => &[TAB_STATUS, TAB_FLIGHTS, TAB_MAP],
             Mode::Bench => &[TAB_STATUS, TAB_LIVE, TAB_CONFIG, TAB_FLIGHTS, TAB_MAP],
-            Mode::Ground if !open => &[TAB_ROCKET, TAB_MAP, TAB_FLIGHTS], // a replay
+            Mode::Ground if !open => &[TAB_ROCKET, TAB_MAP, TAB_FLIGHTS], // a replay, or the second station alone
             Mode::Ground => &[TAB_ROCKET, TAB_MAP, TAB_CONFIG],
         };
         let (label, detail) = match mode {
-            Mode::None if open => ("Connecting…", "Waiting for the board's value table to tell what it is."),
+            Mode::None if open => ("Connecting…", "Waiting for the board to say what it is."),
             Mode::None => ("Not connected", "Pick a port and press Connect. Downloaded flights and radio logs open without a board."),
             Mode::Bench => (
                 "Bench: flight computer over USB",
                 "The flight computer itself: its own readings, settings, self-test and flight log, over the USB cable.",
             ),
-            Mode::Ground if !open => ("Replay: radio log", "A radio log played back as a ground station heard it. No board is connected."),
-            Mode::Ground if station => (
-                "Ground station: rocket over radio",
-                "A Heltec ground station. Everything about the rocket was heard over the radio; the board itself only listens and sends Arm / Un-arm.",
-            ),
+            Mode::Ground if self.replay.is_some() => ("Replay: radio log", "A radio log played back as a ground station heard it. No board is connected."),
             Mode::Ground => (
                 "Ground station: rocket over radio",
-                "A flight computer with role Receiver. Everything about the rocket was heard over the radio; this board runs the radio only.",
+                "A Heltec ground station. Everything about the rocket was heard over the radio; the board itself only listens and sends Arm / Abort.",
             ),
         };
         ModeView {
@@ -891,8 +894,8 @@ impl Controller {
             detail: detail.into(),
             tabs: tabs.iter().map(|t| t.to_string()).collect(),
             self_test: mode == Mode::Bench,
-            can_replay: !open,
-            replay_note: if open { REPLAY_BUSY.into() } else { String::new() },
+            can_replay: !self.any_open(),
+            replay_note: if self.any_open() { REPLAY_BUSY.into() } else { String::new() },
             map_track: if mode == Mode::Ground { "ground".into() } else { "flight".into() },
         }
     }
@@ -910,7 +913,6 @@ impl Controller {
         let lost = self.heartbeat_lost();
         let mode = self.mode();
         let ground = mode == Mode::Ground;
-        let station = stations::is_station(self.sh.client.info.as_ref());
         let rocket_or_board = if ground { self.ground.rocket_state() } else { self.sh.state() };
         View {
             mode: self.mode_view(),
@@ -943,10 +945,10 @@ impl Controller {
                 Mode::None => None,
             },
             notices: self.sh.notices.clone(),
-            status: status::view(&self.sh, &self.messages, ground, station),
+            status: status::view(&self.sh, &self.messages, ground),
             stages: stages::stages(rocket_or_board),
             live: self.live_view(),
-            config: self.config.view(&self.sh, ground, station),
+            config: self.config.view(&self.sh, ground),
             flights: self.flights.view(&self.sh),
             ground: self.ground_view(),
             recording: self.live.recorder.view(),
@@ -962,7 +964,7 @@ impl Controller {
             let armed = self.ground.rocket_state().is_some_and(|s| s >= p::state::ARMED);
             let note = match (self.live.has_data(), self.live.receiving(), armed) {
                 (_, true, _) => None,
-                (_, false, true) => Some("Armed: waiting for its telemetry (10 a second at the default settings).".into()),
+                (_, false, true) => Some("Armed: waiting for its telemetry (5 a second at the default settings).".into()),
                 (false, false, false) => Some(
                     "Telemetry starts when the rocket is armed. Until then it sends only a heartbeat and a status report \
                      about every 10 s: see the Ground tab."
@@ -984,7 +986,7 @@ impl Controller {
     fn ground_view(&self) -> ground::GroundView {
         let replaying = self.replay.is_some();
         let mut g = self.ground.view(self.mode() == Mode::Ground);
-        let arming = self.arming_link();
+        let sending = self.ground.command_link().map_or_else(|| self.sending_link(), Ok);
         let (p1, p2) = if replaying {
             ("replay".to_string(), "replay".to_string())
         } else {
@@ -998,20 +1000,21 @@ impl Controller {
                 self.second.as_ref().map_or_else(String::new, |s| stations::board_id(s.client.info.as_ref())),
             ]
         };
-        g.stations = stations::station_views(&self.ground.merge, [&p1, &p2], &ids, arming.as_ref().ok().copied());
-        g.can_arm = arming.is_ok();
-        g.arm_via = match &arming {
+        g.stations = stations::station_views(&self.ground.merge, [&p1, &p2], &ids, sending.as_ref().ok().copied());
+        g.can_arm = sending.is_ok();
+        g.arm_via = match &sending {
             Ok(link)
-                if self.second.as_ref().is_some_and(|s| s.client.is_ready())
+                if self.station_ready(Link::Primary)
+                    && self.station_ready(Link::Second)
                     && self.station_name(Link::Primary) == self.station_name(Link::Second) =>
             {
                 format!(
-                    "Arm and Un-arm go out on the first-connected {} station ({})",
+                    "Arm and Abort go out on the first-connected {} station ({})",
                     self.station_name(*link),
                     stations::board_id(self.sh.client.info.as_ref())
                 )
             }
-            Ok(link) => format!("Arm and Un-arm go out on the {} station", self.station_name(*link)),
+            Ok(link) => format!("Arm and Abort go out on the {} station", self.station_name(*link)),
             Err(e) => e.clone(),
         };
         if let Some(s) = &self.second {
@@ -1042,11 +1045,6 @@ impl Controller {
     /// Every fix of the flight on the Ground tab, for the map.
     pub fn track(&self) -> ground::Track {
         self.ground.track()
-    }
-
-    /// The connected board's role (its "role" row) is the receiver.
-    fn receiver(&self) -> bool {
-        self.sh.value("role").and_then(|v| v.label()) == Some("RECEIVER")
     }
 
     pub fn shutdown(&mut self) {

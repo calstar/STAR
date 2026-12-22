@@ -42,8 +42,8 @@ pub enum Link {
     Second = 1,
 }
 
-/// "yagi", "monopole" (a Heltec, from its antenna row or its INFO), or
-/// "receiver" (a flight computer in the receiver role).
+/// "yagi" or "monopole", from its antenna row or its INFO; "receiver" if
+/// neither says.
 pub fn station_name(values: &[Option<p::Value>], info: Option<&Info>) -> String {
     if let Some(l) = values.iter().flatten().find(|v| v.name == "antenna").and_then(|v| v.label()) {
         return l.to_lowercase();
@@ -120,9 +120,9 @@ struct Seen {
     by: u8, // bit per Link
 }
 
-/// A frame a ground station sends to the rocket (frame.h FrameType Arm, UnArm).
+/// A frame a ground station sends to the rocket (frame.h FrameType Arm, Abort).
 pub fn uplink(ty: u8) -> bool {
-    ty == crate::radio::frame_type::ARM || ty == crate::radio::frame_type::UNARM
+    ty == crate::radio::frame_type::ARM || ty == crate::radio::frame_type::ABORT
 }
 
 /// One stream from two stations: the first copy of each frame passes.
@@ -130,6 +130,9 @@ pub fn uplink(ty: u8) -> bool {
 pub struct Merge {
     seen: HashMap<(u16, u8, u32), Seen>,
     last_seq: Option<u16>,
+    /// The last new frame was sent before one already heard (the other
+    /// station delivered it late): what it says is old.
+    pub late: bool,
     /// Frames the rocket sent since the first heard, by sequence number.
     pub expected: u64,
     /// Frames heard by at least one station.
@@ -139,7 +142,7 @@ pub struct Merge {
 
 impl Merge {
     /// True the first time this frame is heard, by either station. A ground
-    /// station's own Arm / Un-arm, heard by the other station, is not the
+    /// station's own Arm / Abort, heard by the other station, is not the
     /// rocket's: it never enters the merge, the shares or the loss count
     /// (its sequence numbers are the station's, not the rocket's).
     pub fn first(&mut self, now: Instant, link: Link, name: &str, rx: &RadioRx) -> bool {
@@ -177,7 +180,8 @@ impl Merge {
             Step::Ahead(a) => a as u64,
             Step::Late => 0,
         };
-        if step != Step::Late {
+        self.late = step == Step::Late;
+        if !self.late {
             self.last_seq = Some(rx.seq);
         }
         true
@@ -372,7 +376,7 @@ pub struct StationView {
     pub signal: String,
     pub last: String,
     pub stale: bool,
-    /// It sends Arm / Un-arm.
+    /// It sends Arm / Abort.
     pub arms: bool,
     /// Its board ID (a Heltec's MAC); empty in a replay.
     pub id: String,

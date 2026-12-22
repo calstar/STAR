@@ -6,15 +6,16 @@
  *
  *   power on -> SELF_TEST -(done)-> IDLE -(Arm)-> ARMED -(launch)-> LAUNCHED
  *                                     ^             |                  |
- *                                     +--(Un-arm)---+            (apogee)
+ *                                     +--(Abort)----+            (apogee)
  *                                                                      v
  *                                                                  RECOVERY
  *
  * This file is only the transition table: which event moves which state
  * where. It does no I/O and owns no timers, so it runs unchanged on a laptop
- * (tests/emmc) and on the board. Nothing raises LAUNCH_DETECTED or
- * APOGEE_DETECTED today: flight_detect.c detects launch, apogee and landing
- * but only records them (REC_EVENT), so the board stays ARMED in flight.
+ * (tests/emmc) and on the board. sensors_task raises LAUNCH_DETECTED when
+ * flight_detect.c sees a launch: from then on no command from the ground can
+ * stop the log. Nothing raises APOGEE_DETECTED: apogee and landing are only
+ * recorded (REC_EVENT), so the board stays LAUNCHED until power-off.
  */
 
 #include <stdbool.h>
@@ -35,7 +36,7 @@ typedef enum {
 typedef enum {
     FLIGHT_EV_SELF_TEST_DONE = 0,
     FLIGHT_EV_ARM,
-    FLIGHT_EV_UNARM,
+    FLIGHT_EV_ABORT,
     FLIGHT_EV_LAUNCH_DETECTED,
     FLIGHT_EV_APOGEE_DETECTED,
     FLIGHT_EVENT_COUNT
@@ -43,17 +44,16 @@ typedef enum {
 
 /*
  * The state after `event` arrives in `state`. An event the diagram does not
- * draw from that state leaves it unchanged: Un-arm after launch is ignored,
+ * draw from that state leaves it unchanged: Abort after launch is ignored,
  * Arm while armed is ignored. An out-of-range state or event also returns
  * `state` unchanged.
  */
 flight_state_t flight_state_next(flight_state_t state, flight_event_t event);
 
 /*
- * Whether the eMMC flight log records in this state. At this stage it starts
- * at ARMED, not LAUNCHED, because launch detection is not implemented: a log
- * that waited for "launch detected" would never start. ARMED, LAUNCHED and
- * RECOVERY record; SELF_TEST and IDLE leave the eMMC untouched.
+ * Whether the eMMC flight log records in this state. It starts at ARMED, not
+ * LAUNCHED, so the pad and the launch itself are in the log. ARMED, LAUNCHED
+ * and RECOVERY record; SELF_TEST and IDLE leave the eMMC untouched.
  */
 bool flight_state_logs_to_emmc(flight_state_t state);
 

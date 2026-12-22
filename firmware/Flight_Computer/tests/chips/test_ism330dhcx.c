@@ -140,10 +140,10 @@ static void test_fifo_words_status_and_reset(void) {
     CHECK(ism330_fifo_status(&bus, &words, &overrun) == DEV_OK);
     CHECK(words == 2 && !overrun);
     ism330_fifo_word_t w;
-    CHECK(ism330_fifo_word(&bus, &w) == DEV_OK);
+    CHECK(ism330_fifo_burst(&bus, &w, 1) == DEV_OK);
     CHECK(w.tag == ISM330_TAG_GYRO && w.cnt == 3);
     CHECK(w.xyz[0] == 1 && w.xyz[1] == -2 && w.xyz[2] == 300);
-    CHECK(ism330_fifo_word(&bus, &w) == DEV_OK);
+    CHECK(ism330_fifo_burst(&bus, &w, 1) == DEV_OK);
     CHECK(w.tag == ISM330_TAG_ACCEL && w.cnt == 3);
     CHECK(w.xyz[0] == -32768 && w.xyz[2] == 32767);
     CHECK(ism330_fifo_status(&bus, &words, &overrun) == DEV_OK);
@@ -174,7 +174,7 @@ static void test_fifo_words_status_and_reset(void) {
     /* A dead bus is reported, not read as an empty FIFO. */
     f.fail_after = (int)f.transfers;
     CHECK(ism330_fifo_status(&bus, &words, &overrun) == DEV_ERR_BUS);
-    CHECK(ism330_fifo_word(&bus, &w) == DEV_ERR_BUS);
+    CHECK(ism330_fifo_burst(&bus, &w, 1) == DEV_ERR_BUS);
     CHECK(ism330_fifo_reset(&bus) == DEV_ERR_BUS);
 }
 

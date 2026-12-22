@@ -12,10 +12,7 @@ impl Sink for S {
     fn emit(&self, event: &str, p: serde_json::Value) {
         if event == "view" {
             *self.1.lock().unwrap() =
-                format!("{} | state {:?} | live {:?} | role {:?}", p["link"]["text"], p["state"], p["live"]["error"], {
-                    let t = p.to_string();
-                    t.find("RECEIVER").map(|_| "RECEIVER").or(t.find("TRANSMITTER").map(|_| "TRANSMITTER"))
-                });
+                format!("{} | state {:?} | live {:?} | mode {:?}", p["link"]["text"], p["state"], p["live"]["error"], p["mode"]["mode"]);
             return;
         }
         let mut n = [0; 5];

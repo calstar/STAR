@@ -503,8 +503,8 @@ emmc_status_t emmc_log_open(emmc_log_t* log) {
     if (recording) {
         return EMMC_ERR_NOT_READY;
     }
-    /* Chunks sealed at Un-arm may still be waiting for the card. Write them
-     * first, or a download right after Un-arm misses the end of the flight
+    /* Chunks sealed at Abort may still be waiting for the card. Write them
+     * first, or a download right after Abort misses the end of the flight
      * (the session list and LOG_INFO would stop at the last chunk written).
      * Bounded: nothing new is queued while not recording. */
     for (uint32_t i = 0;

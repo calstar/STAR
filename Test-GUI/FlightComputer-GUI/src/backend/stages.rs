@@ -20,7 +20,7 @@ const STAGES: [(u8, &str, &str); 5] = [
     (state::IDLE, "Idle", "Radio heartbeat with the battery; sensors and GPS off"),
     (state::ARMED, "Armed", "Altimeter powered; full-rate data and GPS"),
     (state::LAUNCHED, "Launched", "In flight"),
-    (state::RECOVERY, "Recovery", "Pyros fire at programmed times and altitudes"),
+    (state::RECOVERY, "Recovery", "After apogee (the firmware does not enter it yet)"),
 ];
 
 /// The event from `from` to `to`, if the diagram draws one.
@@ -29,8 +29,8 @@ fn event(from: u8, to: u8) -> Option<&'static str> {
     match (from, to) {
         (SELF_TEST, IDLE) => Some("self test done"),
         (IDLE, ARMED) => Some("Arm command (radio)"),
-        (ARMED, IDLE) => Some("Un-arm command (radio)"),
-        (ARMED, LAUNCHED) => Some("launch detected (not in the firmware yet)"),
+        (ARMED, IDLE) => Some("Abort command (radio)"),
+        (ARMED, LAUNCHED) => Some("launch detected"),
         (LAUNCHED, RECOVERY) => Some("apogee detected (not in the firmware yet)"),
         _ => None,
     }

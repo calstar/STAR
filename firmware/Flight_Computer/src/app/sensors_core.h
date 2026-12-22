@@ -7,7 +7,7 @@
  * sensors_task on the board and in the host tests on a laptop.
  *
  *   IMU     batched in its FIFO at the configured ODR (imu_odr_hz; up to
- *           the chip's 6667 Hz, 1666 Hz by default: fc_config.c) and
+ *           the chip's 6667 Hz, which is the default: fc_config.c) and
  *           drained every imu_batch data-ready edges (EV_IMU, about 2 ms)
  *           in one FIFO_STATUS read and one burst (ism330_fifo_burst).
  *           Every sample is stamped with its own edge time from the board's
@@ -46,7 +46,7 @@ extern "C" {
 #define SENSORS_EV_HIGHG (1U << 1)
 
 /* The IMU at the chip's top ODR (6667 Hz, FIFO): what imu_odr_hz = 6667
- * gives, and the rate the host tests drive. Not the default (fc_config.c). */
+ * gives (the default), and the rate the host tests drive. */
 #define SENSORS_IMU_PERIOD_US 150U /* 6667 Hz (ISM330DHCX ODR) */
 #define SENSORS_IMU_BATCH 13U      /* edges per wake: 1.95 ms at 6667 Hz */
 /* The IMU temperature (OUT_TEMP) is read this often, not every batch. */
@@ -118,7 +118,7 @@ typedef struct {
     bool baro_have_d2;
     uint32_t baro_due_us;
     uint32_t baro_d2;
-    /* Launch/apogee/landing, recorded only (flight_detect.h): fed every IMU
+    /* Launch/apogee/landing (flight_detect.h): fed every IMU
      * and barometer sample while detect_on (sensors_core_detect). */
     bool detect_on;
     flight_detect_t detect;
@@ -139,6 +139,8 @@ void sensors_core_stop(sensors_core_t* core);
 /* Launch/apogee/landing detection on or off. Turned on, it starts afresh
  * (a new arming); its REC_EVENT records go to the sink with the samples. */
 void sensors_core_detect(sensors_core_t* core, bool on);
+/* A launch was detected this arming. */
+bool sensors_core_launched(const sensors_core_t* core);
 
 /* Handle events (SENSORS_EV_*), then any timeouts. The IMU's edge times
  * come from core->imu_edges; the high-g's from highg_edge_us. */

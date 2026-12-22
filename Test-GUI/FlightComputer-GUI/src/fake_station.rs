@@ -10,7 +10,7 @@
 //!
 //! [`FakeStation`] answers like `firmware/Ground_Station/src/ground_core.cpp`
 //! (PROTOCOL.md §8.1): INFO names the antenna, VALUE rows once a second, the
-//! config with the role pinned to RECEIVER, STATION_SET, and Arm / Un-arm (either
+//! config, STATION_SET, and Arm / Abort (either
 //! antenna sends them; the app picks which).
 
 use std::sync::{Arc, Mutex};
@@ -118,7 +118,7 @@ struct Listener {
     /// Share of frames this station misses.
     loss: f64,
     inbox: Vec<Vec<u8>>,
-    /// This station's own transmit sequence (its Arm / Un-arm frames).
+    /// This station's own transmit sequence (its Arm / Abort frames).
     tx_seq: u16,
 }
 
@@ -132,7 +132,10 @@ pub struct SimSky {
     next_hb: f64,
     next_tel: f64,
     heartbeats: u32,
+    /// Arm pairs sent to a sniffing rocket: it misses the first.
     arm_tries: u32,
+    /// The newest command number the rocket accepted, from any station (arm_gate.cpp).
+    last_command: Option<u16>,
     listeners: Vec<Listener>,
 }
 
@@ -152,6 +155,7 @@ impl SimSky {
             next_tel: 0.0,
             heartbeats: 0,
             arm_tries: 0,
+            last_command: None,
             listeners: Vec::new(),
         }))
     }
@@ -166,7 +170,10 @@ impl SimSky {
 
     /// A station starts listening; returns its index for [`SimSky::take`].
     fn listen(&mut self, antenna: Antenna, loss: f64) -> usize {
-        self.listeners.push(Listener { antenna, loss, inbox: Vec::new(), tx_seq: 0 });
+        // Each real station keeps its own count, so the two differ (saved in
+        // blocks of 64): the monopole's is ahead here.
+        let tx_seq = if antenna == Antenna::Monopole { 64 } else { 0 };
+        self.listeners.push(Listener { antenna, loss, inbox: Vec::new(), tx_seq });
         self.listeners.len() - 1
     }
 
@@ -174,10 +181,10 @@ impl SimSky {
         std::mem::take(&mut self.listeners[i].inbox)
     }
 
-    /// Station `from` sent an Arm or Un-arm pair: the other stations hear it
+    /// Station `from` sent an Arm or Abort pair: the other stations hear it
     /// too, at close range, numbered with the sender's own sequence (as the
-    /// real monopole hears the yagi beside it).
-    fn uplink(&mut self, from: usize, ty: u8) {
+    /// real monopole hears the yagi beside it). Returns the pair's last number.
+    fn uplink(&mut self, from: usize, ty: u8) -> u16 {
         for _ in 0..2 {
             let seq = self.listeners[from].tx_seq;
             self.listeners[from].tx_seq = seq.wrapping_add(1);
@@ -187,22 +194,34 @@ impl SimSky {
                 }
             }
         }
+        self.listeners[from].tx_seq.wrapping_sub(1)
+    }
+
+    /// The rocket's gate: a pair is taken only if both its numbers are newer
+    /// than the last accepted, whichever station sent that.
+    fn gate(&mut self, last: u16) -> bool {
+        let ok = self.last_command.is_none_or(|l| last.wrapping_sub(1).wrapping_sub(l) as i16 > 0);
+        if ok {
+            self.last_command = Some(last);
+        }
+        ok
     }
 
     /// A station sent the Arm pair. A sniffing rocket misses the first.
     fn arm(&mut self, from: usize) {
-        self.uplink(from, ft::ARM);
+        let seq = self.uplink(from, ft::ARM);
         self.arm_tries += 1;
-        if self.arm_tries >= 2 && self.state == state::IDLE {
+        if self.arm_tries >= 2 && self.gate(seq) && self.state == state::IDLE {
             self.state = state::ARMED;
             self.armed_at = Some(self.now());
             self.next_tel = 0.0;
         }
     }
 
-    fn unarm(&mut self, from: usize) {
-        self.uplink(from, ft::UNARM);
-        if self.state == state::ARMED {
+    /// A station sent the Abort pair: it works in ARMED only, not once launched.
+    fn abort(&mut self, from: usize) {
+        let seq = self.uplink(from, ft::ABORT);
+        if self.gate(seq) && self.state == state::ARMED {
             self.state = state::IDLE;
             self.armed_at = None;
             self.arm_tries = 0;
@@ -312,8 +331,7 @@ impl FakeStation {
             let mut s = sky.lock().unwrap();
             (s.listen(antenna, loss), s.now())
         };
-        let mut c = cfg::defaults();
-        c["role"] = 1;
+        let c = cfg::defaults();
         let mut reader = FrameReader::new();
         reader.mark_synced();
         Self {
@@ -364,8 +382,7 @@ impl FakeStation {
         if !self.has_saved {
             flags |= p::FLAG_CONFIG_DEFAULTS;
         }
-        let rows: [(&str, u8, u32, &str, &str); 18] = [
-            ("role", U8, 1, "", "TRANSMITTER,RECEIVER"),
+        let rows: [(&str, u8, u32, &str, &str); 17] = [
             ("state", U8, state::IDLE as u32, "", "SELF_TEST,IDLE,ARMED,LAUNCHED,RECOVERY"),
             ("flags", U8, flags as u32, "", ""),
             ("antenna", U8, self.antenna as u32, "", "MONOPOLE,YAGI"),
@@ -429,11 +446,7 @@ impl FakeStation {
                 let v = match pl.first() {
                     Some(&slot::ACTIVE) => self.active,
                     Some(&slot::SAVED) => self.saved,
-                    Some(&slot::DEFAULTS) => {
-                        let mut d = cfg::defaults();
-                        d["role"] = 1;
-                        d
-                    }
+                    Some(&slot::DEFAULTS) => cfg::defaults(),
                     _ => return self.ack(&fr, result::BAD_VALUE, 0),
                 };
                 let mut out = vec![pl[0]];
@@ -441,7 +454,6 @@ impl FakeStation {
                 self.send(msg::CONFIG, fr.seq, &out);
             }
             msg::CONFIG_SET => match cfg::unpack(&pl) {
-                Ok(v) if v["role"] != 1 => self.ack(&fr, result::BAD_VALUE, 19),
                 Ok(v) => {
                     self.active = v;
                     self.ack(&fr, result::OK, 0);
@@ -457,13 +469,13 @@ impl FakeStation {
                 self.active = self.saved;
                 self.ack(&fr, result::OK, 0);
             }
-            msg::RADIO_ARM | msg::RADIO_UNARM => {
+            msg::RADIO_ARM | msg::RADIO_ABORT => {
                 {
                     let mut sky = self.sky.lock().unwrap();
                     if fr.ty == msg::RADIO_ARM {
                         sky.arm(self.me)
                     } else {
-                        sky.unarm(self.me)
+                        sky.abort(self.me)
                     }
                 }
                 self.sends += 2;
@@ -565,14 +577,18 @@ mod tests {
         assert_eq!(sky.lock().unwrap().state(), state::IDLE, "the first Arm is missed");
         ask(&mut m, msg::RADIO_ARM, &[]);
         assert_eq!(sky.lock().unwrap().state(), state::ARMED, "armed by the monopole");
-        ask(&mut y, msg::RADIO_UNARM, &[]);
-        assert_eq!(sky.lock().unwrap().state(), state::IDLE, "un-armed by the yagi");
-        ask(&mut y, msg::RADIO_ARM, &[]);
-        ask(&mut y, msg::RADIO_ARM, &[]);
+        ask(&mut y, msg::RADIO_ABORT, &[]);
+        assert_eq!(sky.lock().unwrap().state(), state::ARMED, "the yagi's numbers are behind the monopole's: stale");
+        ask(&mut m, msg::RADIO_ABORT, &[]);
+        assert_eq!(sky.lock().unwrap().state(), state::IDLE, "aborted by the monopole");
+        ask(&mut m, msg::RADIO_ARM, &[]);
+        ask(&mut m, msg::RADIO_ARM, &[]);
         assert_eq!(sky.lock().unwrap().state(), state::ARMED);
         *t.lock().unwrap() = HOLD_S + 1.0;
         y.tick();
         assert_eq!(sky.lock().unwrap().state(), state::LAUNCHED);
+        ask(&mut m, msg::RADIO_ABORT, &[]);
+        assert_eq!(sky.lock().unwrap().state(), state::LAUNCHED, "Abort after launch is ignored");
         *t.lock().unwrap() = HOLD_S + 60.0;
         y.tick();
         assert_eq!(sky.lock().unwrap().state(), state::RECOVERY);
@@ -605,16 +621,12 @@ mod tests {
     }
 
     #[test]
-    fn the_station_names_its_antenna_and_keeps_the_receiver_role() {
+    fn the_station_names_its_antenna() {
         let (_, clock) = manual();
         let sky = SimSky::new(clock);
         let mut m = FakeStation::new(sky, Antenna::Monopole, 0.0);
         let info = p::Info::unpack(&ask(&mut m, msg::HELLO, &[])[0].payload).unwrap();
         assert_eq!(info.fw_git, "heltec monopole");
-        let mut tx = cfg::defaults();
-        tx["role"] = 0;
-        let a = Ack::unpack(&ask(&mut m, msg::CONFIG_SET, &cfg::pack(&tx).unwrap())[0].payload).unwrap();
-        assert_eq!((a.result, a.detail), (result::BAD_VALUE, 19));
         ask(&mut m, msg::STATION_SET, &[1]);
         assert_eq!(m.antenna, Antenna::Yagi);
     }

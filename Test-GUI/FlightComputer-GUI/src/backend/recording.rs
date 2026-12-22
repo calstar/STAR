@@ -1,5 +1,5 @@
 //! Flight data recording: every live sample (USB stream, or the rocket's
-//! telemetry on a receiver) from the moment the rocket is armed until STOP is
+//! telemetry on a ground station) from the moment the rocket is armed until STOP is
 //! pressed. Each row goes to a CSV file as it arrives
 //! (`Documents/STAR Flights/Flight data <date time>.csv`) and the file is
 //! flushed at least every [`FLUSH`], so a crash or a forgotten button loses at

@@ -89,7 +89,7 @@ export interface ConfigView {
   banner: string;
   banner_tone: Tone | null;
   link: [string, string][];
-  /** Telemetry, Un-arm, Range: the link's verdicts, first. */
+  /** Telemetry, Abort, Range: the link's verdicts, first. */
   verdicts: [string, string, Tone][];
   link_title: string;
   issues: string[];
@@ -208,7 +208,7 @@ export type Command =
   | { cmd: "flight_card"; card: number }
   | { cmd: "dismiss_notice" }
   | { cmd: "ground_arm" }
-  | { cmd: "ground_unarm" }
+  | { cmd: "ground_abort" }
   | { cmd: "ground_station_from_fix" }
   | { cmd: "ground_station_set"; text: string }
   | { cmd: "ground_station_clear" }
@@ -249,7 +249,7 @@ export interface Stage {
   how: string | null;
 }
 
-/** The Ground tab: a receiver board's view of the rocket (see ground.rs). */
+/** The Rocket tab: a ground station's view of the rocket (see ground.rs). */
 export interface GroundView {
   show: boolean;
   rocket: Toned | null;
@@ -267,9 +267,10 @@ export interface GroundView {
   stations: StationView[];
   merged: string;
   second: { open: boolean; ready: boolean; port: string; text: string; mismatch: string[] };
-  /** What the rocket's detector has seen this arming ("Launch, heard at 12.3 s"); logged only. */
+  /** What the rocket's detector has seen this arming ("Launch, heard at 12.3 s"). */
   detected: string[];
   arm_via: string;
+  /** A station is ready to send. Arm also waits for `busy`; Abort never does. */
   can_arm: boolean;
   log_file: string;
   replay: string | null;

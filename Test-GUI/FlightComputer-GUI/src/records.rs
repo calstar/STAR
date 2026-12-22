@@ -34,7 +34,7 @@ pub const GNSS_SIZE: usize = 49;
 pub const EVENT_SIZE: usize = 14;
 
 /// rec_event_t kinds and `why` bits (records.h): what the board's detector
-/// (flight_detect.c) thinks happened. Recorded only: the board acts on none.
+/// (flight_detect.c) thinks happened. Launch moves the board to LAUNCHED; it acts on no other.
 pub const EVENT_LAUNCH: u8 = 1;
 pub const EVENT_APOGEE: u8 = 2;
 pub const EVENT_LANDING: u8 = 3;

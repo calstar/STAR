@@ -33,14 +33,14 @@ typedef struct {
 } mode_outputs_t;
 
 /* Idle sniff timing (SX1262 DS 13.1.7, p.71; Megan, #182): listen 33 ms,
- * sleep 1 s. The ground must send Arm / Un-arm with a preamble longer than
+ * sleep 1 s. The ground must send Arm / Abort with a preamble longer than
  * the sleep (~1065 ms of symbols, lora_wake_preamble) or it can be missed. */
 #define MODE_SNIFF_RX_MS 33U
 #define MODE_SNIFF_SLEEP_MS 1000U
 
 mode_outputs_t mode_outputs(flight_state_t state);
 
-typedef enum { MODE_CMD_ARM = 1, MODE_CMD_DISARM } mode_command_t;
+typedef enum { MODE_CMD_ARM = 1, MODE_CMD_ABORT } mode_command_t;
 
 typedef enum {
     MODE_TO_IDLE_LOOP, /* IDLE: the Idle loop decides (Arm -> ARM_REQUESTED) */

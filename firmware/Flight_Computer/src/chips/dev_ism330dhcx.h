@@ -87,10 +87,6 @@ int ism330_fifo_reset(const dev_bus_t* bus);
  * overran since the last read (FIFO_OVR_LATCHED, cleared by this read). */
 int ism330_fifo_status(const dev_bus_t* bus, uint16_t* words, int* overrun);
 
-/* One word: FIFO_DATA_OUT_TAG (78h) and the six data bytes after it (p.85),
- * in a frame of its own. sensors_core reads in bursts (ism330_fifo_burst). */
-int ism330_fifo_word(const dev_bus_t* bus, ism330_fifo_word_t* out);
-
 /* n words (at most ISM330_BURST_MAX) in one frame from FIFO_DATA_OUT_TAG:
  * after FIFO_DATA_OUT_Z_H (7Eh) the chip rolls the address back to 78h and
  * pops the next word. DS13012 does not promise this; it was checked on the

@@ -29,7 +29,7 @@ const ui = {
   wipeOpen: false,
   wipeText: "",
   readings: [] as Reading[],
-  armConfirm: false, // the Ground tab's Arm waits for a second click
+  confirm: "" as "" | "arm" | "abort", // the Rocket tab's Arm / Abort waiting for its second click
   stationText: "", // the Ground tab's typed ground-station position
   secondPort: "", // the second ground station's port, as picked
   copied: "", // which coordinate was just copied
@@ -69,6 +69,19 @@ function set(patch: Partial<typeof ui>) {
   Object.assign(ui, patch);
   draw();
 }
+
+const CONFIRM_MS = 5000;
+let confirmTimer = 0;
+
+/** The first click of Arm or Abort. The second must come within 5 s. */
+function askConfirm(confirm: typeof ui.confirm) {
+  clearTimeout(confirmTimer);
+  confirmTimer = window.setTimeout(() => set({ confirm: "" }), CONFIRM_MS);
+  set({ confirm });
+}
+
+/** What a waiting confirm was decided on: any change of it drops the confirm. */
+const confirmBasis = (v: View | null) => JSON.stringify([v?.mode.mode, v?.state?.[0], v?.ground.can_arm]);
 
 // ---------------------------------------------------------------- pieces
 
@@ -560,7 +573,7 @@ function stationsCard(g: GroundView, v: View) {
             <thead><tr><th>Station</th><th>Heard</th><th>Share</th><th title="Frames no other station heard">Alone</th><th>Signal</th><th>Last</th><th></th></tr></thead>
             <tbody>${g.stations.map(
               (s, i) => html`<tr>
-                <td title=${s.port}>${s.name}${s.arms ? html` <span class="chip tone-warn" title="Arm and Un-arm go out on this station">arms</span>` : nothing}</td>
+                <td title=${s.port}>${s.name}${s.arms ? html` <span class="chip tone-warn" title="Arm and Abort go out on this station">arms</span>` : nothing}</td>
                 <td>${s.heard}</td><td>${s.share}</td>
                 <td>${s.alone}</td>
                 <td>${s.signal}</td>
@@ -623,17 +636,19 @@ function rocketTab(g: GroundView, v: View) {
             <dt>Last heard</dt><dd class=${g.heard_stale ? "stale" : ""}>${g.heard}</dd>
             <dt>Signal</dt><dd>${g.signal}</dd>
             <dt>Battery</dt><dd>${g.battery}</dd>
-            <dt title="The rocket's own launch/apogee/landing detection. It only logs them: nothing fires on it.">Detected</dt>
+            <dt title="The rocket's own launch/apogee/landing detection. Launch ends Abort; nothing fires on any of them.">Detected</dt>
             <dd data-testid="detected">${g.detected.length ? g.detected.join(" · ") : html`<span class="muted">nothing yet</span>`}</dd>
           </dl>
           <div class="ground-actions">
-            ${ui.armConfirm
-              ? html`<button class="danger" ?disabled=${g.busy} @click=${() => (set({ armConfirm: false }), send({ cmd: "ground_arm" }))}>
-                    Confirm: arm the rocket
+            ${ui.confirm
+              ? html`<button class="danger" ?disabled=${!g.can_arm || (ui.confirm === "arm" && g.busy)}
+                      @click=${() => (send({ cmd: ui.confirm === "arm" ? "ground_arm" : "ground_abort" }), set({ confirm: "" }))}>
+                    ${ui.confirm === "arm" ? "Confirm: arm the rocket" : "Confirm: abort"}
                   </button>
-                  <button class="ghost" @click=${() => set({ armConfirm: false })}>Cancel</button>`
-              : html`<button class="arm" ?disabled=${g.busy || !g.can_arm} @click=${() => set({ armConfirm: true })}>Arm</button>`}
-            <button ?disabled=${g.busy || !g.can_arm} @click=${() => send({ cmd: "ground_unarm" })}>Un-arm</button>
+                  <button class="ghost" @click=${() => set({ confirm: "" })}>Cancel</button>`
+              : html`<button class="arm" ?disabled=${g.busy || !g.can_arm} @click=${() => askConfirm("arm")}>Arm</button>
+                  <button ?disabled=${!g.can_arm} @click=${() => askConfirm("abort")}
+                    title="Ends the log and returns the rocket to Idle. Only until it launches: then the rocket ignores it.">Abort</button>`}
           </div>
           <p class="muted" data-testid="arm-via">${g.arm_via}</p>
           ${g.command
@@ -1011,6 +1026,7 @@ async function main() {
   root.replaceChildren(); // the "Starting…" placeholder; lit appends to what is there
   await api.listen({
     view: (v) => {
+      if (ui.confirm && confirmBasis(v) !== confirmBasis(view)) ui.confirm = "";
       view = v;
       draw();
     },

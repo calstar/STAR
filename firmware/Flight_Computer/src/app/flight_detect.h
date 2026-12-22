@@ -2,11 +2,13 @@
 #define STAR_FLIGHT_DETECT_H
 
 /*
- * Launch, apogee and landing detection: RECORD ONLY. It watches the IMU and
- * barometer samples as they go to the log and, when it thinks one of the
- * three happened, hands back a rec_event_t for the log. Nothing else: it
- * changes no flight state, fires nothing and moves no output. Each event is
- * reported at most once per arming (flight_detect_reset), in order.
+ * Launch, apogee and landing detection. It watches the IMU and barometer
+ * samples as they go to the log and, when it thinks one of the three
+ * happened, hands back a rec_event_t for the log. A launch also moves the
+ * board from ARMED to LAUNCHED, where Abort is ignored (sensors_task.c);
+ * apogee and landing are only recorded. Nothing fires and no output moves.
+ * Each event is reported at most once per arming (flight_detect_reset), in
+ * order.
  *
  *   launch   |accel| >= launch_accel_mg for launch_accel_us without a break
  *            (why = ACCEL; at_us = the first sample of that run), or the

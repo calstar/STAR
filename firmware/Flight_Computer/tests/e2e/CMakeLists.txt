@@ -23,6 +23,7 @@ set(SOURCES
     ${ROOT}/src/chips/dev_ms5611.c
     ${ROOT}/src/app/emmc_log.c
     ${ROOT}/src/app/flight_state.c
+    ${ROOT}/src/app/mode_core.c
     ${ROOT}/tests/fakes/fake_regs.c
     ${ROOT}/tests/fakes/fake_baro.c)
 

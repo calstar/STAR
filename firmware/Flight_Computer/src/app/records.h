@@ -80,7 +80,8 @@ typedef struct __attribute__((packed)) {
     uint8_t task_faults; /* health_t faults: bit per stalled worker */
 } rec_health_t;
 
-/* What flight_detect thinks happened. Recorded only: nothing acts on it. */
+/* What flight_detect thinks happened. A launch moves the board to LAUNCHED
+ * (sensors_task.c); apogee and landing are only recorded. */
 enum {
     REC_EVENT_LAUNCH = 1,
     REC_EVENT_APOGEE = 2,

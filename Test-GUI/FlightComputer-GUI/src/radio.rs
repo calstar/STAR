@@ -1,10 +1,10 @@
-//! What a receiver board hears from the rocket (PROTOCOL.md §8): each radio
+//! What a ground station hears from the rocket (PROTOCOL.md §8): each radio
 //! frame comes over USB as RADIO_RX. Layouts are the firmware's
 //! `src/app/status_report.h`; `tests/usb_frame.rs` holds the two together.
 
 use crate::protocol::Rd;
 
-/// One radio frame the receiver heard.
+/// One radio frame the station heard.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RadioRx {
     pub ty: u8,
@@ -18,7 +18,7 @@ pub mod frame_type {
     pub const HEARTBEAT: u8 = 0x01;
     pub const STATUS: u8 = 0x03;
     pub const ARM: u8 = 0x10;
-    pub const UNARM: u8 = 0x11;
+    pub const ABORT: u8 = 0x12;
     /// The unpacked 57 B v1, retired by the firmware; still read in old recordings.
     pub const TELEMETRY_V1: u8 = 0x20;
     /// The packed 44 B frame (status_report.h).
@@ -112,7 +112,7 @@ impl Status {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Telemetry {
     pub state: u8,
-    /// What the rocket's detector has seen this arming (recorded only):
+    /// What the rocket's detector has seen this arming:
     /// [DETECTED_LAUNCH], [DETECTED_APOGEE], [DETECTED_LANDING]. Packed frame only.
     pub detected: u8,
     pub uptime_ms: u32,

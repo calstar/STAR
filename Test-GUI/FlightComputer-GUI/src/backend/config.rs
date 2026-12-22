@@ -31,7 +31,7 @@ const MODULATION: [&str; 3] = ["radio_sf", "radio_bw_hz", "radio_cr"];
 /// rocket sends telemetry instead (cfg::telemetry_busy).
 const HEARTBEATS: [(&str, &str); 2] = [("hb_self_test_ms", "self-test"), ("hb_idle_ms", "idle")];
 /// Above this share of the telemetry interval on air, a note: an armed rocket
-/// hears an Un-arm only between its frames, and each Un-arm try waits longer.
+/// hears an Abort only between its frames, and each Abort try waits longer.
 const TELEMETRY_BUSY_NOTE: f64 = 0.40;
 /// SX1262 transmitting at +22 dBm: 118 mA at 3.3 V (SX1261/2 datasheet Rev 2.2,
 /// Table 3-5, HP PA, DC-DC). Lower powers draw less: this is the upper bound.
@@ -55,15 +55,18 @@ pub fn export_json(v: &Values) -> String {
 pub fn import_json(text: &str) -> Result<Values, String> {
     let doc: ConfigFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut values = doc.values;
+    if doc.config_version < 4 {
+        values.remove("role"); // a setting until version 4
+    }
     match doc.config_version {
-        cfg::CONFIG_VERSION => {}
+        3 | cfg::CONFIG_VERSION => {}
         // Exported before the detection settings: those get their defaults.
         2 => {
             for f in cfg::fields().iter().filter(|f| f.group == "Detection") {
                 values.entry(f.key.to_string()).or_insert(f.default);
             }
         }
-        v => return Err(format!("file is config version {v}, this app reads 2 and {}", cfg::CONFIG_VERSION)),
+        v => return Err(format!("file is config version {v}, this app reads 2 to {}", cfg::CONFIG_VERSION)),
     }
     Values::from_map(&values)
 }
@@ -236,7 +239,7 @@ impl ConfigState {
         let mut notes = Vec::new();
         if let Some(busy) = cfg::telemetry_busy(v).filter(|b| (TELEMETRY_BUSY_NOTE..=cfg::TELEMETRY_MAX_BUSY).contains(b)) {
             notes.push(format!(
-                "Armed, the radio is sending {:.0} % of the time: it hears an Un-arm only in the gaps, so Un-arm may take more tries.",
+                "Armed, the radio is sending {:.0} % of the time: it hears an Abort only in the gaps, so Abort may take more tries.",
                 busy * 100.0
             ));
         }
@@ -397,14 +400,14 @@ impl ConfigState {
             lines.push((format!("Telemetry on air ({} B)", cfg::TELEMETRY_FRAME_BYTES), format!("{toa:.1} ms")));
             lines.push(("Telemetry rate".into(), rate_hz(period)));
             lines.push(("Radio busy, armed".into(), format!("{:.0} %", busy * 100.0)));
-            lines.push(("Listening for Un-arm".into(), format!("{:.0} ms of every {period:.0} ms", (period - toa).max(0.0))));
+            lines.push(("Listening for Abort".into(), format!("{:.0} ms of every {period:.0} ms", (period - toa).max(0.0))));
             let ma = TX_MA_3V3 * 3.3 / REGULATOR_EFFICIENCY / PACK_V * busy;
             lines.push(("Battery, telemetry (estimate)".into(), format!("+{ma:.0} mA at +22 dBm")));
         }
         lines
     }
 
-    /// Does telemetry fit, can Un-arm get through, how far: one line each.
+    /// Does telemetry fit, can Abort get through, how far: one line each.
     fn verdicts(&self) -> Vec<(String, String, Tone)> {
         let v = &self.editor;
         let Some(fig) = heartbeat_figures(v) else { return Vec::new() };
@@ -427,7 +430,7 @@ impl ConfigState {
             } else {
                 Tone::Bad
             };
-            out.push(("Un-arm".into(), format!("heard: listening {:.0} % of the time", listen * 100.0), tone));
+            out.push(("Abort".into(), format!("heard: listening {:.0} % of the time", listen * 100.0), tone));
         }
         let s = fig.sensitivity_dbm;
         let tone = if s <= -115.0 {
@@ -475,8 +478,8 @@ impl ConfigState {
         }
     }
 
-    /// `ground`: a ground station is connected (Mode::Ground); `station`: a Heltec.
-    pub fn view(&self, sh: &Shared, ground: bool, station: bool) -> ConfigView {
+    /// `ground`: a ground station is connected (Mode::Ground).
+    pub fn view(&self, sh: &Shared, ground: bool) -> ConfigView {
         let problems = cfg::problems(&self.editor);
         let groups = cfg::GROUPS
             .iter()
@@ -485,10 +488,10 @@ impl ConfigState {
                 fields: cfg::fields()
                     .iter()
                     .enumerate()
-                    .filter(|(_, f)| f.group == *g && (!ground || on_the_ground(f.key, station)))
+                    .filter(|(_, f)| f.group == *g && (!ground || on_the_ground(f.key)))
                     .map(|(i, f)| {
                         let mut v = self.field_view(i, f, &problems);
-                        if let Some(h) = ground_help(f.key, station).filter(|_| ground) {
+                        if let Some(h) = ground_help(f.key).filter(|_| ground) {
                             v.help = format!("{} {h}", v.help);
                         }
                         v
@@ -525,21 +528,19 @@ impl ConfigState {
 }
 
 /// The fields that mean something on a ground station.
-fn on_the_ground(key: &str, station: bool) -> bool {
+fn on_the_ground(key: &str) -> bool {
     match key {
         "radio_freq_hz" | "radio_sf" | "radio_bw_hz" | "radio_cr" | "radio_tx_dbm" | "radio_preamble" | "radio_sync_word" => true,
         // The rocket's raw IMU counts in telemetry are scaled with these (live.rs, ground.rs).
         "imu_accel_fs_g" | "imu_gyro_fs_dps" => true,
-        // A Heltec is always a receiver; a flight computer can be switched back.
-        "role" => !station,
         _ => false,
     }
 }
 
-fn ground_help(key: &str, station: bool) -> Option<&'static str> {
+fn ground_help(key: &str) -> Option<&'static str> {
     match key {
-        "radio_tx_dbm" if station => Some(
-            "On a Heltec ground station this is not used: Arm and Un-arm always go out at the SX1262's lowest power, -9 dBm \
+        "radio_tx_dbm" => Some(
+            "On a ground station this is not used: Arm and Abort always go out at the SX1262's lowest power, -9 dBm \
              (ground_core.h kArmPowerDbm).",
         ),
         "imu_accel_fs_g" | "imu_gyro_fs_dps" => Some("Set it to the rocket's: its telemetry is scaled with this station's value."),
@@ -575,11 +576,14 @@ mod tests {
     fn json_round_trip_and_rejections() {
         let v = cfg::defaults().with("radio_sf", 10);
         assert_eq!(import_json(&export_json(&v)).unwrap(), v);
-        let wrong = export_json(&v).replace("\"config_version\": 3", "\"config_version\": 9");
+        let wrong = export_json(&v).replace("\"config_version\": 4", "\"config_version\": 9");
         assert!(import_json(&wrong).unwrap_err().contains("version"));
-        // A version 2 export (no detection settings) still imports, with
+        // A version 3 export still imports, and a version 2 one (no detection settings) with
         // the detection settings at their defaults.
         let mut old: serde_json::Value = serde_json::from_str(&export_json(&v)).unwrap();
+        old["values"]["role"] = 0.into(); // versions 2 and 3 had it
+        old["config_version"] = 3.into();
+        assert_eq!(import_json(&old.to_string()).unwrap(), v);
         old["config_version"] = 2.into();
         old["values"].as_object_mut().unwrap().retain(|k, _| !k.starts_with("det_"));
         assert_eq!(import_json(&old.to_string()).unwrap(), v);
@@ -608,7 +612,7 @@ mod tests {
     fn telemetry_rate_is_checked_against_its_own_frame() {
         let mut t = ConfigState::default();
         // Defaults: SF9/500 kHz, 200 ms: a 51 B frame is 82.2 ms (test_fc_config.c
-        // by hand: 82.176 ms), 41 % busy. Allowed; the note says Un-arm may need tries.
+        // by hand: 82.176 ms), 41 % busy. Allowed; the note says Abort may need tries.
         let (issues, notes) = t.checks();
         assert!(issues.is_empty(), "{issues:?}");
         assert!(notes.len() == 1 && notes[0].contains("41 %"), "{notes:?}");
@@ -617,7 +621,7 @@ mod tests {
         assert_eq!(line("Telemetry on air (51 B)"), "82.2 ms");
         assert_eq!(line("Telemetry rate"), "5 Hz");
         assert_eq!(line("Radio busy, armed"), "41 %");
-        assert_eq!(line("Listening for Un-arm"), "118 ms of every 200 ms");
+        assert_eq!(line("Listening for Abort"), "118 ms of every 200 ms");
         assert!(line("Battery, telemetry (estimate)").starts_with("+25 mA"));
         // The old SF7/500 kHz at 10 Hz: 25.7 ms, 26 % busy, no notes.
         t.set_editor(cfg::defaults().with("radio_sf", 7).with("hb_flight_ms", 100));
@@ -625,7 +629,7 @@ mod tests {
         let lines = t.link_lines();
         let line = |k: &str| lines.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap();
         assert_eq!(line("Telemetry on air (51 B)"), "25.7 ms");
-        assert_eq!(line("Listening for Un-arm"), "74 ms of every 100 ms");
+        assert_eq!(line("Listening for Abort"), "74 ms of every 100 ms");
         assert!(line("Battery, telemetry (estimate)").starts_with("+16 mA"));
         // SF9/125 kHz at 10 Hz: 329 ms a frame in 100 ms. Blocked, and named
         // as the interval, as the firmware does (BAD_VALUE detail 10).

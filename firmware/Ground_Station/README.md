@@ -5,11 +5,12 @@ on its own USB port of the laptop running FlightComputer-GUI:
 
 | station | antenna | what it does |
 |---|---|---|
-| **yagi** | directional, pointed at the rocket | receives, and sends Arm / Un-arm |
+| **yagi** | directional, pointed at the rocket | receives, and sends Arm / Abort |
 | **monopole** | omni, next to the yagi | receives: coverage when the yagi is off-target |
 
 The GUI merges what both hear by the radio frame's sequence number. Either board works
-alone, Arm included. With both connected, the GUI sends Arm and Un-arm through the yagi only.
+alone, Arm included. With both connected, the GUI sends through the yagi, and through the monopole only when
+the yagi is not answering.
 
 Each board speaks the flight computer's USB protocol as a receiver
 (`Test-GUI/FlightComputer-GUI/PROTOCOL.md` §8.1). It also compiles the flight
@@ -43,8 +44,7 @@ reproducibility gate, and the core is tested with sanitizers).
   for the monopole and twice for the yagi. The app can also set it (STATION_SET). The
   choice is kept in flash and reported in INFO (`heltec yagi`) and in the `antenna`
   value row.
-- **Radio settings:** the Config tab, as for the flight computer. The board refuses any
-  role but RECEIVER. The rocket and both stations must use the same frequency, SF,
+- **Radio settings:** the Config tab, as for the flight computer. The rocket and both stations must use the same frequency, SF,
   bandwidth, CR and sync word.
 - **LED:** flashes for every frame heard.
 - **Arm power:** constant at the SX1262's lowest setting, -9 dBm (`kArmPowerDbm`).
@@ -72,5 +72,5 @@ The pin map and front-end control come from Heltec's V4 schematic and Meshtastic
 
 The link is on the 33 cm amateur band. 47 CFR 97.119 asks a station to send its
 callsign at the end of a communication and at least every 10 minutes during one. No
-frame carries one yet: not the yagi's Arm / Un-arm, and not the rocket's telemetry.
+frame carries one yet: not the stations' Arm / Abort, and not the rocket's telemetry.
 Settle this before either transmits in the field.

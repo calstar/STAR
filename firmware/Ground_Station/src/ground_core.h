@@ -4,7 +4,7 @@
 // WiFi LoRa 32 V4; tests/test_core.cpp drives it on a laptop.
 //
 // The board is a receiver: it never arms itself and sends nothing but Arm and
-// Un-arm, when the app asks. Either station can send them; with both
+// Abort, when the app asks. Either station can send them; with both
 // connected the app asks only the yagi (it is the one pointed at the rocket).
 // Every frame and setting
 // format is the flight computer's own code (firmware/Flight_Computer/src):
@@ -28,7 +28,7 @@ enum class Antenna : uint8_t { Monopole = 0, Yagi = 1 };
 // which is what tells a V4.2 board from a V4.3 one.
 enum FrontEnd : uint8_t { kFemUnknown = 0, kFemGc1109 = 1, kFemKct8103l = 2 };
 
-// Arm and Un-arm go out at the SX1262's lowest setting, whatever the config
+// Arm and Abort go out at the SX1262's lowest setting, whatever the config
 // says. Out of the antenna port that is about +4 dBm on a V4.3 (its KCT8103L
 // front end adds ~13 dB at low drive; Meshtastic's kct8103l_tx_gain table)
 // and about -9 dBm on a V4.2 (main.cpp puts its GC1109 in TX bypass). The
@@ -100,7 +100,7 @@ enum Msg : uint8_t {
     kConfigRevert = 0x13,
     kReboot = 0x30,
     kRadioArm = 0x40,
-    kRadioUnarm = 0x41,
+    kRadioAbort = 0x42,  // 0x41 was the un-arm: retired
     // Ground station only: u8 antenna (0 monopole, 1 yagi), saved at once.
     kStationSet = 0x50,
     // Ground station only: find a quiet channel. u32 first Hz, u32 step Hz,
@@ -146,7 +146,7 @@ struct Counters {
     uint32_t frames_heard;  // decoded, forwarded as RADIO_RX
     uint32_t frames_bad;    // passed the radio's CRC, failed frame.h's
     uint32_t crc_errors;    // the radio's own CRC or header check failed
-    uint32_t sends_ok;      // Arm/Un-arm packets sent (TxDone)
+    uint32_t sends_ok;      // Arm/Abort packets sent (TxDone)
     uint32_t send_errors;
     uint32_t radio_setups;
     int16_t last_rssi_x2;
@@ -206,7 +206,7 @@ private:
     Antenna antenna_ = Antenna::Monopole;
     radio_link::SetupStep setup_ = radio_link::SetupStep::StartRx;
     Counters n_{};
-    // Radio frame numbers. The rocket refuses an Arm not newer than the last
+    // Radio frame numbers. The rocket refuses a command not newer than the last
     // it heard, until it reboots, so no boot reuses one: numbers up to
     // seq_saved_ are reserved in flash (kSeqBlock at a time) before use.
     uint16_t tx_seq_ = 0;

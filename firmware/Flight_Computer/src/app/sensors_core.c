@@ -164,6 +164,11 @@ void sensors_core_stop(sensors_core_t* c) {
     c->baro.ok = false;
     c->baro_phase = 0;
     c->imu_synced = false;
+    c->detect_on = false; /* the next arming looks afresh */
+}
+
+bool sensors_core_launched(const sensors_core_t* c) {
+    return c->detect_on && c->detect.done >= REC_EVENT_LAUNCH;
 }
 
 /* Empty the FIFO at a moment no data-ready edge is in flight: then the next

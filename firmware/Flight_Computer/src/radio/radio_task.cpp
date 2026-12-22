@@ -97,8 +97,6 @@ uint32_t want_rx_ms, want_sleep_ms;
 bool confirming;
 uint32_t confirm_until;
 void (*on_command)(radio_command_t);
-radio_frame_cb_t on_frame;
-uint16_t tx_preamble;  // this send's preamble (0 = configured); under mutex
 uint8_t frame_buf[kFrameMaxLen];
 
 void take() {
@@ -140,7 +138,7 @@ void restart(const LoraConfig* cfg) {
 void try_setup() {
     take();
     status.setup_attempts++;
-    // Listen for the ground's Arm/Un-arm preamble, not our own 8 symbols.
+    // Listen for the ground's Arm/Abort preamble, not our own 8 symbols.
     setup.set_rx_preamble(lora_wake_preamble(setup.config()));
     const SetupStep step = setup.configure();
     status.setup_step = static_cast<uint8_t>(step);
@@ -216,10 +214,6 @@ void radio_task(void*) {
                        : sizeof last_rx.payload);
             last_rx.at_ms = board_now_ms();
             last_rx.count++;
-            if (on_frame) {
-                on_frame(static_cast<uint8_t>(f.type), f.seq, f.payload,
-                         f.payload_len, ps.rssi_x2, ps.snr_x4);
-            }
         }
         // In sniff mode the chip returns to STDBY_RC after any DIO1 event
         // (RxDone, HeaderErr, CrcErr, p.71); restart the duty cycle so the
@@ -232,46 +226,18 @@ void radio_task(void*) {
         // now would catch its preamble at the very start: preamble + header
         // then outlast the chip's 2 x rx + sleep wait (SX1262 DS 13.1.7) and
         // it is lost, every time. So while an Arm is pending, listen
-        // continuously; back to sniffing when the pair completes, an Un-arm
-        // comes, or the window passes.
+        // continuously; back to sniffing when a pair completes or the
+        // window passes.
         if (action == ArmAction::Pending && want_sniff) {
             (void)setup.start_rx_continuous();
             confirming = true;
             confirm_until = board_now_ms() + kArmConfirmWindowMs;
         } else if (confirming &&
-                   (action == ArmAction::Arm || action == ArmAction::Disarm ||
+                   (action == ArmAction::Arm || action == ArmAction::Abort ||
                     board_deadline_passed(confirm_until))) {
             confirming = false;
             if (want_sniff) {
                 (void)setup.start_rx_duty_cycle(want_rx_ms, want_sleep_ms);
-            }
-        }
-        // DIAGNOSTIC: the chip's own counts while it listens continuously.
-        if (!want_sniff && !confirming) {
-            Sx1262::ChipStats cs;
-            if (receiver.chip_stats(cs)) {
-                status.chip_mode = cs.mode;
-                status.chip_irq = cs.irq;
-                status.chip_rx = cs.received;
-                status.chip_crc = cs.crc;
-                status.chip_header = cs.header;
-                static int16_t lo = 0, hi = -400;
-                static uint8_t n = 0;
-                if (cs.rssi_inst_x2 < lo || n == 0) {
-                    lo = cs.rssi_inst_x2;
-                }
-                if (cs.rssi_inst_x2 > hi || n == 0) {
-                    hi = cs.rssi_inst_x2;
-                }
-                if (++n == 32) {
-                    status.noise_min_x2 = lo;
-                    status.noise_max_x2 = hi;
-                    n = 0;
-                }
-                status.chip_reads++;
-                if (cs.mode != 5) {
-                    status.chip_not_rx++;
-                }
             }
         }
         status.frames_ok = link.frames_ok();
@@ -284,10 +250,10 @@ void radio_task(void*) {
             status.arms++;
             if (on_command)
                 on_command(RADIO_CMD_ARM);
-        } else if (action == ArmAction::Disarm) {
-            status.disarms++;
+        } else if (action == ArmAction::Abort) {
+            status.aborts++;
             if (on_command)
-                on_command(RADIO_CMD_DISARM);
+                on_command(RADIO_CMD_ABORT);
         }
     }
 }
@@ -304,7 +270,7 @@ RadioStatus radio_receive(uint8_t* buf, uint8_t max_len, uint8_t& len) {
     return receiver.receive(buf, max_len, len);
 }
 RadioStatus radio_send(const uint8_t* bytes, uint8_t len) {
-    return setup.send(bytes, len, tx_preamble);
+    return setup.send(bytes, len);
 }
 }  // namespace radio_link
 
@@ -312,30 +278,6 @@ extern "C" {
 
 void radio_task_on_command(void (*callback)(radio_command_t)) {
     on_command = callback;
-}
-
-radio_send_result_t radio_task_ground_command(bool arm) {
-    // A sniffing rocket (33 ms listen, 1000 ms sleep) must overlap the
-    // preamble, and not wait past its header timeout: ~1065 ms of symbols
-    // at the configured SF/BW (lora_wake_preamble; mode_core.h, test_sniff).
-    const uint16_t kLongPreamble = lora_wake_preamble(setup.config());
-    uint8_t p[kArmLen];
-    put_u32(p, kArmKey);
-    put_u32(p + 4, ~kArmKey);
-    p[8] = kTargetId;
-    const uint8_t type =
-        static_cast<uint8_t>(arm ? FrameType::Arm : FrameType::UnArm);
-    const uint8_t len = arm ? kArmLen : kUnArmLen;
-    radio_send_result_t r =
-        radio_task_send_frame_preamble(type, p, len, kLongPreamble);
-    if (r == RADIO_SEND_OK) {  // the pair: the next seq, right away
-        r = radio_task_send_frame_preamble(type, p, len, kLongPreamble);
-    }
-    return r;
-}
-
-void radio_task_on_frame(radio_frame_cb_t callback) {
-    on_frame = callback;
 }
 
 bool radio_task_start(void) {
@@ -389,13 +331,6 @@ radio_send_result_t radio_task_send_frame_polite(uint8_t type,
 
 radio_send_result_t radio_task_send_frame(uint8_t type, const uint8_t* payload,
                                           uint8_t len) {
-    return radio_task_send_frame_preamble(type, payload, len, 0);
-}
-
-radio_send_result_t radio_task_send_frame_preamble(uint8_t type,
-                                                   const uint8_t* payload,
-                                                   uint8_t len,
-                                                   uint16_t preamble) {
     if (!mutex) {
         return RADIO_SEND_NO_RADIO;
     }
@@ -411,9 +346,7 @@ radio_send_result_t radio_task_send_frame_preamble(uint8_t type,
         return RADIO_SEND_BAD_FRAME;
     }
     tx_seq++;
-    tx_preamble = preamble;
     const RadioStatus rs = radio_send(frame_buf, static_cast<uint8_t>(n));
-    tx_preamble = 0;
     status.tx_ok = setup.tx_ok();
     status.tx_timeouts = setup.tx_timeouts();
     give();

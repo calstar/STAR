@@ -210,12 +210,12 @@ test("two ground stations: merged, the yagi arms, no Flights tab", async ({ page
   await expect(page.getByTestId("live-note")).toContainText("Telemetry starts when the rocket is armed");
   const stations = page.getByTestId("stations");
   // Alone, the monopole arms.
-  await expect(page.getByTestId("arm-via")).toHaveText("Arm and Un-arm go out on the monopole station");
+  await expect(page.getByTestId("arm-via")).toHaveText("Arm and Abort go out on the monopole station");
   await expect(page.getByRole("button", { name: "Arm", exact: true })).toBeEnabled();
 
   await stations.getByLabel("Second station").selectOption("sim://ground-yagi");
   await stations.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByTestId("arm-via")).toHaveText("Arm and Un-arm go out on the yagi station");
+  await expect(page.getByTestId("arm-via")).toHaveText("Arm and Abort go out on the yagi station");
   await expect(stations.locator("tbody tr")).toHaveCount(2);
   await expect(stations.locator("tbody tr td:first-child", { hasText: /^yagi/ })).toContainText("arms");
   await expect(stations.locator("tbody tr td:first-child", { hasText: /^monopole/ })).not.toContainText("arms");
@@ -290,4 +290,38 @@ test("map: the ground track without a map pack, flat and in 3D", async ({ page }
   await tab(page, "Map");
   await expect(page.locator(".station-pin")).toHaveCount(1);
   await expect(page.locator(".station-pin")).toContainText("Ground station");
+});
+
+test("Abort: two clicks, a confirm that expires, and it ends a retrying Arm", async ({ page }) => {
+  await page.goto("/?ws=5179");
+  await page.getByLabel("Port").selectOption("sim://ground-yagi");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.locator(".topbar .chip")).toHaveText("Rocket IDLE", { timeout: 15_000 });
+  const arm = page.getByRole("button", { name: "Arm", exact: true });
+  const abort = page.getByRole("button", { name: "Abort", exact: true });
+  const confirmAbort = page.getByRole("button", { name: "Confirm: abort" });
+  const said = page.getByTestId("ground-command");
+  // One click sends nothing, and the confirm goes away on its own.
+  await abort.click();
+  await expect(confirmAbort).toBeVisible();
+  await expect(confirmAbort).toHaveCount(0, { timeout: 7_000 });
+  await expect(said).toHaveCount(0);
+
+  await arm.click();
+  await page.getByRole("button", { name: "Confirm: arm the rocket" }).click();
+  await expect(said).toContainText("Arm: try 1");
+  await expect(arm).toBeDisabled();
+  // Never disabled by the Arm in progress. Asked now: click() alone would wait for it.
+  expect(await abort.isEnabled()).toBe(true);
+  await abort.click();
+  await confirmAbort.click();
+  await expect(said).toContainText("Abort: try");
+  await expect(said).toContainText("Aborted (the rocket confirmed it)", { timeout: 15_000 });
+
+  // A state change drops a waiting confirm: here, the rocket arming.
+  await arm.click();
+  await page.getByRole("button", { name: "Confirm: arm the rocket" }).click();
+  await abort.click();
+  await expect(page.locator(".topbar .chip")).toHaveText("Rocket ARMED", { timeout: 15_000 });
+  expect(await confirmAbort.count()).toBe(0); // at once, before its 5 s are up
 });

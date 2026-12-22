@@ -97,7 +97,6 @@ pub mod msg {
     pub const LOG_WIPE: u8 = 0x24; // u32 WIPE_MAGIC -> ACK
     pub const LOG_TEST: u8 = 0x25; // u32 seed -> LOG_TEST_REPLY (card write/read-back check)
     pub const LOG_SELECT: u8 = 0x26; // u8 card (0 eMMC, 1 SD NAND) -> ACK; the LOG_* commands after it use that card
-    pub const REBOOT: u8 = 0x30; // u32 REBOOT_MAGIC -> ACK, then the board resets
 
     // board -> host
     pub const ACK: u8 = 0x7F; // u8 for_type, u8 result, u16 detail
@@ -110,9 +109,9 @@ pub mod msg {
     pub const LOG_TEST_REPLY: u8 = 0xA3; // LogTest
     pub const SAMPLE: u8 = 0xB0; // u8 record type, record bytes (records.h)
     pub const TEXT: u8 = 0xB1; // UTF-8 debug line
-    pub const RADIO_RX: u8 = 0xB2; // receiver: one radio frame heard (radio.rs)
-    pub const RADIO_ARM: u8 = 0x40; // receiver -> ACK after sending the Arm pair
-    pub const RADIO_UNARM: u8 = 0x41; // receiver -> ACK after sending Un-arm twice
+    pub const RADIO_RX: u8 = 0xB2; // ground station: one radio frame heard (radio.rs)
+    pub const RADIO_ARM: u8 = 0x40; // ground station -> ACK after sending the Arm pair
+    pub const RADIO_ABORT: u8 = 0x42; // the same with the Abort pair (0x41 was the un-arm: retired)
     pub const STATION_SET: u8 = 0x50; // Heltec ground station: u8 antenna (0 monopole, 1 yagi) -> ACK
 }
 
@@ -127,7 +126,7 @@ pub mod result {
     pub const STORAGE_ERROR: u8 = 7; // the eMMC failed to come up or to read
     pub const NOT_IMPLEMENTED: u8 = 8;
     pub const BAD_MAGIC: u8 = 9;
-    pub const RADIO_ERROR: u8 = 10; // RADIO_ARM/UNARM: the radio did not send
+    pub const RADIO_ERROR: u8 = 10; // RADIO_ARM/ABORT: the radio did not send
 
     pub fn name(r: u8) -> String {
         const NAMES: [&str; 11] = [
@@ -191,13 +190,8 @@ pub mod self_test {
     pub const DEVICES: [&str; 8] = ["IMU", "High-g", "Barometer", "Ethernet", "Radio", "GNSS", "NAND", "eMMC"];
 }
 
-/// emmc_disk_state_t
-pub mod disk {
-    pub const UNMOUNTED: u8 = 0;
-    pub const MOUNTED: u8 = 1;
-    pub const FULL: u8 = 2;
-    pub const FAULT: u8 = 3;
-}
+/// emmc_disk_state_t: the card is up and its log found.
+pub const DISK_MOUNTED: u8 = 1;
 
 // SET_STREAM mask bits: which records the board streams.
 pub const STREAM_IMU: u8 = 1 << 0;
@@ -207,7 +201,6 @@ pub const STREAM_GNSS: u8 = 1 << 3;
 pub const STREAM_ALL: u8 = 0x0F;
 
 pub const WIPE_MAGIC: u32 = 0x4550_4957; // "WIPE"
-pub const REBOOT_MAGIC: u32 = 0x544F_4F42; // "BOOT"
 
 // Bits of the "flags" value.
 pub const FLAG_ON_USB_POWER: u8 = 1 << 0; // TPS2121 says USB is powering the board
@@ -364,8 +357,6 @@ pub struct Ack {
 }
 
 impl Ack {
-    pub const SIZE: usize = 4;
-
     pub fn pack(&self) -> Vec<u8> {
         let mut v = vec![self.for_type, self.result];
         v.extend_from_slice(&self.detail.to_le_bytes());
@@ -605,7 +596,7 @@ impl LogTest {
     }
 }
 
-/// One recorded flight (Arm to Un-arm or power-off): one row of the file list.
+/// One recorded flight (Arm to Abort or power-off): one row of the file list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionEntry {
     pub session: u32,
@@ -616,7 +607,6 @@ pub struct SessionEntry {
 }
 
 impl SessionEntry {
-    pub const SIZE: usize = 20;
     pub fn size_bytes(&self) -> u64 {
         self.blocks as u64 * 512
     }

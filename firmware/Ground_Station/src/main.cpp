@@ -44,7 +44,7 @@ void fem_start() {
         pinMode(kPinKct8103lCtx, OUTPUT);
         digitalWrite(kPinKct8103lCtx, LOW);  // receive through the LNA
     } else {
-        // Bypass, always: this station transmits only Arm/Un-arm, at the
+        // Bypass, always: this station transmits only Arm/Abort, at the
         // lowest power (ground_core.h kArmPowerDbm); RX ignores CPS.
         pinMode(kPinGc1109Cps, OUTPUT);
         digitalWrite(kPinGc1109Cps, LOW);
@@ -196,9 +196,9 @@ void blink(int times) {
 void load(fc_config_t& c, bool& have, ground::Antenna& a, uint16_t& seq) {
     Preferences p;
     p.begin(kNvsSpace, true);
-    uint8_t blob[FC_CONFIG_SIZE];
-    /* An older (shorter) blob saved before an update still reads: unpack
+    /* A blob saved before an update still reads, longer or shorter: unpack
      * takes its length from the blob's own header. */
+    uint8_t blob[FC_CONFIG_MAX_SIZE];
     const size_t n = p.getBytesLength("config");
     have = n > 0 && n <= sizeof blob && p.getBytes("config", blob, n) == n &&
            fc_config_unpack(blob, n, &c);

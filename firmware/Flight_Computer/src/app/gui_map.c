@@ -30,8 +30,7 @@
 #define BATTERY "UNKNOWN,OK,WARN,FAIL,USB,INVALID"
 #define RESULT "PENDING,PASS,FAIL,TIMEOUT,NOT_CONFIGURED,NOT_IMPLEMENTED"
 #define DISK "UNMOUNTED,MOUNTED,FULL,FAULT"
-#define ROLE "TRANSMITTER,RECEIVER" /* FC_ROLE_*, as this boot runs */
-/* flight_detect: the last event seen this arming (recorded only) */
+/* flight_detect: the last event seen this arming */
 #define DETECTED "NOTHING,LAUNCH,APOGEE,LANDING"
 #define FIX "NO_FIX,DEAD_RECKONING,2D,3D,GNSS_DR,TIME_ONLY"
 /* SetupStep (sx1262_setup.h): OK, or the first start-up step that failed */
@@ -42,7 +41,6 @@
 
 /* clang-format off */
 #define GUI_MAP(X)                                                                          \
-    X(U8,  board_config_boot_role(),              "role",                "",       ROLE)    \
     X(U8,  app_state(),                           "state",               "",       FLIGHT)  \
     X(U8,  flags(),                               "flags",               "",       "")      \
     X(U32, osKernelGetTickCount(),                "uptime",              "ms",     "")      \
@@ -65,17 +63,8 @@
     X(U32, radio.tx_ok,                           "radio_tx_ok",         "",       "")      \
     X(U32, radio.tx_timeouts,                     "radio_tx_timeouts",   "",       "")      \
     X(U32, radio.arms,                            "radio_arms",          "",       "")      \
-    X(U32, radio.disarms,                         "radio_disarms",       "",       "")      \
-    X(U8,  radio.chip_mode,                       "radio_chip_mode",     "",       "")      \
-    X(U16, radio.chip_irq,                        "radio_chip_irq",      "",       "")      \
-    X(U16, radio.chip_rx,                         "radio_chip_rx",       "",       "")      \
-    X(U16, radio.chip_crc,                        "radio_chip_crc",      "",       "")      \
-    X(U16, radio.chip_header,                     "radio_chip_header",   "",       "")      \
-    X(U32, radio.chip_reads,                      "radio_chip_reads",    "",       "")      \
-    X(U32, radio.chip_not_rx,                     "radio_chip_not_rx",   "",       "")      \
+    X(U32, radio.aborts,                          "radio_aborts",        "",       "")      \
     X(U32, radio.tx_held,                         "radio_tx_held",       "",       "")      \
-    X(I16, radio.noise_min_x2 / 2,                "radio_noise_min",     "dBm",    "")      \
-    X(I16, radio.noise_max_x2 / 2,                "radio_noise_max",     "dBm",    "")      \
     X(U8,  rx.type,                               "radio_rx_type",       "",       "")      \
     X(U32, rx.at_ms,                              "radio_rx_at",         "ms",     "")      \
     X(I16, rx.rssi_x2 / 2,                        "radio_rx_rssi",       "dBm",    "")      \
@@ -116,14 +105,6 @@
     X(U8,  sensors.detect_on ? sensors.detect.done : 0U, "sensor_detected", "", DETECTED) \
     X(U16, sensors_task_cpu_permille(),           "sensors_cpu",         "permille", "")    \
     X(U16, sensors_task_cpu_permille_max(),       "sensors_cpu_max",     "permille", "")    \
-    X(U32, sensors_task_prof(SENSORS_PROF_WAKES),    "prof_wakes",    "/s", "")             \
-    X(U32, sensors_task_prof(SENSORS_PROF_XFERS),    "prof_xfers",    "/s", "")             \
-    X(U32, sensors_task_prof(SENSORS_PROF_BYTES),    "prof_bytes",    "/s", "")             \
-    X(U32, sensors_task_prof(SENSORS_PROF_LOCK_US),  "prof_lock_us",  "us/s", "")           \
-    X(U32, sensors_task_prof(SENSORS_PROF_FRAME_US), "prof_frame_us", "us/s", "")           \
-    X(U32, sensors_task_prof(SENSORS_PROF_RECORDS),  "prof_records",  "/s", "")             \
-    X(U32, sensors_task_prof(SENSORS_PROF_EMMC_US),  "prof_emmc_us",  "us/s", "")           \
-    X(U32, sensors_task_prof(SENSORS_PROF_NAND_US),  "prof_nand_us",  "us/s", "")           \
     X(U32, health_task_faults(),                  "task_faults",         "",       "")      \
     X(U32, g_bringup_report.report.reset_flags,   "reset_flags",         "",       "")      \
     X(U8,  boot_result(SELF_TEST_DEVICE_RADIO),   "boot_radio",          "",       RESULT)  \

@@ -172,25 +172,6 @@ static void test_sensor_registers_from_the_settings(void) {
     CHECK(s.imu_batch == 2);
 }
 
-/* How long the ground's second Un-arm frame can still be on the air when
- * the rocket has heard the first: the wake preamble (~1065 ms of symbols)
- * plus a 7-byte frame, plus 250 ms. By hand (DS 6.1.4, CR 4/5):
- *   SF7/500 kHz: 256 us symbols, 4160 of preamble, 3 blocks:
- *     (4 x 4160 + 49 + 4 x 3 x 5) / 4 x 256 us = 1071.9 ms -> 1321 ms
- *   SF12/125 kHz (LDRO): 32768 us, 32 of preamble, 2 blocks:
- *     (4 x 32 + 49 + 4 x 2 x 5) / 4 x 32768 us = 1777.7 ms -> 2027 ms */
-static void test_unarm_quiet_covers_the_second_frame(void) {
-    fc_config_t c = fc_config_defaults();
-    /* SF9/500 kHz (the default): 1.024 ms symbols, 1040 of preamble, 2
-     * blocks: (4 x 1040 + 49 + 4 x 2 x 5) / 4 x 1024 us = 1087.7 ms. */
-    CHECK(fc_config_unarm_quiet_ms(&c) == 1337);
-    c.radio_sf = 7;
-    CHECK(fc_config_unarm_quiet_ms(&c) == 1321);
-    c.radio_sf = 12;
-    c.radio_bw_hz = 125000;
-    CHECK(fc_config_unarm_quiet_ms(&c) == 2027);
-}
-
 static void test_detection_settings(void) {
     fc_config_t d = fc_config_defaults();
     /* The defaults are flight_detect's, in the settings' units. */
@@ -255,21 +236,56 @@ static void test_detection_settings(void) {
     CHECK(fc_config_check(&c) == 27);
 }
 
-/* A version 2 blob (before the detection fields), built here byte by byte
- * as the old firmware and GUI wrote it: still read, with detection at its
+/* An older version's blob from d, as that firmware and GUI wrote it: the 18
+ * fields before the role (34 B), the role, then version 3's detection. */
+static size_t old_blob(const fc_config_t* d, uint8_t version, uint8_t role,
+                       uint8_t out[FC_CONFIG_MAX_SIZE]) {
+    uint8_t v4[FC_CONFIG_SIZE];
+    size_t n = version == 3 ? FC_CONFIG_V3_SIZE : FC_CONFIG_V2_SIZE;
+    fc_config_pack(d, v4);
+    memcpy(out, v4, 38);
+    out[0] = version;
+    out[2] = (uint8_t)n;
+    out[38] = role;
+    memcpy(out + 39, v4 + 38, n - 39U - 4U);
+    uint32_t crc = emmc_log_crc32(out, n - 4U);
+    for (size_t i = 0; i < 4; ++i)
+        out[n - 4U + i] = (uint8_t)(crc >> (8U * i));
+    return n;
+}
+
+/* Version 3 (with the role byte): every setting survives the update, also
+ * from a flash record, whichever role was saved. */
+static void test_version_3_blob_still_reads(void) {
+    fc_config_t d = fc_config_defaults(), back;
+    d.radio_freq_hz = 903500000UL;
+    d.baro_osr = 1024;
+    d.det_launch_mg = 3100;     /* the field right after the role */
+    d.det_landing_still_s = 77; /* the last one */
+    for (uint8_t role = 0; role < 2; ++role) {
+        uint8_t v3[FC_CONFIG_MAX_SIZE], sector[2 * FC_CONFIG_RECORD];
+        CHECK(old_blob(&d, 3, role, v3) == 56);
+        memset(&back, 0x5A, sizeof back);
+        CHECK(fc_config_unpack(v3, sizeof v3, &back));
+        CHECK(fc_config_equal(&back, &d));
+        memset(sector, 0xFF, sizeof sector);
+        const uint8_t head[8] = {0x46, 0x43, 0x43, 0x46, 7, 0, 0, 0};
+        memcpy(sector, head, 8);
+        memcpy(sector + 8, v3, sizeof v3);
+        uint32_t seq = 0;
+        size_t next = 0;
+        CHECK(fc_config_find(sector, sizeof sector, NULL, &back, &seq, &next));
+        CHECK(seq == 7 && next == 1 && fc_config_equal(&back, &d));
+    }
+}
+
+/* Version 2 (before the detection fields): still read, with detection at its
  * defaults, from USB and from an old flash record. */
 static void test_version_2_blob_still_reads(void) {
     fc_config_t d = fc_config_defaults();
     d.radio_tx_dbm = 10; /* someone's saved setting */
-    uint8_t v3[FC_CONFIG_SIZE], v2[FC_CONFIG_V2_SIZE];
-    fc_config_pack(&d, v3);
-    memcpy(v2, v3, FC_CONFIG_V2_SIZE - 4U); /* the same first 35 B of fields */
-    v2[0] = 2;
-    v2[2] = FC_CONFIG_V2_SIZE;
-    v2[3] = 0;
-    uint32_t crc = emmc_log_crc32(v2, FC_CONFIG_V2_SIZE - 4U);
-    for (int i = 0; i < 4; ++i)
-        v2[FC_CONFIG_V2_SIZE - 4U + (unsigned)i] = (uint8_t)(crc >> (8 * i));
+    uint8_t v2[FC_CONFIG_MAX_SIZE];
+    CHECK(old_blob(&d, 2, 0, v2) == 43);
     fc_config_t back;
     memset(&back, 0x5A, sizeof back);
     CHECK(fc_config_unpack(v2, sizeof v2, &back));
@@ -277,7 +293,7 @@ static void test_version_2_blob_still_reads(void) {
     v2[8] ^= 1;
     CHECK(!fc_config_unpack(v2, sizeof v2, &back)); /* its CRC still counts */
     v2[8] ^= 1;
-    v2[2] = FC_CONFIG_SIZE; /* a v2 that claims v3's size */
+    v2[2] = FC_CONFIG_SIZE; /* a v2 that claims v4's size */
     CHECK(!fc_config_unpack(v2, sizeof v2, &back));
     v2[2] = FC_CONFIG_V2_SIZE;
     /* An old flash record: magic, sequence, the 43 B blob, erased padding */
@@ -285,7 +301,7 @@ static void test_version_2_blob_still_reads(void) {
     memset(sector, 0xFF, sizeof sector);
     const uint8_t head[8] = {0x46, 0x43, 0x43, 0x46, 7, 0, 0, 0};
     memcpy(sector, head, 8);
-    memcpy(sector + 8, v2, sizeof v2);
+    memcpy(sector + 8, v2, FC_CONFIG_V2_SIZE);
     uint32_t seq = 0;
     size_t next = 0;
     CHECK(fc_config_find(sector, sizeof sector, NULL, &back, &seq, &next));
@@ -294,10 +310,10 @@ static void test_version_2_blob_still_reads(void) {
 }
 
 int main(void) {
-    test_unarm_quiet_covers_the_second_frame();
     test_sensor_registers_from_the_settings();
     test_detection_settings();
     test_version_2_blob_still_reads();
+    test_version_3_blob_still_reads();
     test_defaults_are_allowed_and_round_trip();
     test_check_names_the_first_bad_field();
     test_telemetry_rate_fits_the_modulation();

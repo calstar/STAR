@@ -7,7 +7,8 @@
 
 _Static_assert(8U + FC_CONFIG_SIZE <= FC_CONFIG_RECORD,
                "a flash record holds the blob");
-_Static_assert(FC_CONFIG_V2_SIZE < FC_CONFIG_SIZE, "v2 is the shorter");
+_Static_assert(8U + FC_CONFIG_MAX_SIZE <= FC_CONFIG_RECORD,
+               "an older record fits its slot too");
 
 #define BAND_LO_HZ 902000000UL /* 33 cm amateur band, 47 CFR 97.301 */
 #define BAND_HI_HZ 928000000UL
@@ -31,7 +32,7 @@ fc_config_t fc_config_defaults(void) {
         .hb_self_test_ms = 1000,
         .hb_idle_ms = 10000,
         /* 5 Hz: an SF9 telemetry frame is 82 ms on air, so the radio is
-         * busy 41 % of the time and listens for Un-arm the rest. */
+         * busy 41 % of the time and listens for Abort the rest. */
         .hb_flight_ms = 200,
         .gnss_rate_ms = 100,
         .gnss_dyn_model = 8,
@@ -45,7 +46,6 @@ fc_config_t fc_config_defaults(void) {
         .imu_gyro_fs_dps = 4000,
         .highg_odr_hz = 400,
         .baro_osr = 4096,
-        .role = FC_ROLE_TRANSMITTER,
         /* flight_detect_defaults() */
         .det_launch_mg = 2500,
         .det_launch_ms = 100,
@@ -72,7 +72,7 @@ static bool one_of(uint32_t v, const uint32_t* set, size_t n) {
            sizeof((const uint32_t[]){__VA_ARGS__}) / sizeof(uint32_t))
 
 /* Telemetry may keep the radio busy at most this share of hb_flight_ms: an
- * armed rocket is deaf while it sends, and it must still hear an Un-arm. */
+ * armed rocket is deaf while it sends, and it must still hear an Abort. */
 #define TELEMETRY_MAX_DUTY_PCT 80U
 /* Frame header 5 + CRC 2 (src/radio/frame.h kFrameOverhead). */
 #define TELEMETRY_FRAME_BYTES (TELEMETRY_LEN + 7U)
@@ -93,20 +93,6 @@ uint32_t fc_config_time_on_air_us(const fc_config_t* c, uint8_t payload) {
     const uint32_t quarters =
         4U * c->radio_preamble + 17U + 32U + 4U * blocks * c->radio_cr;
     return quarters * tsym_us / 4U;
-}
-
-/* The Un-arm frame: header + CRC, no payload (src/radio/frame.h kUnArmLen,
- * kFrameOverhead); its preamble is lora_wake_preamble's ~1065 ms. */
-#define UNARM_FRAME_BYTES 7U
-#define WAKE_PREAMBLE_US 1065000UL
-#define UNARM_QUIET_MARGIN_MS 250U
-
-uint32_t fc_config_unarm_quiet_ms(const fc_config_t* c) {
-    fc_config_t w = *c;
-    const uint32_t tsym_us = (1000000UL << c->radio_sf) / c->radio_bw_hz;
-    w.radio_preamble = (uint16_t)(WAKE_PREAMBLE_US / tsym_us);
-    return fc_config_time_on_air_us(&w, UNARM_FRAME_BYTES) / 1000U +
-           UNARM_QUIET_MARGIN_MS;
 }
 
 /* What the firmware can run, which is narrower than the chips in places:
@@ -153,8 +139,6 @@ uint8_t fc_config_check(const fc_config_t* c) {
         return 17;
     if (!ONE_OF(c->baro_osr, 256, 512, 1024, 2048, 4096))
         return 18;
-    if (c->role > FC_ROLE_RECEIVER)
-        return 19;
     /* Detection: above the pad's 1 g, and below the accel range or it is
      * never reached (the chip saturates at its full scale). */
     if (c->det_launch_mg < 1200 ||
@@ -218,9 +202,8 @@ static uint32_t get(const uint8_t** p, size_t n) {
     X(imu_accel_fs_g, 1)       \
     X(imu_gyro_fs_dps, 2)      \
     X(highg_odr_hz, 2)         \
-    X(baro_osr, 2)             \
-    X(role, 1)
-/* Version 3 adds these after role. */
+    X(baro_osr, 2)
+/* Versions 2 and 3 had a role byte here; version 2 ended after it. */
 #define FIELDS_DETECT(X)       \
     X(det_launch_mg, 2)        \
     X(det_launch_ms, 2)        \
@@ -256,9 +239,10 @@ bool fc_config_unpack(const uint8_t* blob, size_t len, fc_config_t* out) {
         return false;
     }
     size_t size = (size_t)(blob[2] | blob[3] << 8);
-    bool v3 = blob[0] == FC_CONFIG_VERSION && size == FC_CONFIG_SIZE;
+    bool v4 = blob[0] == FC_CONFIG_VERSION && size == FC_CONFIG_SIZE;
+    bool v3 = blob[0] == 3U && size == FC_CONFIG_V3_SIZE;
     bool v2 = blob[0] == 2U && size == FC_CONFIG_V2_SIZE;
-    if ((!v3 && !v2) || len < size) {
+    if ((!v4 && !v3 && !v2) || len < size) {
         return false;
     }
     const uint8_t* p = blob + size - 4U;
@@ -269,7 +253,10 @@ bool fc_config_unpack(const uint8_t* blob, size_t len, fc_config_t* out) {
     fc_config_t c = fc_config_defaults(); /* v2: detection at its defaults */
 #define X(f, n) c.f = (__typeof__(c.f))get(&p, n);
     FIELDS(X)
-    if (v3) {
+    if (!v4) {
+        ++p; /* the old role */
+    }
+    if (!v2) {
         FIELDS_DETECT(X)
     }
 #undef X

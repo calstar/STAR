@@ -126,7 +126,7 @@ pub enum Event<P> {
     /// One row of the board's value table.
     Value(p::Value),
     Sample(u8, Vec<u8>),
-    /// A receiver board heard this radio frame from the rocket.
+    /// A ground station heard this radio frame from the rocket.
     Radio(crate::radio::RadioRx),
     Text(String),
     /// The answer to a request: the reply frame, or why there is none (timeout).

@@ -1,10 +1,13 @@
-//! The Ground tab: connected to a receiver board, the rocket as the receiver
-//! hears it (PROTOCOL.md §8), and Arm / Un-arm.
+//! The Rocket tab: connected to a ground station, the rocket as the station
+//! hears it (PROTOCOL.md §8), and Arm / Abort.
 //!
 //! There is no radio ACK, so a command is sent again until the rocket's own
-//! frames show the new state: ARMED in its Telemetry, IDLE in a Heartbeat (it
-//! sends one on entering Idle). A sniffing rocket misses a preamble now and
-//! then, and an armed one is deaf while it sends Telemetry (bench: 1-3 tries).
+//! frames, heard after the send, show the new state: ARMED in its Telemetry,
+//! IDLE in a Heartbeat (it sends one on entering Idle). A command stays on the
+//! station it started on. Abort replaces an Arm still being retried; once the
+//! rocket has launched it ignores Abort, and the outcome says so. A sniffing
+//! rocket misses a preamble now and then, and an armed one is deaf while it
+//! sends Telemetry (bench: 1-3 tries).
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -31,15 +34,17 @@ const CONFIRM: Duration = Duration::from_secs(3);
 pub const MAX_TRIES: u32 = 6;
 const SEND_TIMEOUT: Duration = Duration::from_secs(10); // two ~1.2 s frames
 
-const CHIPS: [(&str, Option<u8>, &str); 8] = [
-    ("IMU", Some(0x6B), "WHO_AM_I"),
-    ("High-g", Some(0x32), "WHO_AM_I"),
-    ("Barometer", None, "PROM CRC"),
-    ("Ethernet", None, ""),
-    ("Radio", Some(0), "start-up step"),
-    ("GNSS", None, ""),
-    ("SD NAND", None, ""),
-    ("eMMC", Some(4), "card state"),
+/// What each chip of self_test::DEVICES reads back: the value expected, if it
+/// is fixed, and what it is.
+const READBACK: [(Option<u8>, &str); 8] = [
+    (Some(0x6B), "WHO_AM_I"),
+    (Some(0x32), "WHO_AM_I"),
+    (None, "PROM CRC"),
+    (None, ""),
+    (Some(0), "start-up step"),
+    (None, ""),
+    (None, ""),
+    (Some(4), "card state"),
 ];
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -68,7 +73,7 @@ const GAP_S: f64 = 1.0;
 
 /// The frames heard, newest first, with runs of telemetry in one state folded
 /// into a row ("Telemetry ×87, 15.0–16.0 s") and a pause in them shown as a
-/// gap. Everything else (heartbeats, Status reports, Arm / Un-arm) stays a
+/// gap. Everything else (heartbeats, Status reports, Arm / Abort) stays a
 /// row of its own. Every frame is still in the radio log file.
 pub fn collapse(log: &VecDeque<LogRow>) -> Vec<LogRow> {
     let mut out: Vec<LogRow> = Vec::new();
@@ -138,7 +143,7 @@ pub struct ChipRow {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Default)]
 pub struct GroundView {
-    /// The connected board is a receiver.
+    /// A ground station is connected, or a radio log replayed.
     pub show: bool,
     pub rocket: Option<(String, Tone)>,
     pub heard: String,
@@ -165,10 +170,11 @@ pub struct GroundView {
     /// The second station's port, its state, and radio settings that differ.
     pub second: SecondView,
     /// What the rocket's detector has seen this arming, as heard: "Launch,
-    /// heard at 12.3 s". Recorded only on the rocket: nothing acts on it.
+    /// heard at 12.3 s".
     pub detected: Vec<String>,
-    /// Where Arm / Un-arm go out, or why they cannot.
+    /// Where Arm / Abort go out, or why they cannot.
     pub arm_via: String,
+    /// A station is ready to send. Arm also waits for `busy`; Abort never does.
     pub can_arm: bool,
     /// The radio log being written ("Radio 2026-12-05 181500.jsonl, 812 frames").
     pub log_file: String,
@@ -282,10 +288,16 @@ enum Want {
 }
 
 struct Command {
+    /// Replies carry it: a replaced Arm's late reply is not this command's.
+    id: u32,
     want: Want,
+    /// The station it goes out on, first try to last.
+    link: Link,
     tries: u32,
-    /// The receiver ACKed the send at this time; None while sending.
+    /// The station ACKed the latest send at this time; None while sending.
     sent_at: Option<Instant>,
+    /// The first ACK: only a rocket frame heard after it confirms anything.
+    on_air: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -294,6 +306,8 @@ pub struct GroundState {
     heard_at: Option<Instant>,
     signal: Option<(f64, f64)>,
     rocket: Option<u8>,
+    /// When a frame last showed `rocket`.
+    rocket_at: Option<Instant>,
     battery_mv: Option<u16>,
     status: Option<Status>,
     telemetry: Option<Telemetry>,
@@ -318,6 +332,7 @@ pub struct GroundState {
     station_error: String,
     log: VecDeque<LogRow>,
     command: Option<Command>,
+    command_id: u32,
     outcome: String,
     pub merge: Merge,
 }
@@ -330,7 +345,7 @@ impl GroundState {
     }
 
     /// Use the rocket's latest fix as the ground station (e.g. on the pad
-    /// before walking back, or with the rocket next to the receiver).
+    /// before walking back, or with the rocket next to the station).
     pub fn station_from_fix(&mut self) {
         match self.fixes.back() {
             Some(f) => {
@@ -365,10 +380,10 @@ impl GroundState {
     pub fn on_radio(&mut self, sh: &Shared, live: &mut live::LiveState, link: Link, station: &str, rx: RadioRx) {
         let now = Instant::now();
         if stations::uplink(rx.ty) {
-            // Our own Arm / Un-arm, heard by the other station: logged, but it is
+            // Our own Arm / Abort, heard by the other station: logged, but it is
             // not the rocket's (no state, no signal, no share of the merge).
             let t0 = *self.t0.get_or_insert(now);
-            let what = if rx.ty == ft::ARM { "Arm" } else { "Un-arm" };
+            let what = if rx.ty == ft::ARM { "Arm" } else { "Abort" };
             let at = now.duration_since(t0).as_secs_f64();
             self.log.push_front(LogRow {
                 t: format!("{at:.1} s"),
@@ -395,7 +410,7 @@ impl GroundState {
         let (kind, summary) = match rx.ty {
             ft::HEARTBEAT => match Heartbeat::unpack(&rx.payload) {
                 Ok(h) => {
-                    self.rocket = Some(h.state);
+                    self.note_state(now, h.state);
                     format_hb(&h)
                 }
                 Err(e) => ("Heartbeat".into(), e),
@@ -403,7 +418,7 @@ impl GroundState {
             ft::STATUS => match Status::unpack(&rx.payload) {
                 Ok(s) => {
                     let text = format!("heartbeat #{}, {} of 8 chips pass", s.heartbeat, s.chips.iter().filter(|c| c.0 == 1).count());
-                    self.rocket = Some(s.state);
+                    self.note_state(now, s.state);
                     self.battery_mv = Some(s.battery_mv);
                     self.status = Some(s);
                     ("Status".into(), text)
@@ -415,7 +430,7 @@ impl GroundState {
                     self.note_tilt(sh, &t);
                     new_events = self.note_detected(now.duration_since(t0).as_secs_f64(), &t);
                     self.note_fix(now, &t);
-                    self.rocket = Some(t.state);
+                    self.note_state(now, t.state);
                     // The rocket's records, as-is: the Live tab graphs them.
                     for (bit, rec, data) in [
                         (radio::FRESH_IMU, REC_IMU, &t.imu),
@@ -480,7 +495,7 @@ impl GroundState {
                 seq_last: rx.seq,
                 count: 0,
                 rssi: String::new(),
-                summary: format!("{name} detected by the rocket (logged only, nothing fired)"),
+                summary: format!("{name} detected by the rocket (nothing fired)"),
                 at,
                 state: None,
             });
@@ -506,13 +521,31 @@ impl GroundState {
         self.rocket
     }
 
-    /// Arm (true) or Un-arm: send, then again until the rocket shows it.
-    /// `client` is the station that arms (the yagi's link).
-    pub fn command(&mut self, client: &mut Client<Purpose>, arm: bool) {
-        if self.command.is_some() {
-            return;
+    fn note_state(&mut self, now: Instant, s: u8) {
+        self.rocket = Some(s);
+        if !self.merge.late {
+            self.rocket_at = Some(now);
         }
-        self.command = Some(Command { want: if arm { Want::Armed } else { Want::Idle }, tries: 0, sent_at: None });
+    }
+
+    /// Arm: send, then again until the rocket shows it. Not while a command
+    /// is in progress.
+    pub fn arm(&mut self, link: Link, client: &mut Client<Purpose>) {
+        if self.command.is_none() {
+            self.start(Want::Armed, link, client);
+        }
+    }
+
+    /// Abort: the same, but it replaces an Arm in progress at once.
+    pub fn abort(&mut self, link: Link, client: &mut Client<Purpose>) {
+        if self.command.as_ref().is_none_or(|c| c.want == Want::Armed) {
+            self.start(Want::Idle, link, client);
+        }
+    }
+
+    fn start(&mut self, want: Want, link: Link, client: &mut Client<Purpose>) {
+        self.command_id += 1;
+        self.command = Some(Command { id: self.command_id, want, link, tries: 0, sent_at: None, on_air: None });
         self.send(client);
     }
 
@@ -520,45 +553,59 @@ impl GroundState {
         let Some(c) = &mut self.command else { return };
         c.tries += 1;
         c.sent_at = None;
-        let ty = if c.want == Want::Armed { msg::RADIO_ARM } else { msg::RADIO_UNARM };
-        client.request_with_timeout(ty, &[], Purpose::Ground, SEND_TIMEOUT);
+        let ty = if c.want == Want::Armed { msg::RADIO_ARM } else { msg::RADIO_ABORT };
+        client.request_with_timeout(ty, &[], Purpose::Ground { id: c.id }, SEND_TIMEOUT);
     }
 
-    /// A command in progress (its replies and retries go to the arming link).
-    pub fn busy(&self) -> bool {
-        self.command.is_some()
+    /// The station the command in progress is on.
+    pub fn command_link(&self) -> Option<Link> {
+        self.command.as_ref().map(|c| c.link)
     }
 
-    pub fn on_reply(&mut self, client: &mut Client<Purpose>, res: Result<Frame, String>) {
-        let Some(c) = &mut self.command else { return };
-        let ack = res.as_ref().ok().filter(|fr| fr.ty == msg::ACK).and_then(|fr| p::Ack::unpack(&fr.payload).ok());
-        if ack.as_ref().is_some_and(|a| a.result == 0) {
-            c.sent_at = Some(Instant::now());
-        } else if c.tries < MAX_TRIES {
-            self.send(client); // the receiver could not send: again
-        } else {
-            self.finish(format!("The receiver could not send: {}", res.map(|_| "radio error".to_string()).unwrap_or_else(|e| e)));
+    pub fn on_reply(&mut self, client: &mut Client<Purpose>, id: u32, res: Result<Frame, String>) {
+        let Some(c) = self.command.as_mut().filter(|c| c.id == id) else { return };
+        let ack = res.and_then(|fr| p::Ack::unpack(&fr.payload));
+        match ack {
+            Ok(a) if a.ok() => {
+                let now = Instant::now();
+                c.sent_at = Some(now);
+                c.on_air.get_or_insert(now);
+            }
+            _ if c.tries < MAX_TRIES => self.send(client), // the station could not send: again
+            Ok(a) => self.fail(&format!("the station could not send: {}", a.describe())),
+            Err(e) => self.fail(&format!("the station could not send: {e}")),
         }
     }
 
     /// Each tick: done once the rocket shows it; send again after CONFIRM.
     pub fn tick(&mut self, client: &mut Client<Purpose>) {
         let Some(c) = &self.command else { return };
-        let (want, tries) = (c.want, c.tries);
-        let done = match want {
-            Want::Armed => self.rocket.is_some_and(|s| s >= state::ARMED),
-            Want::Idle => self.rocket == Some(state::IDLE),
+        if !client.is_ready() {
+            return self.fail("its ground station disconnected"); // no reply will come
+        }
+        let tries = c.tries;
+        let shown = self.rocket.filter(|_| c.on_air.is_some_and(|sent| self.rocket_at.is_some_and(|heard| heard >= sent)));
+        let done = match (c.want, shown) {
+            (Want::Armed, Some(s)) => s >= state::ARMED,
+            (Want::Idle, Some(s)) if s >= state::LAUNCHED => return self.fail("the rocket has launched and ignores Abort now"),
+            (Want::Idle, Some(s)) => s == state::IDLE,
+            (_, None) => false,
         };
-        let what = if want == Want::Armed { "Armed" } else { "Un-armed" };
         if done {
+            let what = if c.want == Want::Armed { "Armed" } else { "Aborted" };
             return self.finish(format!("{what} (the rocket confirmed it) after {tries} {}", if tries == 1 { "try" } else { "tries" }));
         }
         if c.sent_at.is_some_and(|t| t.elapsed() >= CONFIRM) {
             if tries >= MAX_TRIES {
-                return self.finish(format!("Not {}: the rocket did not show it after {tries} tries", what.to_lowercase()));
+                return self.fail(&format!("the rocket did not show it after {tries} tries"));
             }
             self.send(client);
         }
+    }
+
+    fn fail(&mut self, why: &str) {
+        let what = if self.command.as_ref().is_some_and(|c| c.want == Want::Armed) { "armed" } else { "aborted" };
+        self.finish(format!("Not {what}: {why}"));
     }
 
     fn finish(&mut self, outcome: String) {
@@ -566,9 +613,9 @@ impl GroundState {
         self.outcome = outcome;
     }
 
-    pub fn view(&self, receiver: bool) -> GroundView {
-        let mut v = GroundView { show: receiver, ..Default::default() };
-        if !receiver {
+    pub fn view(&self, show: bool) -> GroundView {
+        let mut v = GroundView { show, ..Default::default() };
+        if !show {
             return v;
         }
         v.rocket = self.rocket.map(|s| {
@@ -607,7 +654,10 @@ impl GroundState {
         v.log = collapse(&self.log);
         v.busy = self.command.is_some();
         v.command = match &self.command {
-            Some(c) => format!("try {} of {MAX_TRIES}, waiting for the rocket", c.tries),
+            Some(c) => {
+                let what = if c.want == Want::Armed { "Arm" } else { "Abort" };
+                format!("{what}: try {} of {MAX_TRIES}, waiting for the rocket", c.tries)
+            }
             None => self.outcome.clone(),
         };
         v
@@ -889,11 +939,12 @@ fn adc_rows(s: &Status) -> Vec<AdcRow> {
 }
 
 fn chip_rows(s: &Status) -> Vec<ChipRow> {
-    CHIPS
+    p::self_test::DEVICES
         .iter()
+        .zip(READBACK)
         .zip(s.chips)
         .enumerate()
-        .map(|(i, ((name, expected, what), (result, value)))| {
+        .map(|(i, ((name, (expected, what)), (result, value)))| {
             let label = p::self_test::name(result).to_uppercase();
             ChipRow {
                 name: name.to_string(),
@@ -1018,12 +1069,12 @@ mod tests {
         assert_eq!(
             events(&g),
             [
-                "Launch detected by the rocket (logged only, nothing fired)",
-                "Apogee detected by the rocket (logged only, nothing fired)",
-                "Landing detected by the rocket (logged only, nothing fired)"
+                "Launch detected by the rocket (nothing fired)",
+                "Apogee detected by the rocket (nothing fired)",
+                "Landing detected by the rocket (nothing fired)"
             ]
         );
-        // Un-armed, then armed again: a new flight starts with nothing seen.
+        // Aborted, then armed again: a new flight starts with nothing seen.
         send(&mut g, state::IDLE, 0);
         send(&mut g, state::ARMED, 0);
         assert!(g.view(true).detected.is_empty());

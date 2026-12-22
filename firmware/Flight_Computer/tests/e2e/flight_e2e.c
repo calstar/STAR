@@ -30,13 +30,14 @@
 #include "fake_gnss.h"
 #include "fake_regs.h"
 #include "gnss_core.h"
+#include "mode_core.h"
 #include "sensors_core.h"
 
 /* ------------------------------------------------------------------ */
 /* Flight profile: the truth every check compares against.            */
 
 #define FLIGHT_US 20000000U
-#define T_LAUNCH_US 2000000U  /* ARMED -> LAUNCHED */
+#define T_LAUNCH_US 2000000U  /* liftoff */
 #define T_BURNOUT_US 4000000U /* boost ends */
 #define T_RECOVERY_US 10000000U
 
@@ -250,6 +251,9 @@ typedef struct {
     uint32_t first_t[3], last_t[3], backwards[3];
     unsigned appended, refused;
     faults_t faults;
+    uint32_t launched_at; /* when the state became LAUNCHED */
+    uint32_t abort_at;    /* an Abort arrives then; 0 = none */
+    bool aborted;         /* it was taken */
 } world_t;
 
 static void sink(void* ctx, uint8_t type, const void* data, uint8_t len) {
@@ -344,6 +348,19 @@ static void set_chips(world_t* w, uint32_t t) {
 static void change_state(world_t* w, flight_state_t to) {
     emmc_log_on_state(&w->log, w->state, to, w->now / 1000U);
     w->state = to;
+}
+
+/* The ground's Abort, past the gate (idle_e2e has the radio): mode.c. When
+ * it is taken, the sensors stop and, armed again at once, start afresh. */
+static void abort_now(world_t* w) {
+    flight_state_t next = w->state;
+    if (mode_route_command(w->state, MODE_CMD_ABORT, &next) != MODE_TRANSITION)
+        return;
+    change_state(w, next);
+    w->aborted = true;
+    sensors_core_stop(&w->core);
+    change_state(w, flight_state_next(w->state, FLIGHT_EV_ARM));
+    sensors_core_init(&w->core, w->now);
 }
 
 static void world_init(world_t* w, const faults_t* faults) {
@@ -444,13 +461,18 @@ static void fly(world_t* w) {
          * its sample at its edge. */
         imu_until(w, w->now);
         set_chips(w, ev & SENSORS_EV_HIGHG ? w->edge_highg : w->now);
-        if (phase_at(w->now) == BOOST && w->state == FLIGHT_ARMED)
-            change_state(w, FLIGHT_LAUNCHED);
-        if (phase_at(w->now) == DESCENT && w->state == FLIGHT_LAUNCHED)
-            change_state(w, FLIGHT_RECOVERY);
         /* as sensors_task: detection while the log records */
         sensors_core_detect(&w->core, flight_state_logs_to_emmc(w->state));
         sensors_core_step(&w->core, ev, w->edge_highg, w->now);
+        if (sensors_core_launched(&w->core) && w->state == FLIGHT_ARMED) {
+            change_state(
+                w, flight_state_next(w->state, FLIGHT_EV_LAUNCH_DETECTED));
+            w->launched_at = w->now;
+        }
+        if (w->abort_at && diff(w->now, w->abort_at) >= 0) {
+            abort_now(w);
+            w->abort_at = 0;
+        }
         if (diff(w->now, w->next_gps_us) >= 0) { /* gnss_task, 1 ms */
             uint8_t buf[512];
             if (diff(w->now, w->next_pps_us) >= 0) {
@@ -645,8 +667,7 @@ static void check_emmc_roundtrip(void) {
         states += IMG.recs[i].type == EMMC_REC_STATE;
     }
     EXPECT(starts == 1 && ends == 1, "session start %u / end %u", starts, ends);
-    EXPECT(states == 2, "%u STATE records, expected 2 (launch, recovery)",
-           states);
+    EXPECT(states == 1, "%u STATE records, expected 1 (launch)", states);
     EXPECT(W.log.disk == EMMC_DISK_MOUNTED, "disk state %d", W.log.disk);
     note("%u blocks, superblock + every block CRC-valid, 1 session",
          IMG.blocks);
@@ -825,6 +846,50 @@ static void check_flight_events(void) {
         ev[2].at_us / 1e6, ev[2].t_us / 1e6);
 }
 
+/* An Abort on the pad ends the session; the next arming still sees the
+ * launch, and from then on an Abort is refused. */
+static void check_abort_and_launch(void) {
+    static world_t w;
+    static image_t img;
+    world_init(&w, NULL);
+    w.abort_at = 1000000U;
+    fly(&w);
+    EXPECT(w.aborted, "an Abort on the pad was refused");
+    EXPECT(w.launched_at >= T_LAUNCH_US &&
+               w.launched_at <= T_LAUNCH_US + 120000U,
+           "LAUNCHED at %u us, launch was at %u", w.launched_at, T_LAUNCH_US);
+    read_image(&w.card, &img, MAX_RECS);
+    unsigned starts = 0, ends = 0;
+    for (unsigned i = 0; i < img.n; ++i) {
+        starts += img.recs[i].type == EMMC_REC_SESSION_START;
+        ends += img.recs[i].type == EMMC_REC_SESSION_END;
+        if (ends == 1 && starts == 1)
+            EXPECT(img.recs[i].type < EMMC_REC_USER_FIRST,
+                   "a sample after the aborted session's end");
+    }
+    EXPECT(starts == 2 && ends == 2, "%u starts, %u ends, expected 2 and 2",
+           starts, ends);
+    free(img.recs);
+    world_free(&w);
+
+    static const uint32_t in_flight[] = {T_LAUNCH_US + 200000U, T_BURNOUT_US,
+                                         T_RECOVERY_US + 6000000U};
+    for (unsigned i = 0; i < 3; ++i) {
+        world_init(&w, NULL);
+        w.abort_at = in_flight[i];
+        fly(&w);
+        EXPECT(w.abort_at == 0 && !w.aborted, "Abort at %u us stopped the log",
+               in_flight[i]);
+        EXPECT(w.log.stats.dropped == 0 && w.refused == 0, "%u records refused",
+               w.refused);
+        world_free(&w);
+    }
+    note(
+        "pad Abort: 2 closed sessions; LAUNCHED %.0f ms after liftoff; Abort "
+        "refused in boost, coast and after landing",
+        (w.launched_at - T_LAUNCH_US) / 1e3);
+}
+
 typedef struct {
     const char* id;
     const char* what;
@@ -850,8 +915,11 @@ static const check_t checks[] = {
     {"gps", "GNSS cold start 9600 -> 115200, 10 Hz fixes = truth, PPS-stamped",
      check_gps},
     {"flight_events",
-     "launch, apogee, landing detected once each and on the card (log only)",
+     "launch, apogee, landing detected once each and on the card",
      check_flight_events},
+    {"abort_and_launch",
+     "Abort works on the pad; a detected launch ends that for good",
+     check_abort_and_launch},
     {"fault_imu_silent",
      "IMU dead 0.5 s: dropped, retried, recovered; others ok",
      check_fault_imu_silent},

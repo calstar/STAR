@@ -17,7 +17,7 @@ void setUp(void) {
 void tearDown(void) {
 }
 
-// The UN_ARM frame from the message-format examples.
+// Any seven bytes: the driver does not look inside.
 static const uint8_t kFrame[7] = {0x01, 0x11, 0x05, 0x00, 0x00, 0xBE, 0x3D};
 
 static void test_no_flags_returns_no_data(void) {

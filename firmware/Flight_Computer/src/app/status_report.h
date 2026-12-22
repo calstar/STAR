@@ -54,7 +54,7 @@ typedef struct {
  *
  *   0  u8   state | detected << 5     flight_state_t (bits 0-4); bits 5/6/7:
  *                                     launch/apogee/landing detected
- *                                     (flight_detect, recorded only)
+ *                                     (flight_detect)
  *   1  u32  uptime_ms
  *   5  u8   fresh | fix_type << 4     TELEMETRY_* bits; u-blox fix type 0..15
  *   6  i16  accel[3]                  ISM330DHCX raw (records.h)

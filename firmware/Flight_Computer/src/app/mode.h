@@ -17,6 +17,8 @@ extern "C" {
 
 void app_set_state(flight_state_t to);
 flight_state_t app_state(void);
+/* Whatever flight_state_next says `event` does now; any task. */
+void app_event(flight_event_t event);
 
 /* A confirmed ground command (radio task's ARM gate). In IDLE it goes to
  * the Idle loop; elsewhere it moves the state table directly. */

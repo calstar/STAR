@@ -22,14 +22,14 @@ public:
      * Drain at most one waiting packet (the SX1262 holds one at a time, so
      * do not loop here; call again on the next DIO1 interrupt). Returns the
      * gate's action for it: ArmAction::None if nothing was waiting, the packet
-     * was invalid, or it was not an ARM/UN_ARM frame (check the counters to
+     * was invalid, or it was not an ARM/ABORT frame (check the counters to
      * tell them apart).
      */
     ArmAction poll(uint32_t now_ms);
 
     /** True after a valid first ARM, until the confirm frame or the window. */
     bool arm_pending() const {
-        return gate_.pending();
+        return gate_.arm_pending();
     }
 
     uint32_t frames_ok() const {

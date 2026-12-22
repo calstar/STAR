@@ -60,14 +60,6 @@ pub struct StatusView {
     pub note: Option<String>,
 }
 
-/// Rows a ground station never updates: the flight computer's tasks that a
-/// receiver does not start (ground_task.h), and on a Heltec its constant ones.
-fn idle_on_the_ground(name: &str, station: bool) -> bool {
-    const ALWAYS: [&str; 2] = ["state", "stream_rate_hz"];
-    const FC_TASKS: [&str; 7] = ["battery", "idle_", "adc_", "gnss_", "emmc", "nand", "sensor_"];
-    ALWAYS.contains(&name) || (!station && FC_TASKS.iter().any(|p| name.starts_with(p)))
-}
-
 fn row(name: &str, value: String) -> Row {
     Row { name: name.into(), value, chip: None, hint: None }
 }
@@ -230,14 +222,14 @@ pub fn summary(tests: &[&p::Value]) -> SelfTestSummary {
     SelfTestSummary { ok: false, label: format!("Self-test: {who} {why}"), detail, failed }
 }
 
-/// `ground`: the board is a ground station (Mode::Ground); `station`: a Heltec.
-pub fn view(sh: &Shared, messages: &VecDeque<String>, ground: bool, station: bool) -> StatusView {
+/// `ground`: the board is a ground station (Mode::Ground).
+pub fn view(sh: &Shared, messages: &VecDeque<String>, ground: bool) -> StatusView {
     let dash = || "—".to_string();
     let info = sh.client.info.as_ref();
     let (good, bad) = sh.client.frame_counts();
     let mut board = vec![
         row("Firmware", info.map_or_else(dash, |i| format!("{}  (protocol v{})", i.fw_git, i.protocol_version))),
-        row(if station { "Board ID (MAC)" } else { "Board ID" }, info.map_or_else(dash, |i| super::stations::board_id(Some(i)))),
+        row(if ground { "Board ID (MAC)" } else { "Board ID" }, info.map_or_else(dash, |i| super::stations::board_id(Some(i)))),
     ];
     if let Some(up) = sh.value("uptime") {
         board.push(value_row(up, "uptime"));
@@ -249,12 +241,10 @@ pub fn view(sh: &Shared, messages: &VecDeque<String>, ground: bool, station: boo
     let heard_none = sh.value("frames_heard").is_some_and(|v| v.raw == 0);
     for v in sh.values.iter().flatten() {
         match v.name.strip_prefix(SELF_TEST_PREFIX) {
-            // A receiver's chip results are its boot check's, never re-run.
-            Some(_) if ground => {}
             Some(device) => self_test.push(Row { name: device_name(device), ..value_row(v, device) }),
             // The top bar already shows the state; the Board disclosure the uptime.
             None if v.name == "state" || v.name == "uptime" => {}
-            None if ground && idle_on_the_ground(&v.name, station) => {}
+            None if ground && v.name == "stream_rate_hz" => {} // it streams nothing
             None if heard_none && (v.name == "last_rssi" || v.name == "last_snr") => raw.push(row(&title(&v.name), dash())),
             None => raw.push(raw_row(v)),
         }
@@ -266,15 +256,7 @@ pub fn view(sh: &Shared, messages: &VecDeque<String>, ground: bool, station: boo
         self_test,
         self_test_summary: summary(&sh.values.iter().flatten().filter(|v| v.name.starts_with(SELF_TEST_PREFIX)).collect::<Vec<_>>()),
         messages: messages.iter().cloned().collect(),
-        note: ground.then(|| {
-            if station {
-                "A ground station: the rocket's own state and readings are on the Rocket tab.".to_string()
-            } else {
-                "This flight computer is a receiver (Role on the Config tab): it runs the radio only, so its sensors, GNSS, \
-                 eMMC and self-test rows are left out. The rocket's are on the Rocket tab."
-                    .to_string()
-            }
-        }),
+        note: ground.then(|| "A ground station: the rocket's own state and readings are on the Rocket tab.".to_string()),
     }
 }
 

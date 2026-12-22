@@ -114,7 +114,7 @@ def enter_dfu(port):
                 # ACK: for_type u8, result u8, detail u16
                 if f and f[0] == 0x7F and len(f) >= 6 and f[2] == ENTER_DFU:
                     if f[3] != 0:
-                        names = {1: "BAD_FRAME", 4: "WRONG_STATE (armed? un-arm first)", 9: "BAD_MAGIC"}
+                        names = {1: "BAD_FRAME", 4: "WRONG_STATE (armed? abort first)", 9: "BAD_MAGIC"}
                         raise RuntimeError(f"board refused ENTER_DFU: {names.get(f[3], f[3])}")
                     return
         raise RuntimeError(

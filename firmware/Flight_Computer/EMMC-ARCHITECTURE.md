@@ -18,7 +18,7 @@ Words used below:
   built-in DMA engine, which moves data between RAM and the card without
   the CPU.
 - **Chunk**: 16 KB (32 blocks). The unit the log writes in.
-- **Session**: everything recorded from one Arm to the matching Un-arm (or to
+- **Session**: everything recorded from one Arm to the matching Abort (or to
   power-off).
 
 ---
@@ -75,7 +75,7 @@ The state machine (`src/app/flight_state.h`, from `Flight_computer.drawio`):
 ```
 power on ─► SELF_TEST ─(done)─► IDLE ─(Arm)─► ARMED ─(launch)─► LAUNCHED ─(apogee)─► RECOVERY
                                   ▲             │
-                                  └─(Un-arm)────┘
+                                  └─(Abort)─────┘
 ```
 
 | State | eMMC |
@@ -85,20 +85,21 @@ power on ─► SELF_TEST ─(done)─► IDLE ─(Arm)─► ARMED ─(launch)�
 | ARMED | **recording starts.** The first Arm after power-up brings the card up and finds the end of the log |
 | LAUNCHED | recording (a STATE record marks the change) |
 | RECOVERY | recording, until power-off |
-| Un-arm (ARMED → IDLE) | SESSION_END record, partial chunk flushed, recording stops |
+| Abort (ARMED → IDLE) | SESSION_END record, partial chunk flushed, recording stops |
 
 **Why ARMED and not LAUNCHED:** starting at ARMED records the whole flight
 whatever any detector decides: the pad seconds before liftoff are some of the
 most useful data, and a missed detection can't cost the flight.
 
-**Launch, apogee and landing are detected but only recorded**
+**Launch, apogee and landing are detected and recorded**
 (`src/app/flight_detect.c`, 2026-12-05). While the log records, every IMU and
 barometer sample also goes through the detector, and each event it sees is
 appended as a REC_EVENT (0x15, `rec_event_t`, 14 B) among the samples: what
 happened, when it thinks it happened, when it decided, the altitude above the
-pad and which sensor saw it. Nothing acts on it: no state change (the board
-stays ARMED through the flight, so LAUNCHED and RECOVERY are still never
-entered), no output. A download lists them in `events.csv` and
+pad and which sensor saw it. A launch also moves the board from ARMED to
+LAUNCHED, where Abort is ignored. Apogee and landing change nothing (the board
+stays LAUNCHED until power-off, RECOVERY is not entered yet), and no event
+moves an output. A download lists them in `events.csv` and
 `flight_events.csv`. The rules are in `flight_detect.h`; the thresholds are
 settings (config fields 20–27, the GUI's Config tab → Detection), read at each Arm.
 The telemetry frame carries what has been seen so far (state byte bits 5–7), so the
@@ -107,7 +108,7 @@ ground station shows it live.
 This is one function, `flight_state_logs_to_emmc()`. Moving the start later
 is a one-line change, and its test pins the current choice.
 
-Un-arm after launch is ignored (the diagram draws Un-arm only from ARMED).
+Abort after launch is ignored: once LAUNCHED, only power-off ends the log.
 `test_flight_state` checks every state/event pair against the diagram.
 
 ## 4. Layers
@@ -199,7 +200,7 @@ sensor tasks ──append──► [chunk 0][chunk 1][chunk 2][chunk 3] ──wr
   code never waits on storage. Losing a few samples is better than missing a
   control deadline.
 - A partly filled chunk is sealed (padded with PAD blocks) after
-  `flush_interval_ms` (default 1 s), on Un-arm, or on `emmc_log_flush()`.
+  `flush_interval_ms` (default 1 s), on Abort, or on `emmc_log_flush()`.
   That bounds how much a power cut can lose to ~1 s plus the chunk in flight.
 
 ### 5.4 Sizing (the default sensor settings, `fc_config_defaults()`)

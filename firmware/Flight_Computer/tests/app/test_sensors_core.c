@@ -469,6 +469,22 @@ static void test_imu_reads_one_burst_per_batch_and_rarely_the_temp(void) {
     CHECK(r.sink.imu.temp == 0x0134);
 }
 
+/* Arm, launch, Abort (stop), Arm again: the second arming starts from
+ * nothing seen, so the last one's launch does not move it to LAUNCHED. */
+static void test_each_arming_detects_afresh(void) {
+    static rig_t r;
+    rig_init(&r, 1000);
+    sensors_core_detect(&r.core, true);
+    CHECK(!sensors_core_launched(&r.core));
+    r.core.detect.done = REC_EVENT_LAUNCH;
+    CHECK(sensors_core_launched(&r.core));
+    sensors_core_stop(&r.core);
+    CHECK(!sensors_core_launched(&r.core));
+    sensors_core_init(&r.core, r.now);
+    sensors_core_detect(&r.core, true);
+    CHECK(!sensors_core_launched(&r.core));
+}
+
 /* A late wake finds more words than one burst holds: several bursts, every
  * sample out once and in order, still in sync. */
 static void test_a_backlog_drains_in_several_bursts(void) {
@@ -506,6 +522,7 @@ int main(void) {
     test_clock_wrap_is_harmless();
     test_imu_reads_one_burst_per_batch_and_rarely_the_temp();
     test_a_backlog_drains_in_several_bursts();
+    test_each_arming_detects_afresh();
     puts("sensors_core: all tests passed");
     return 0;
 }

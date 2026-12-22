@@ -266,7 +266,7 @@ static void test_send_waits_for_tx_done_and_returns_to_rx(void) {
 }
 
 static void test_send_with_a_long_preamble_only_for_that_packet(void) {
-    // Arm/Un-arm to a sniffing rocket: 300 symbols on this packet only.
+    // Arm/Abort to a sniffing rocket: 300 symbols on this packet only.
     Sx1262Setup radio(chip, control, kDefaultLora);
     TEST_ASSERT_EQUAL(SetupStep::Ok, radio.configure());
     chip.n_cmds = 0;

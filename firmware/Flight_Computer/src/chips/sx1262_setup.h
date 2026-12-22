@@ -91,7 +91,7 @@ public:
     // The preamble the receiver is programmed for; 0 (the default): the
     // configured one. The receiver's preamble search restarts periodically,
     // so it must be set to the transmitter's preamble, or the longest one
-    // expected (SX1261/2 DS 6.1.1.1). A rocket hears only Arm/Un-arm, sent
+    // expected (SX1261/2 DS 6.1.1.1). A rocket hears only Arm/Abort, sent
     // with lora_wake_preamble(): programmed for the configured 8 symbols it
     // missed about half of them at any range (bench 2026-12-05).
     void set_rx_preamble(uint16_t symbols) {

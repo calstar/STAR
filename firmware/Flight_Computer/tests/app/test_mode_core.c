@@ -1,6 +1,7 @@
 /* mode_core: what is powered in each state, where commands go. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "mode_core.h"
 
@@ -27,6 +28,11 @@ static void test_armed_onwards_runs_everything(void) {
         CHECK(o.sensors && o.gps && o.ethernet && !o.idle_loop);
         CHECK(!o.radio_sniff); /* armed: listen all the time */
     }
+    /* mode.c skips the outputs when they are the same: launch must not make
+     * the sensors task wait for the radio. */
+    mode_outputs_t a = mode_outputs(FLIGHT_ARMED);
+    mode_outputs_t l = mode_outputs(FLIGHT_LAUNCHED);
+    CHECK(memcmp(&a, &l, sizeof a) == 0);
     mode_outputs_t s = mode_outputs(FLIGHT_SELF_TEST);
     CHECK(!s.sensors && !s.idle_loop && !s.radio_sniff);
     mode_outputs_t bad = mode_outputs(FLIGHT_STATE_COUNT);
@@ -38,13 +44,15 @@ static void test_commands(void) {
     /* In Idle the Idle loop (PR #162) owns Arm. */
     CHECK(mode_route_command(FLIGHT_IDLE, MODE_CMD_ARM, &next) ==
           MODE_TO_IDLE_LOOP);
-    /* Armed: Un-arm goes back to Idle; a second Arm is ignored. */
-    CHECK(mode_route_command(FLIGHT_ARMED, MODE_CMD_DISARM, &next) ==
+    /* Armed: Abort goes back to Idle; a second Arm is ignored. */
+    CHECK(mode_route_command(FLIGHT_ARMED, MODE_CMD_ABORT, &next) ==
           MODE_TRANSITION);
     CHECK(next == FLIGHT_IDLE);
     CHECK(mode_route_command(FLIGHT_ARMED, MODE_CMD_ARM, &next) == MODE_IGNORE);
-    /* After launch an Un-arm is ignored (flight_state table). */
-    CHECK(mode_route_command(FLIGHT_LAUNCHED, MODE_CMD_DISARM, &next) ==
+    /* After launch an Abort is ignored (flight_state table). */
+    CHECK(mode_route_command(FLIGHT_LAUNCHED, MODE_CMD_ABORT, &next) ==
+          MODE_IGNORE);
+    CHECK(mode_route_command(FLIGHT_RECOVERY, MODE_CMD_ABORT, &next) ==
           MODE_IGNORE);
 }
 

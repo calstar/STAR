@@ -1,6 +1,6 @@
 //! Flights: the eMMC as a list of files, one per recorded flight.
 //!
-//! A "flight" is one log session (Arm to Un-arm, or to power-off). The board
+//! A "flight" is one log session (Arm to Abort, or to power-off). The board
 //! lists them (LOG_SESSIONS), the app downloads one as raw blocks (LOG_READ),
 //! checks every block itself, and saves a folder per flight:
 //!

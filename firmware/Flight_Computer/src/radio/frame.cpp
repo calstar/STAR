@@ -50,9 +50,8 @@ int payload_len_for(uint8_t type) {
         case FrameType::SelfTest:
             return kSelfTestLen;
         case FrameType::Arm:
+        case FrameType::Abort:
             return kArmLen;
-        case FrameType::UnArm:
-            return kUnArmLen;
         case FrameType::Status:
             return kStatusLen;
         case FrameType::Telemetry:

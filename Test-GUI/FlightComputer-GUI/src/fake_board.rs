@@ -10,9 +10,6 @@
 //! - streams samples only while the host holds DTR (the port is open) and a
 //!   rate has been set: the gate the real board uses (PROTOCOL.md §4);
 //! - holds an eMMC image with two recorded flights in the real block format;
-//! - takes a new role only at boot, as `fc_config` role is read once: as a
-//!   receiver it stays in SELF_TEST, runs the radio only (no samples, no
-//!   eMMC: every log request is STORAGE_ERROR) and forwards what it hears.
 //!
 //! What it is not: a model of the sensors. The flight it records is a toy
 //! profile (boost, coast, descent) so the plots have something to show.
@@ -23,7 +20,6 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use crate::config::{self as cfg, Values};
 use crate::emmc::{self, BlockWriter};
 use crate::protocol::{self as p, msg, result, self_test as st, state, Ack, Frame, FrameReader};
-use crate::radio::{self, frame_type as ft};
 use crate::records as rec;
 
 pub const SELF_TEST_S: f64 = 3.0;
@@ -218,10 +214,6 @@ pub struct FakeBoard {
     read_job: Option<ReadJob>,
     /// The card mounts on Arm or on the first log request.
     pub mounted: bool,
-    /// The role read at boot (the config's role takes effect on the next boot).
-    role: u8,
-    /// Role = receiver: the rocket it hears (state, next frames, Arm tries).
-    rocket: SimRocket,
     /// Tests: chips that do not answer (bit = self_test::DEVICES index).
     pub missing: u8,
     /// Each chip's last self-test result: the boot check, then SELF_TEST's.
@@ -241,16 +233,6 @@ pub fn sim_status(state: u8, up_ms: u32, heartbeats: u32) -> Vec<u8> {
     st.extend([1, 0x6B, 1, 0x32, 1, 0x09, 1, 0, 1, 0, 1, 0, 1, 0, 1, 4]); // (result, value) per chip
     st.extend(0u16.to_le_bytes()); // radio device errors
     st
-}
-
-#[derive(Default)]
-struct SimRocket {
-    state: u8,
-    next_hb: f64,
-    next_tel: f64,
-    arm_tries: u32,
-    seq: u16,
-    heartbeats: u32,
 }
 
 impl FakeBoard {
@@ -279,8 +261,6 @@ impl FakeBoard {
             next_status: 0.0,
             read_job: None,
             mounted: false,
-            rocket: SimRocket::default(),
-            role: 0,
             missing: 0,
             chips: [st::PENDING; 8],
         };
@@ -293,8 +273,6 @@ impl FakeBoard {
         self.saved = self.read_flash();
         self.from_defaults = self.saved.is_none();
         self.active = self.saved_or_defaults();
-        self.role = self.active["role"] as u8;
-        self.rocket = SimRocket::default();
         self.stream_rate = 0;
         self.stream_mask = p::STREAM_ALL;
         self.next_sample = 0.0;
@@ -316,7 +294,7 @@ impl FakeBoard {
     fn read_flash(&self) -> Option<Vec<u8>> {
         let blob = std::fs::read(self.flash_path.as_ref()?).ok()?;
         cfg::unpack(&blob).ok()?;
-        Some(blob[..cfg::SIZE].to_vec())
+        Some(blob)
     }
 
     fn write_flash(&mut self, blob: Vec<u8>) {
@@ -331,9 +309,6 @@ impl FakeBoard {
     }
 
     pub fn state(&self) -> u8 {
-        if self.receiver() {
-            return state::SELF_TEST; // ground_task: the receiver never leaves it
-        }
         self.state_override.unwrap_or(if self.uptime() < SELF_TEST_S { state::SELF_TEST } else { state::IDLE })
     }
 
@@ -441,29 +416,6 @@ impl FakeBoard {
                 self.active = self.saved_or_defaults();
                 self.ack(&fr, result::OK, 0);
             }
-            msg::RADIO_ARM | msg::RADIO_UNARM => {
-                if !self.receiver() {
-                    return self.ack(&fr, result::WRONG_STATE, 0xFF);
-                }
-                if fr.ty == msg::RADIO_ARM {
-                    // A sniffing rocket misses a preamble now and then: the
-                    // first Arm here is never heard, so the app must retry.
-                    self.rocket.arm_tries += 1;
-                    if self.rocket.arm_tries >= 2 {
-                        self.rocket.state = state::ARMED;
-                    }
-                } else {
-                    self.rocket.state = state::IDLE;
-                    self.rocket.next_hb = 0.0; // a heartbeat on entering Idle
-                }
-                self.ack(&fr, result::OK, 0);
-            }
-            // A receiver never starts the eMMC writer: every card request fails.
-            msg::LOG_INFO | msg::LOG_SESSIONS | msg::LOG_READ | msg::LOG_ABORT | msg::LOG_WIPE | msg::LOG_SELECT | msg::LOG_TEST
-                if self.receiver() =>
-            {
-                self.ack(&fr, result::STORAGE_ERROR, 0)
-            }
             msg::LOG_INFO | msg::LOG_SESSIONS | msg::LOG_READ => {
                 self.mounted = true;
                 self.handle_log(fr);
@@ -477,7 +429,7 @@ impl FakeBoard {
         match fr.ty {
             msg::LOG_INFO => {
                 let li = p::LogInfo {
-                    disk: p::disk::MOUNTED,
+                    disk: p::DISK_MOUNTED,
                     epoch: self.log.epoch,
                     data_start: DATA_START,
                     capacity: CAPACITY,
@@ -541,13 +493,6 @@ impl FakeBoard {
                 let t = p::LogTest { status: 0, lba: DATA_START - 32, blocks: 32, bad_blocks: 0, first_bad: 0xFFFF, elapsed_ms: 4 };
                 self.send(msg::LOG_TEST_REPLY, fr.seq, &t.pack());
             }
-            msg::REBOOT => {
-                if pl != p::REBOOT_MAGIC.to_le_bytes() {
-                    return self.ack(&fr, result::BAD_MAGIC, 0);
-                }
-                self.ack(&fr, result::OK, 0);
-                self.boot();
-            }
             _ => self.ack(&fr, result::UNKNOWN_TYPE, 0),
         }
     }
@@ -589,20 +534,17 @@ impl FakeBoard {
             flags |= p::FLAG_CONFIG_DEFAULTS;
         }
         let done = self.state() != state::SELF_TEST;
-        let rx = self.receiver(); // its sensor, GNSS, eMMC and idle tasks never start
         let pass = if done { st::PASS } else { st::PENDING };
         let chips = self.chips;
         let chip = |i: usize| (if done { chips[i] } else { st::PENDING }) as u32;
         // A 2S LiPo near full, judged OK; the real board converts and judges.
-        let battery_mv = if rx { 0 } else { (7_900 + (self.rng.uniform() * 20.0) as i32 - 10) as u32 };
+        let battery_mv = (7_900 + (self.rng.uniform() * 20.0) as i32 - 10) as u32;
         let rows: Vec<(&str, u8, u32, &str, &str)> = vec![
-            ("role", U8, self.role as u32, "", "TRANSMITTER,RECEIVER"), // as it booted
-            // A receiver runs the radio only and stays in SELF_TEST (ground_task.c).
             ("state", U8, self.state() as u32, "", "SELF_TEST,IDLE,ARMED,LAUNCHED,RECOVERY"),
             ("flags", U8, flags as u32, "", ""),
             ("uptime", U32, (self.uptime() * 1000.0) as u64 as u32, "ms", ""),
             ("battery", U16, battery_mv, "mV", ""),
-            ("battery_state", U8, if rx { 0 } else { 1 }, "", "UNKNOWN,OK,WARN,FAIL,USB,INVALID"),
+            ("battery_state", U8, 1, "", "UNKNOWN,OK,WARN,FAIL,USB,INVALID"),
             ("idle_heartbeats", U32, if done { 1 + (self.uptime() / 10.0) as u32 } else { 0 }, "", ""),
             ("idle_last_send", U8, pass as u32, "", RESULT),
             ("self_test_imu", U8, chip(0), "", RESULT),
@@ -615,9 +557,9 @@ impl FakeBoard {
             ("self_test_emmc", U8, chip(7), "", RESULT),
             ("gnss_fix", U8, if done { 3 } else { 0 }, "", "NO_FIX,DEAD_RECKONING,2D,3D,GNSS_DR,TIME_ONLY"),
             ("gnss_satellites", U8, if done { 11 } else { 0 }, "", ""),
-            ("emmc", U8, (self.mounted && !rx) as u32, "", "UNMOUNTED,MOUNTED,FULL,FAULT"),
-            ("emmc_blocks_used", U32, if rx { 0 } else { self.log.blocks.len() as u32 }, "", ""),
-            ("emmc_blocks_total", U32, if rx { 0 } else { CAPACITY - DATA_START }, "", ""),
+            ("emmc", U8, self.mounted as u32, "", "UNMOUNTED,MOUNTED,FULL,FAULT"),
+            ("emmc_blocks_used", U32, self.log.blocks.len() as u32, "", ""),
+            ("emmc_blocks_total", U32, CAPACITY - DATA_START, "", ""),
             ("emmc_dropped", U32, 0, "", ""),
             ("sensor_errors", U32, 0, "", ""),
             ("sensor_imu_overruns", U32, 0, "", ""),
@@ -671,70 +613,11 @@ impl FakeBoard {
             self.next_status = now + 1.0;
             self.send_values();
         }
-        if self.receiver() {
-            return self.hear_rocket(now); // the radio only: no sensors run to stream
-        }
         if self.stream_rate > 0 && now >= self.next_sample {
             // From the due time, not from now: a 10 ms tick that lands late
             // must not stretch the period (that halved 100 Hz).
             self.next_sample = (self.next_sample + 1.0 / self.stream_rate as f64).max(now - 0.01);
             self.stream_samples(now);
-        }
-    }
-
-    fn receiver(&self) -> bool {
-        self.role == 1
-    }
-
-    /// What the simulated rocket sends, as a receiver forwards it (RADIO_RX):
-    /// Heartbeat + Status every 10 s in Idle, Telemetry every 0.5 s armed,
-    /// from the pad at FAR with a GNSS fix.
-    fn hear_rocket(&mut self, now: f64) {
-        let r = &mut self.rocket;
-        if r.state == 0 {
-            r.state = state::IDLE;
-            r.next_hb = now + 1.0; // after the app's HELLO, not lost before it
-        }
-        let up_ms = (now * 1000.0) as u32;
-        let mut frames: Vec<(u8, Vec<u8>)> = Vec::new();
-        if r.state == state::IDLE && now >= r.next_hb {
-            r.next_hb = now + 10.0;
-            r.heartbeats += 1;
-            let mut hb = vec![r.state, 0, 0]; // battery 0 mV: on USB
-            hb.extend((up_ms / 1000).to_le_bytes());
-            frames.push((ft::HEARTBEAT, hb));
-            frames.push((ft::STATUS, sim_status(r.state, up_ms, r.heartbeats)));
-        }
-        if r.state == state::ARMED && now >= r.next_tel {
-            r.next_tel = now + 0.5;
-            let t = radio::TelemetryFields {
-                state: r.state,
-                uptime_ms: up_ms,
-                fresh: radio::FRESH_IMU | radio::FRESH_HIGHG | radio::FRESH_BARO | radio::FRESH_GNSS,
-                fix_type: 3,
-                accel: [0, 0, 2049], // ~1 g on z at +-16 g
-                highg: [0, 0, 1],
-                pressure_pa: 101_325,
-                lat_e7: 353_466_000,
-                lon_e7: -1_178_085_000,
-                hmsl_mm: 700_000,
-                hacc_mm: 1500,
-                vacc_mm: 2500,
-                num_sv: 9,
-                ..Default::default()
-            };
-            frames.push((ft::TELEMETRY, t.pack()));
-        }
-        for (ty, payload) in frames {
-            let r = &mut self.rocket;
-            let mut f = vec![ty];
-            f.extend(r.seq.to_le_bytes());
-            r.seq = r.seq.wrapping_add(1);
-            f.extend((-40i16).to_le_bytes()); // RSSI -20 dBm
-            f.extend(44i16.to_le_bytes()); // SNR 11 dB
-            f.push(payload.len() as u8);
-            f.extend(payload);
-            self.send(msg::RADIO_RX, 0, &f);
         }
     }
 
@@ -823,7 +706,8 @@ mod tests {
         let mut h = Host::new(FakeBoard::new(Some(flash.clone()), clock));
         let conf = cfg::pack(&cfg::defaults().with("radio_sf", 11).with("hb_flight_ms", 1000)).unwrap();
         assert!(h.ack(msg::CONFIG_SET, &conf).ok());
-        assert!(h.ack(msg::REBOOT, &p::REBOOT_MAGIC.to_le_bytes()).ok());
+        let (_t, clock) = manual_clock();
+        let mut h = Host::new(FakeBoard::new(Some(flash.clone()), clock)); // power cycle
         assert_eq!(h.board.active["radio_sf"], 9); // applied, never saved: gone
         assert!(h.ack(msg::CONFIG_SET, &conf).ok());
         assert!(h.ack(msg::CONFIG_SAVE, &[]).ok());
