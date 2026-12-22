@@ -25,7 +25,8 @@ emmc_log_t* nand_stm32_log(void);
  * Calls wait up to 4 s. */
 emmc_writer_t* nand_stm32_writer(void);
 
-/* The writer: loops emmc_log_service() on the NAND log. Low priority. */
+/* The writer: mounts the card at power-up (read-only, never formats), then
+ * loops emmc_log_service() on the NAND log. Low priority. */
 void nand_stm32_writer_task(void* argument);
 
 /* DIAGNOSTIC: 0 the last start-up, 1 the last failed read/write
