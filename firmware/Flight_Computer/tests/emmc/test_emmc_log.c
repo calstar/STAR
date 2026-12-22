@@ -30,12 +30,15 @@ typedef struct {
     uint32_t capacity;
     unsigned starts, reads, writes;
     emmc_status_t start_result;
+    int start_failures; /* the next N starts fail (EMMC_ERR_TIMEOUT) */
     int write_failures; /* the next N writes fail, nothing lands */
     bool torn_armed;    /* the next write lands only torn_mask blocks */
     uint32_t torn_mask; /* bit i = block i of that write lands */
     bool powered_off;   /* after a torn write, everything fails */
     int lock_depth;
     unsigned locks;
+    uint32_t
+        flip_lba; /* nonzero: reads of this LBA come back with a bit flipped */
 } disk_t;
 
 static void disk_new(disk_t* d, uint32_t capacity) {
@@ -58,6 +61,10 @@ static emmc_status_t f_start(void* ctx, uint32_t* count) {
     disk_t* d = ctx;
     CHECK(d->lock_depth == 0);
     d->starts++;
+    if (d->start_failures > 0) {
+        d->start_failures--;
+        return EMMC_ERR_TIMEOUT;
+    }
     if (d->start_result != EMMC_OK) {
         return d->start_result;
     }
@@ -77,6 +84,9 @@ static emmc_status_t f_read(void* ctx, uint32_t lba, void* buf, uint32_t count,
         return EMMC_ERR_IO;
     }
     memcpy(buf, d->blocks + (size_t)lba * BS, (size_t)count * BS);
+    if (d->flip_lba >= lba && d->flip_lba - lba < count && d->flip_lba) {
+        ((uint8_t*)buf)[(size_t)(d->flip_lba - lba) * BS + 100] ^= 0x10;
+    }
     return EMMC_OK;
 }
 
@@ -334,7 +344,7 @@ static void test_flight_keeps_recording(void) {
     log_new(&log, &d);
     flight_state_t s = FLIGHT_IDLE;
     const flight_event_t evs[] = {FLIGHT_EV_ARM, FLIGHT_EV_LAUNCH_DETECTED,
-                                  FLIGHT_EV_UNARM, FLIGHT_EV_APOGEE_DETECTED};
+                                  FLIGHT_EV_ABORT, FLIGHT_EV_APOGEE_DETECTED};
     uint8_t x = 1;
     for (unsigned i = 0; i < 4; ++i) {
         flight_state_t n = flight_state_next(s, evs[i]);
@@ -346,7 +356,7 @@ static void test_flight_keeps_recording(void) {
     emmc_log_flush(&log);
     drain(&log, 0);
     decode(&d);
-    /* START, data, STATE(A->L), data, data (un-arm ignored), STATE(L->R),
+    /* START, data, STATE(A->L), data, data (abort ignored), STATE(L->R),
      * data */
     CHECK(img.count == 7);
     CHECK(img.rec[2].type == EMMC_REC_STATE &&
@@ -586,11 +596,249 @@ static void test_invalid_init(void) {
     free(d.blocks);
 }
 
+/* After a power cycle: open (no format), list both sessions, read blocks. */
+static void test_read_back(void) {
+    disk_t d;
+    emmc_log_t log;
+    disk_new(&d, DATA_START + 32 * 16);
+    log_new(&log, &d);
+    CHECK(emmc_log_open(&log) == EMMC_OK && emmc_log_used(&log) == 0);
+    CHECK(d.writes == 0); /* an empty card is not formatted by reading */
+    uint8_t x = 7;
+    for (int s = 0; s < 2; ++s) {
+        CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 100));
+        CHECK(emmc_log_append(&log, 0x11, 150, &x, 1));
+        CHECK(emmc_log_open(&log) == EMMC_ERR_NOT_READY); /* recording */
+        CHECK(emmc_log_on_state(&log, FLIGHT_ARMED, FLIGHT_IDLE, 400));
+        drain(&log, 500);
+    }
+
+    disk_power_cycle(&d);
+    log_new(&log, &d);
+    CHECK(emmc_log_used(&log) == 0);
+    CHECK(emmc_log_open(&log) == EMMC_OK);
+    CHECK(d.writes == 0);
+    CHECK(emmc_log_used(&log) == 2 * 32);
+    emmc_log_session_t s[4];
+    uint32_t n = 0, total = 0;
+    CHECK(emmc_log_sessions(&log, 0, s, 4, &n, &total) == EMMC_OK);
+    CHECK(n == 2 && total == 2);
+    CHECK(s[0].session == 1 && s[0].first_block == 0 && s[0].blocks == 32);
+    CHECK(s[1].session == 2 && s[1].first_block == 32 && s[1].blocks == 32);
+    CHECK(s[0].duration_ms == 300); /* SESSION_START at 100 .. END at 400 */
+    CHECK(emmc_log_sessions(&log, 1, s, 4, &n, &total) == EMMC_OK);
+    CHECK(n == 1 && total == 2 && s[0].session == 2); /* paging */
+    static uint8_t b[512];
+    CHECK(emmc_log_read(&log, 32, b) == EMMC_OK);
+    CHECK(memcmp(b, d.blocks + (size_t)(DATA_START + 32) * BS, BS) == 0);
+    CHECK(emmc_log_read(&log, 64, b) == EMMC_ERR_PARAM); /* past the end */
+    CHECK(d.writes == 0);
+    free(d.blocks);
+}
+
+/* A torn write's hole inside the log: the session list must still start
+ * each session at its own first block. Session 2's chunk tears (blocks
+ * 0-2 and 9-12 land), the next power-up writes session 3 after it. A
+ * binary search that read the hole as "session 0" put blocks 32-40 in
+ * session 1, so a download of session 2 lost its first blocks. */
+static void test_sessions_across_hole(void) {
+    disk_t d;
+    emmc_log_t log;
+    disk_new(&d, DATA_START + 32 * 16);
+    log_new(&log, &d);
+    uint8_t x = 1;
+    CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 10));
+    emmc_log_flush(&log);
+    drain(&log, 0);
+    CHECK(emmc_log_on_state(&log, FLIGHT_ARMED, FLIGHT_IDLE, 20));
+    drain(&log, 0); /* session 1: blocks 0-31, 32-63 (SESSION_END) */
+    CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 100));
+    CHECK(emmc_log_append(&log, 0x11, 150, &x, 1));
+    emmc_log_flush(&log);
+    d.torn_armed = true;
+    d.torn_mask = 0x7u | (0xFu << 9);
+    CHECK(emmc_log_service(&log, 0) == EMMC_ERR_IO);
+
+    disk_power_cycle(&d);
+    log_new(&log, &d);
+    CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 0));
+    CHECK(emmc_log_on_state(&log, FLIGHT_ARMED, FLIGHT_IDLE, 50));
+    drain(&log, 0);
+    CHECK(log.head == DATA_START + 64 + 13 + 32);
+
+    disk_power_cycle(&d);
+    log_new(&log, &d);
+    CHECK(emmc_log_open(&log) == EMMC_OK);
+    emmc_log_session_t s[4];
+    uint32_t n = 0, total = 0;
+    CHECK(emmc_log_sessions(&log, 0, s, 4, &n, &total) == EMMC_OK);
+    CHECK(n == 3 && total == 3);
+    CHECK(s[0].session == 1 && s[0].first_block == 0 && s[0].blocks == 64);
+    CHECK(s[1].session == 2 && s[1].first_block == 64 && s[1].blocks == 13);
+    CHECK(s[1].duration_ms == 50); /* 100 .. 150; the hole is skipped */
+    CHECK(s[2].session == 3 && s[2].first_block == 77 && s[2].blocks == 32);
+    CHECK(s[2].duration_ms == 50);
+    free(d.blocks);
+}
+
+/* Abort seals the last chunk, but the writer may not have written it yet
+ * when the GUI asks. open() writes the backlog first, so the session list
+ * and the block count include the end of the flight. */
+static void test_open_writes_backlog(void) {
+    disk_t d;
+    emmc_log_t log;
+    disk_new(&d, DATA_START + 32 * 16);
+    log_new(&log, &d);
+    uint8_t x = 3;
+    CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 100));
+    CHECK(emmc_log_append(&log, 0x11, 150, &x, 1));
+    CHECK(emmc_log_on_state(&log, FLIGHT_ARMED, FLIGHT_IDLE, 900));
+    CHECK(emmc_log_backlog(&log) == 1); /* nothing on the card yet */
+    CHECK(emmc_log_open(&log) == EMMC_OK);
+    CHECK(emmc_log_backlog(&log) == 0);
+    CHECK(emmc_log_used(&log) == 32);
+    emmc_log_session_t s[1];
+    uint32_t n = 0, total = 0;
+    CHECK(emmc_log_sessions(&log, 0, s, 1, &n, &total) == EMMC_OK);
+    CHECK(n == 1 && s[0].blocks == 32 && s[0].duration_ms == 800);
+    free(d.blocks);
+}
+
+/* LOG_WIPE: old flights read as invalid, numbering restarts at 1, and the
+ * next flight is written at the start of the log. */
+static void test_wipe(void) {
+    disk_t d;
+    emmc_log_t log;
+    disk_new(&d, DATA_START + 32 * 16);
+    log_new(&log, &d);
+    for (int s = 0; s < 2; ++s) {
+        CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 0));
+        CHECK(emmc_log_on_state(&log, FLIGHT_ARMED, FLIGHT_IDLE, 10));
+        drain(&log, 0);
+    }
+    uint32_t old_epoch = log.epoch;
+    CHECK(emmc_log_used(&log) == 64);
+    CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 0));
+    CHECK(emmc_log_wipe(&log) == EMMC_ERR_NOT_READY); /* recording */
+    CHECK(emmc_log_on_state(&log, FLIGHT_ARMED, FLIGHT_IDLE, 10));
+    CHECK(emmc_log_wipe(&log) == EMMC_OK); /* writes the backlog first */
+    CHECK(log.epoch > old_epoch && emmc_log_used(&log) == 0);
+    uint32_t n = 0, total = 0;
+    emmc_log_session_t s[2];
+    CHECK(emmc_log_sessions(&log, 0, s, 2, &n, &total) == EMMC_OK &&
+          total == 0);
+    CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 0));
+    CHECK(emmc_log_on_state(&log, FLIGHT_ARMED, FLIGHT_IDLE, 10));
+    drain(&log, 0);
+    CHECK(emmc_log_sessions(&log, 0, s, 2, &n, &total) == EMMC_OK);
+    CHECK(total == 1 && s[0].session == 1 && s[0].first_block == 0);
+
+    disk_power_cycle(&d); /* the wipe holds across a power cycle */
+    log_new(&log, &d);
+    CHECK(emmc_log_open(&log) == EMMC_OK && emmc_log_used(&log) == 32);
+    free(d.blocks);
+}
+
+/* LOG_TEST: one chunk written to the gap below the log and read back; a
+ * bad block is found; the log and superblock are untouched. */
+static void test_card_check(void) {
+    disk_t d;
+    emmc_log_t log;
+    disk_new(&d, DATA_START + 32 * 16);
+    log_new(&log, &d);
+    CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 0));
+    CHECK(emmc_log_on_state(&log, FLIGHT_ARMED, FLIGHT_IDLE, 10));
+    drain(&log, 0);
+    static uint8_t before[DATA_START * BS];
+    memcpy(before, d.blocks, sizeof before);
+    uint8_t* log_copy = malloc(32 * BS);
+    CHECK(log_copy != NULL);
+    memcpy(log_copy, d.blocks + (size_t)DATA_START * BS, 32 * BS);
+
+    emmc_log_check_t r;
+    CHECK(emmc_log_check(&log, 0x1234, &r) == EMMC_OK);
+    CHECK(r.lba == DATA_START - 32 && r.blocks == 32 && r.bad_blocks == 0);
+    CHECK(r.first_bad == UINT32_MAX);
+    CHECK(memcmp(d.blocks, before, BS) == 0); /* superblock */
+    CHECK(memcmp(d.blocks + (size_t)DATA_START * BS, log_copy, 32 * BS) == 0);
+    CHECK(memcmp(d.blocks + (size_t)r.lba * BS, before + (size_t)r.lba * BS,
+                 BS) != 0); /* it did write */
+
+    d.flip_lba = DATA_START - 32 + 5;
+    CHECK(emmc_log_check(&log, 99, &r) == EMMC_OK);
+    CHECK(r.bad_blocks == 1 && r.first_bad == 5);
+    d.flip_lba = 0;
+
+    d.write_failures = 1;
+    CHECK(emmc_log_check(&log, 7, &r) == EMMC_ERR_IO);
+    CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 0));
+    CHECK(emmc_log_check(&log, 7, &r) == EMMC_ERR_NOT_READY); /* recording */
+    /* the borrowed chunk was given back: recording still works */
+    CHECK(emmc_log_on_state(&log, FLIGHT_ARMED, FLIGHT_IDLE, 10));
+    drain(&log, 0);
+    CHECK(emmc_log_used(&log) == 64);
+    free(log_copy);
+    free(d.blocks);
+}
+
+/* A card slow to start (the SD NAND, bench 2026-12-05: FAULT on the first
+ * mount after arming, a corrupted CSD read; the whole flight's backup
+ * lost) is tried again on the
+ * next chunk, mount_attempts times. Each failed try loses its chunk. The
+ * default, 1, is the eMMC's: no init loop (test_start_failure). */
+static void test_mount_retried_when_asked(void) {
+    disk_t d;
+    emmc_log_t log;
+    disk_new(&d, DATA_START + 32 * 16);
+    d.start_failures = 2;
+    emmc_log_config_t c = config();
+    c.mount_attempts = 3;
+    CHECK(emmc_log_init(&log, &port, &d, &c, chunks, CHUNKS, scratch) ==
+          EMMC_OK);
+    uint8_t x = 1;
+    CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 0));
+    for (int i = 0; i < 2; ++i) {
+        CHECK(emmc_log_append(&log, 0x10, 0, &x, 1));
+        emmc_log_flush(&log);
+        CHECK(emmc_log_service(&log, 0) == EMMC_ERR_TIMEOUT);
+        CHECK(log.disk == EMMC_DISK_UNMOUNTED && log.recording);
+    }
+    CHECK(log.stats.chunks_lost == 2 && d.writes == 0);
+    CHECK(emmc_log_append(&log, 0x10, 0, &x, 1));
+    emmc_log_flush(&log);
+    CHECK(emmc_log_service(&log, 0) == EMMC_OK);
+    CHECK(log.disk == EMMC_DISK_MOUNTED && log.recording);
+    CHECK(d.starts == 3 && log.stats.chunks_written == 1);
+
+    /* Every try fails: FAULT after the third, as before. */
+    disk_t d2;
+    emmc_log_t log2;
+    disk_new(&d2, DATA_START + 32 * 16);
+    d2.start_result = EMMC_ERR_TIMEOUT;
+    CHECK(emmc_log_init(&log2, &port, &d2, &c, chunks, CHUNKS, scratch) ==
+          EMMC_OK);
+    CHECK(emmc_log_on_state(&log2, FLIGHT_IDLE, FLIGHT_ARMED, 0));
+    for (int i = 0; i < 3; ++i) {
+        CHECK(emmc_log_append(&log2, 0x10, 0, &x, 1));
+        emmc_log_flush(&log2);
+        CHECK(emmc_log_service(&log2, 0) == EMMC_ERR_TIMEOUT);
+    }
+    CHECK(log2.disk == EMMC_DISK_FAULT && !log2.recording);
+    CHECK(d2.starts == 3 && log2.stats.chunks_lost == 3);
+    free(d.blocks);
+    free(d2.blocks);
+}
+
 int main(void) {
     test_crc();
     test_no_io_before_arm();
     test_session_roundtrip();
     test_sessions_and_remount();
+    test_read_back();
+    test_sessions_across_hole();
+    test_open_writes_backlog();
+    test_wipe();
+    test_card_check();
     test_flight_keeps_recording();
     test_flush_interval();
     test_backpressure();
@@ -598,9 +846,10 @@ int main(void) {
     test_torn_write_hole();
     test_stale_epoch();
     test_start_failure();
+    test_mount_retried_when_asked();
     test_write_retry();
     test_full();
     test_invalid_init();
-    puts("14 emmc log test groups passed");
+    puts("18 emmc log test groups passed");
     return 0;
 }

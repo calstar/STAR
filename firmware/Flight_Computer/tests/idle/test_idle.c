@@ -360,22 +360,22 @@ static void test_arm_requested_without_heartbeat(void) {
     CHECK(f.battery_calls == 0);
 }
 
-static void test_disarm_stays_idle(void) {
+static void test_abort_stays_idle(void) {
     idle_t idle;
     fake_t f;
     setup(&idle, &f, 0);
     idle_on_wake(&idle, 0);
-    push_command(&f, IDLE_CMD_DISARM);
+    push_command(&f, IDLE_CMD_ABORT);
     idle_result_t r = idle_on_wake(&idle, 3000); /* radio wake */
     CHECK(r.event == IDLE_EVENT_SLEEP);
     CHECK(!r.heartbeat_sent);
 }
 
-static void test_disarm_then_arm_in_one_wake(void) {
+static void test_abort_then_arm_in_one_wake(void) {
     idle_t idle;
     fake_t f;
     setup(&idle, &f, 0);
-    push_command(&f, IDLE_CMD_DISARM);
+    push_command(&f, IDLE_CMD_ABORT);
     push_command(&f, IDLE_CMD_ARM);
     CHECK(idle_on_wake(&idle, 0).event == IDLE_EVENT_ARM_REQUESTED);
 }
@@ -386,7 +386,7 @@ static void test_command_drain_is_bounded(void) {
     setup(&idle, &f, 0);
     idle_on_wake(&idle, 0);
     for (int i = 0; i < 10; ++i) {
-        push_command(&f, IDLE_CMD_DISARM);
+        push_command(&f, IDLE_CMD_ABORT);
     }
     f.poll_calls = 0;
     idle_result_t r = idle_on_wake(&idle, 2000);
@@ -481,8 +481,8 @@ int main(void) {
     test_invalid_battery_still_sends();
     test_send_failure_counted_and_sleep_continues();
     test_arm_requested_without_heartbeat();
-    test_disarm_stays_idle();
-    test_disarm_then_arm_in_one_wake();
+    test_abort_stays_idle();
+    test_abort_then_arm_in_one_wake();
     test_command_drain_is_bounded();
     test_radio_wake_does_not_delay_heartbeat();
     test_early_lsi_wake_within_tolerance();

@@ -12,6 +12,11 @@ static int xfer(void* ctx, const uint8_t* tx, uint8_t* rx, uint16_t len) {
     }
     f->transfers++;
     f->last_cmd = tx[0];
+    if ((tx[0] & 0xF0U) == 0x40U) {
+        f->converts_d1++;
+    } else if ((tx[0] & 0xF0U) == 0x50U) {
+        f->converts_d2++;
+    }
     if (rx) {
         memset(rx, 0, len);
     }

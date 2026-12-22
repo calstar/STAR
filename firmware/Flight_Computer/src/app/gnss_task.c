@@ -1,11 +1,13 @@
 #include "gnss_task.h"
 
+#include "board_config.h"
 #include "board_time.h"
 #include "board_uart9.h"
 #include "cmsis_os2.h"
 #include "emmc_stm32.h"
 #include "health_task.h"
 #include "main.h"
+#include "nand_stm32.h"
 
 #define EV_RX (1U << 0)
 #define EV_MODE (1U << 1) /* gnss_task_set_active() */
@@ -37,8 +39,9 @@ static void set_baud(void* ctx, uint32_t baud) {
 
 static void to_emmc(void* ctx, uint8_t type, const void* data, uint8_t len) {
     (void)ctx;
-    (void)emmc_log_append(emmc_stm32_log(), type, osKernelGetTickCount(), data,
-                          len);
+    uint32_t t = osKernelGetTickCount();
+    (void)emmc_log_append(emmc_stm32_log(), type, t, data, len);
+    (void)emmc_log_append(nand_stm32_log(), type, t, data, len); /* backup */
 }
 
 static void gnss_task(void* argument) {
@@ -60,6 +63,9 @@ static void gnss_task(void* argument) {
         if (!active) {
             health_task_set_active(HEALTH_GNSS, true);
             gps_power(true);
+            fc_config_t cfg = board_config_get(); /* this arming's settings */
+            core.rate_ms = cfg.gnss_rate_ms;
+            core.dyn_model = cfg.gnss_dyn_model;
             gnss_core_init(&core, board_time_us()); /* re-detect, reconfig */
             if (!uart_started) {
                 board_uart9_start(osThreadGetId(), EV_RX);

@@ -24,6 +24,27 @@ static uint8_t prom_crc(const uint16_t prom[8]) {
     return (uint8_t)((remainder >> 12) & 0xFU);
 }
 
+uint8_t self_test_devices_value(const self_test_devices_t* devices,
+                                uint16_t device_id) {
+    const self_test_spi_frame_t* f = devices->frames;
+    switch (device_id) {
+        case SELF_TEST_DEVICE_IMU:
+        case SELF_TEST_DEVICE_HIGH_G:
+            return f[0].rx[1];
+        case SELF_TEST_DEVICE_ETHERNET:
+            return f[0].rx[3];
+        case SELF_TEST_DEVICE_BAROMETER: {
+            uint16_t prom[8];
+            for (uint8_t i = 0; i < 8; ++i) {
+                prom[i] = (uint16_t)(((uint16_t)f[i].rx[1] << 8) | f[i].rx[2]);
+            }
+            return prom_crc(prom);
+        }
+        default:
+            return 0;
+    }
+}
+
 self_test_reply_t self_test_devices_probe(void* context, uint16_t device_id,
                                           uint8_t attempt, uint32_t now_ms,
                                           uint32_t budget_ms) {
@@ -106,19 +127,26 @@ self_test_reply_t self_test_devices_probe(void* context, uint16_t device_id,
                                              (actual_crc << 4) | expected_crc);
         }
     } else if (device_id == SELF_TEST_DEVICE_RADIO) {
+        uint16_t errors =
+            (uint16_t)(((uint16_t)frames[1].rx[2] << 8) | frames[1].rx[3]);
+        /* This check runs before radio_task powers the TCXO, so the chip's
+         * power-on oscillator start has failed: XOSC_START_ERR, and command
+         * status 5 (failure to execute) on both replies (bench 2026-12-05:
+         * 0x2A / 0xAA, errors 0x0020, every boot). That alone is a healthy
+         * radio; with any other error bit, status 5 still fails. */
+        bool cold = errors == SELF_TEST_RADIO_XOSC_START_ERR;
         for (uint8_t i = 0; i < count; ++i) {
             uint8_t status = frames[i].rx[1];
             uint8_t chip_mode = (status >> 4) & 7U;
             uint8_t command_status = (status >> 1) & 7U;
+            bool excused = cold && command_status == 5U;
             if (chip_mode < 2 || chip_mode > 6 ||
-                (command_status >= 3 && command_status <= 5)) {
+                (command_status >= 3 && command_status <= 5 && !excused)) {
                 return reply(SELF_TEST_FAIL,
                              SELF_TEST_DIAG_RADIO_STATUS | status);
             }
         }
-        uint16_t errors =
-            (uint16_t)(((uint16_t)frames[1].rx[2] << 8) | frames[1].rx[3]);
-        if (errors) {
+        if (errors & (uint16_t)~SELF_TEST_RADIO_XOSC_START_ERR) {
             return reply(SELF_TEST_FAIL, SELF_TEST_DIAG_RADIO_ERRORS | errors);
         }
     } else if (frames[0].rx[response_index] != expected) {

@@ -25,7 +25,7 @@ extern "C" {
 typedef enum {
     IDLE_CMD_NONE = 0, /* nothing waiting (not a failure) */
     IDLE_CMD_ARM,
-    IDLE_CMD_DISARM
+    IDLE_CMD_ABORT
 } idle_command_t;
 
 typedef enum {

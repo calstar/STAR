@@ -7,9 +7,11 @@
 #include "health_task.h"
 #include "idle_task.h"
 #include "mode.h"
+#include "nand_stm32.h"
 #include "radio_task.h"
 #include "selftest_radio.h"
 #include "sensors_task.h"
+#include "telemetry_task.h"
 #ifdef STAR_BENCH
 #include "bench_task.h"
 #endif
@@ -26,8 +28,22 @@ static bool start_emmc(void) {
     return osThreadNew(emmc_stm32_writer_task, NULL, &attr) != NULL;
 }
 
+/* The SD NAND backup log: its own writer, so neither card waits on the other.
+ */
+static bool start_nand(void) {
+    static const osThreadAttr_t attr = {
+        .name = "nand",
+        .stack_size = 1024,
+        .priority = osPriorityLow,
+    };
+    if (nand_stm32_init() != EMMC_OK) {
+        return false;
+    }
+    return osThreadNew(nand_stm32_writer_task, NULL, &attr) != NULL;
+}
+
 static void on_radio_command(radio_command_t command) {
-    app_command(command == RADIO_CMD_ARM ? MODE_CMD_ARM : MODE_CMD_DISARM);
+    app_command(command == RADIO_CMD_ARM ? MODE_CMD_ARM : MODE_CMD_ABORT);
 }
 
 bool app_start(void) {
@@ -37,6 +53,7 @@ bool app_start(void) {
         /* No writer to check in: a dead eMMC must not become a reset loop. */
         health_task_set_active(HEALTH_LOG, false);
     }
+    ok = start_nand() && ok;
     ok = sensors_task_start() && ok;
     ok = gnss_task_start() && ok;
     ok = radio_task_start() && ok;
@@ -56,7 +73,10 @@ bool app_start(void) {
     gnss_task_set_active(true);
     ok = bench_task_start() && ok;
 #else
-    /* Every task starts stopped; the state decides what runs (mode_core). */
+    /* Every task starts stopped; the state decides what runs (mode_core).
+     * Telemetry sends only while armed (not in the bench build, whose own
+     * loops drive the radio). */
+    ok = telemetry_task_start() && ok;
     app_set_state(FLIGHT_IDLE);
 #endif
     /* Last: IWDG1 runs from here and is never stopped. */

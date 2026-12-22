@@ -6,7 +6,9 @@ namespace radio_link {
 namespace {
 
 // Flags we clear once we have dealt with a packet (good or bad).
-constexpr uint16_t kPacketFlags = kIrqRxDone | kIrqHeaderErr | kIrqCrcErr;
+// The arrival flags go with the packet: cleared when it is taken.
+constexpr uint16_t kPacketFlags = kIrqRxDone | kIrqHeaderErr | kIrqCrcErr |
+                                  kIrqPreambleDetected | kIrqHeaderValid;
 
 // The status byte the chip returns in byte 1 of every "get" reply
 // (datasheet Rev 1.2, Table 13-76, page 95): bits 6:4 are the chip mode
@@ -106,6 +108,23 @@ RadioStatus Sx1262::receive(uint8_t* buf, uint8_t max_len, uint8_t& len) {
     return RadioStatus::Ok;
 }
 
+bool Sx1262::arriving(bool& yes) {
+    yes = false;
+    const uint8_t irq_tx[4] = {kOpGetIrqStatus, 0, 0, 0};
+    uint8_t irq_rx[4];
+    if (!command(irq_tx, irq_rx, sizeof irq_tx) || !status_ok(irq_rx[1])) {
+        return false;
+    }
+    const uint16_t irq = static_cast<uint16_t>((irq_rx[2] << 8) | irq_rx[3]);
+    yes = (irq & (kIrqPreambleDetected | kIrqHeaderValid)) != 0 &&
+          (irq & (kIrqRxDone | kIrqHeaderErr | kIrqCrcErr)) == 0;
+    return true;
+}
+
+bool Sx1262::forget_arrival() {
+    return clear_irq(kIrqPreambleDetected | kIrqHeaderValid);
+}
+
 bool Sx1262::packet_status(PacketStatus& out) {
     // Reply bytes: junk, status, RssiPkt, SnrPkt, SignalRssiPkt.
     const uint8_t tx[5] = {kOpGetPacketStatus, 0, 0, 0, 0};
@@ -116,6 +135,30 @@ bool Sx1262::packet_status(PacketStatus& out) {
     out.rssi_x2 = static_cast<int16_t>(-static_cast<int16_t>(rx[2]));
     out.snr_x4 = static_cast<int8_t>(rx[3]);  // two's complement
     out.signal_rssi_x2 = static_cast<int16_t>(-static_cast<int16_t>(rx[4]));
+    return true;
+}
+
+bool Sx1262::chip_stats(ChipStats& out) {
+    const uint8_t st_tx[2] = {0xC0, 0};  // GetStatus
+    uint8_t st_rx[2];
+    const uint8_t stats_tx[8] = {0x10, 0, 0, 0, 0, 0, 0, 0};  // GetStats
+    uint8_t stats_rx[8];
+    const uint8_t irq_tx[4] = {kOpGetIrqStatus, 0, 0, 0};
+    uint8_t irq_rx[4];
+    const uint8_t rssi_tx[3] = {0x15, 0, 0};  // GetRssiInst
+    uint8_t rssi_rx[3];
+    if (!command(rssi_tx, rssi_rx, sizeof rssi_tx) ||
+        !command(st_tx, st_rx, sizeof st_tx) ||
+        !command(stats_tx, stats_rx, sizeof stats_tx) ||
+        !command(irq_tx, irq_rx, sizeof irq_tx)) {
+        return false;
+    }
+    out.rssi_inst_x2 = static_cast<int16_t>(-static_cast<int16_t>(rssi_rx[2]));
+    out.mode = static_cast<uint8_t>((st_rx[1] >> 4) & 0x07);
+    out.irq = static_cast<uint16_t>((irq_rx[2] << 8) | irq_rx[3]);
+    out.received = static_cast<uint16_t>((stats_rx[2] << 8) | stats_rx[3]);
+    out.crc = static_cast<uint16_t>((stats_rx[4] << 8) | stats_rx[5]);
+    out.header = static_cast<uint16_t>((stats_rx[6] << 8) | stats_rx[7]);
     return true;
 }
 

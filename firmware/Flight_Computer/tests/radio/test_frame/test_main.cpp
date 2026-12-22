@@ -15,8 +15,9 @@ void tearDown(void) {
 
 // Golden frames computed by an independent Python implementation of the layout
 // in frame.h, so these catch a mistake shared by encode and decode.
-static const uint8_t GOLDEN_UN_ARM[] = {0x01, 0x11, 0x02, 0x01,
-                                        0x00, 0x1F, 0x8B};
+static const uint8_t GOLDEN_ABORT[] = {0x01, 0x12, 0x02, 0x01, 0x09, 0x5A,
+                                       0x96, 0xC3, 0xA5, 0xA5, 0x69, 0x3C,
+                                       0x5A, 0x07, 0xEA, 0x98};
 static const uint8_t GOLDEN_ARM[] = {0x01, 0x10, 0x01, 0x00, 0x09, 0x5A,
                                      0x96, 0xC3, 0xA5, 0xA5, 0x69, 0x3C,
                                      0x5A, 0x07, 0xFA, 0xCF};
@@ -59,14 +60,18 @@ static void test_little_endian_helpers(void) {
     TEST_ASSERT_EQUAL_HEX16(0xBEEF, get_u16(b));
 }
 
-static void test_encode_matches_golden_un_arm(void) {
+static void test_encode_matches_golden_abort(void) {
+    uint8_t payload[9];
+    put_u32(payload, 0xA5C3965Au);
+    put_u32(payload + 4, ~0xA5C3965Au);
+    payload[8] = 7;
     uint8_t out[kFrameMaxLen];
     size_t n = 0;
     TEST_ASSERT_EQUAL(
         FrameStatus::Ok,
-        encode_frame(FrameType::UnArm, 0x0102, nullptr, 0, out, sizeof out, n));
-    TEST_ASSERT_EQUAL_UINT(sizeof GOLDEN_UN_ARM, n);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(GOLDEN_UN_ARM, out, n);
+        encode_frame(FrameType::Abort, 0x0102, payload, 9, out, sizeof out, n));
+    TEST_ASSERT_EQUAL_UINT(sizeof GOLDEN_ABORT, n);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(GOLDEN_ABORT, out, n);
 }
 
 static void test_encode_matches_golden_arm(void) {
@@ -99,12 +104,11 @@ static void test_roundtrip_every_type(void) {
     static const struct {
         FrameType type;
         uint8_t len;
-    } cases[] = {{FrameType::Heartbeat, 7},
-                 {FrameType::SelfTest, 4},
-                 {FrameType::Arm, 9},
-                 {FrameType::UnArm, 0}};
+    } cases[] = {{FrameType::Heartbeat, 7}, {FrameType::SelfTest, 4},
+                 {FrameType::Arm, 9},       {FrameType::Abort, 9},
+                 {FrameType::Status, 45},   {FrameType::Telemetry, 44}};
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        uint8_t payload[9];
+        uint8_t payload[57];
         for (unsigned k = 0; k < sizeof payload; k++) {
             payload[k] = static_cast<uint8_t>(0x30 + k);
         }
@@ -119,18 +123,16 @@ static void test_roundtrip_every_type(void) {
         TEST_ASSERT_EQUAL(cases[i].type, f.type);
         TEST_ASSERT_EQUAL_HEX16(0xFFFF, f.seq);
         TEST_ASSERT_EQUAL_UINT8(cases[i].len, f.payload_len);
-        if (cases[i].len > 0) {  // Unity rejects zero-length array compares
-            TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, f.payload, cases[i].len);
-        }
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, f.payload, cases[i].len);
     }
 }
 
 static void test_decode_rejects_too_short(void) {
     Frame f;
     TEST_ASSERT_EQUAL(FrameStatus::ErrTooShort,
-                      decode_frame(GOLDEN_UN_ARM, 0, f));
+                      decode_frame(GOLDEN_ABORT, 0, f));
     TEST_ASSERT_EQUAL(FrameStatus::ErrTooShort,
-                      decode_frame(GOLDEN_UN_ARM, 6, f));
+                      decode_frame(GOLDEN_ABORT, 6, f));
 }
 
 static void test_decode_rejects_null_buffer(void) {
@@ -139,22 +141,20 @@ static void test_decode_rejects_null_buffer(void) {
 }
 
 static void test_decode_rejects_wrong_version(void) {
-    uint8_t b[16];
-    const size_t n =
-        raw_frame(b, static_cast<uint8_t>(FrameType::UnArm), 1, nullptr, 0);
+    uint8_t b[sizeof GOLDEN_ABORT];
+    memcpy(b, GOLDEN_ABORT, sizeof b);
     b[0] = 0x02;  // CRC now wrong too, but version is checked first
     Frame f;
-    TEST_ASSERT_EQUAL(FrameStatus::ErrVersion, decode_frame(b, n, f));
+    TEST_ASSERT_EQUAL(FrameStatus::ErrVersion, decode_frame(b, sizeof b, f));
 }
 
 static void test_decode_rejects_extra_or_missing_bytes(void) {
     uint8_t b[32];
-    const size_t n =
-        raw_frame(b, static_cast<uint8_t>(FrameType::UnArm), 1, nullptr, 0);
+    const size_t n = sizeof GOLDEN_ABORT;
+    memcpy(b, GOLDEN_ABORT, n);
     Frame f;
     b[n] = 0x00;  // one trailing byte
     TEST_ASSERT_EQUAL(FrameStatus::ErrLength, decode_frame(b, n + 1, f));
-    TEST_ASSERT_EQUAL(FrameStatus::ErrTooShort, decode_frame(b, n - 1, f));
     // Truncated ARM: length field says 9 but bytes are missing.
     TEST_ASSERT_EQUAL(FrameStatus::ErrLength,
                       decode_frame(GOLDEN_ARM, sizeof GOLDEN_ARM - 1, f));
@@ -192,6 +192,9 @@ static void test_decode_rejects_unknown_type_with_valid_crc(void) {
     const size_t n = raw_frame(b, 0x7F, 1, nullptr, 0);
     Frame f;
     TEST_ASSERT_EQUAL(FrameStatus::ErrType, decode_frame(b, n, f));
+    // 0x11 was the unkeyed UnArm: an old ground station's is not a command.
+    TEST_ASSERT_EQUAL(FrameStatus::ErrType,
+                      decode_frame(b, raw_frame(b, 0x11, 1, nullptr, 0), f));
 }
 
 static void test_decode_rejects_wrong_payload_size_with_valid_crc(void) {
@@ -202,8 +205,8 @@ static void test_decode_rejects_wrong_payload_size_with_valid_crc(void) {
     size_t n =
         raw_frame(b, static_cast<uint8_t>(FrameType::Arm), 1, payload, 8);
     TEST_ASSERT_EQUAL(FrameStatus::ErrPayload, decode_frame(b, n, f));
-    // UN_ARM must be empty.
-    n = raw_frame(b, static_cast<uint8_t>(FrameType::UnArm), 1, payload, 1);
+    // An ABORT without its key is not a frame at all.
+    n = raw_frame(b, static_cast<uint8_t>(FrameType::Abort), 1, nullptr, 0);
     TEST_ASSERT_EQUAL(FrameStatus::ErrPayload, decode_frame(b, n, f));
 }
 
@@ -229,7 +232,7 @@ int main(void) {
     RUN_TEST(test_crc16_standard_check_value);
     RUN_TEST(test_crc16_empty_is_init_value);
     RUN_TEST(test_little_endian_helpers);
-    RUN_TEST(test_encode_matches_golden_un_arm);
+    RUN_TEST(test_encode_matches_golden_abort);
     RUN_TEST(test_encode_matches_golden_arm);
     RUN_TEST(test_decode_golden_heartbeat);
     RUN_TEST(test_roundtrip_every_type);
