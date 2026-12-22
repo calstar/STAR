@@ -50,6 +50,14 @@ public:
     virtual radio_link::RadioStatus send(const uint8_t* bytes, uint8_t len,
                                          uint16_t preamble) = 0;
     virtual uint16_t device_errors() = 0;
+    // For SCAN: what the chip hears right now (GetRssiInst, in the configured
+    // bandwidth), and the LoRa packets it has counted since configure()
+    // (decoded or header-failed: anyone's, on our sync word).
+    struct Heard {
+        int16_t rssi_x2;
+        uint16_t packets;
+    };
+    virtual bool listen(Heard& out) = 0;
 
 protected:
     ~Radio() {
@@ -63,12 +71,17 @@ public:
     virtual uint32_t now_ms() = 0;
     virtual bool save_config(const fc_config_t& c) = 0;  // NVS
     virtual bool save_antenna(Antenna a) = 0;            // NVS
-    virtual uint16_t battery_mv() = 0;                   // 0: not measured
+    // The first radio sequence number a later boot may use (NVS).
+    virtual bool save_seq(uint16_t next) = 0;
+    virtual uint16_t battery_mv() = 0;  // 0: not measured
     virtual void reboot() = 0;
     virtual void unique_id(uint8_t out[12]) = 0;  // chip MAC, padded
     // The RF front end detected at boot (FrontEnd); the board's revision.
     virtual uint8_t front_end() {
         return 0;
+    }
+    // Between SCAN channels: let the rest of the board run (watchdogs, USB).
+    virtual void pause() {
     }
 
 protected:
@@ -90,11 +103,21 @@ enum Msg : uint8_t {
     kRadioUnarm = 0x41,
     // Ground station only: u8 antenna (0 monopole, 1 yagi), saved at once.
     kStationSet = 0x50,
+    // Ground station only: find a quiet channel. u32 first Hz, u32 step Hz,
+    // u8 channels (1..kScanMaxChannels), u16 dwell ms (kScanMinDwellMs..
+    // kScanMaxDwellMs). One SCAN_POINT per channel, then the ACK (detail:
+    // channels). Blocks the station meanwhile: nothing is heard or sent,
+    // so never while the rocket is armed. The radio ends on the config's
+    // own frequency again.
+    kScan = 0x51,
     kAck = 0x7F,
     kInfo = 0x81,
     kValue = 0x83,
     kConfig = 0x90,
     kRadioRx = 0xB2,
+    // u32 Hz, i16 min, mean, max RSSI (dBm x 2), u16 samples, u16 LoRa
+    // packets counted there (ours or anyone's on the same sync word).
+    kScanPoint = 0xB3,
 };
 
 enum AckResult : uint8_t {
@@ -107,6 +130,13 @@ enum AckResult : uint8_t {
     kBadMagic = 9,
     kRadioError = 10,
 };
+
+constexpr uint8_t kScanMaxChannels = 64;
+constexpr uint16_t kScanMinDwellMs = 10;
+constexpr uint16_t kScanMaxDwellMs = 5000;
+// The band a scan may cover (US 902-928 MHz), centre frequencies.
+constexpr uint32_t kScanLowHz = 902000000;
+constexpr uint32_t kScanHighHz = 928000000;
 
 // The radio settings a config runs: the flight computer's fields, at the arm
 // power above.
@@ -129,7 +159,9 @@ public:
     }
 
     // saved: the config in NVS, or nullptr (defaults). Starts the radio.
-    void begin(const fc_config_t* saved, Antenna antenna);
+    // seq_start: what save_seq last saved (0 on a fresh station).
+    void begin(const fc_config_t* saved, Antenna antenna,
+               uint16_t seq_start = 0);
     // Bytes from USB, any amount; frames are handled as their 0x00 arrives.
     void on_usb(const uint8_t* bytes, size_t len);
     // A packet the radio received (its CRC passed), with its signal quality.
@@ -157,6 +189,7 @@ private:
     void handle(const uint8_t* f, size_t len);
     void handle_config(uint8_t type, uint8_t seq, const uint8_t* p, size_t len);
     void ground_command(uint8_t type, uint8_t seq);
+    void scan(uint8_t seq, const uint8_t* p, size_t len);
     void send(uint8_t type, uint8_t seq, const uint8_t* p, uint16_t n);
     void ack(uint8_t for_type, uint8_t seq, uint8_t result, uint16_t detail);
     void send_info(uint8_t seq);
@@ -173,7 +206,12 @@ private:
     Antenna antenna_ = Antenna::Monopole;
     radio_link::SetupStep setup_ = radio_link::SetupStep::StartRx;
     Counters n_{};
+    // Radio frame numbers. The rocket refuses an Arm not newer than the last
+    // it heard, until it reboots, so no boot reuses one: numbers up to
+    // seq_saved_ are reserved in flash (kSeqBlock at a time) before use.
     uint16_t tx_seq_ = 0;
+    uint16_t seq_saved_ = 0;
+    uint32_t seq_save_errors_ = 0;
     uint32_t next_values_ = 0;
     uint8_t in_[USB_FRAME_MAX];
     size_t in_len_ = 0;

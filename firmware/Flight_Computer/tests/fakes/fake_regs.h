@@ -23,6 +23,7 @@ typedef struct {
     unsigned self_clear_rearm; /* non-zero: each set-write re-arms the count */
     uint8_t stuck[128]; /* bits that ignore writes (read-back mismatch) */
     unsigned transfers;
+    unsigned reads_at[128]; /* read frames, by start address */
     unsigned writes;
     uint8_t write_reg[64];
     uint8_t write_val[64];

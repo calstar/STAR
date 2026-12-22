@@ -37,6 +37,10 @@ constexpr uint8_t kOpSetRx = 0x82;
 constexpr uint16_t kIrqRxDone = 1u << 1;     // a packet was received
 constexpr uint16_t kIrqHeaderErr = 1u << 5;  // LoRa header failed its check
 constexpr uint16_t kIrqCrcErr = 1u << 6;     // the radio's own CRC was wrong
+// A packet has begun arriving (Table 13-29, p.80): in the IRQ register, not
+// on DIO1. Listen-before-talk reads them (Sx1262::arriving).
+constexpr uint16_t kIrqPreambleDetected = 1u << 2;
+constexpr uint16_t kIrqHeaderValid = 1u << 4;
 
 // True when a reply's status byte is one a working chip sends (Table 13-76,
 // p.95); 0x00/0xFF (no chip, stuck MISO) and error statuses are false.
@@ -79,6 +83,26 @@ public:
     // after an Ok, before the next packet arrives). False if the chip did
     // not answer; `out` is then left alone.
     bool packet_status(PacketStatus& out);
+
+    // Diagnostics (GetStatus 0xC0, GetStats 0x10, GetIrqStatus; DS 13.5,
+    // pp.94-97): the chip's mode (status bits 6:4: 2 STBY_RC, 3 STBY_XOSC,
+    // 4 FS, 5 RX, 6 TX), its own count of packets received / CRC errors /
+    // header errors since start-up, and the IRQ register as it stands.
+    // Wakes a sleeping chip: never call it while it duty-cycles.
+    struct ChipStats {
+        uint8_t mode;
+        uint16_t irq, received, crc, header;
+        int16_t rssi_inst_x2; /* GetRssiInst 0x15: what the antenna hears now */
+    };
+    bool chip_stats(ChipStats& out);
+
+    // Listen-before-talk: is a packet arriving right now (preamble or header
+    // seen, no RxDone yet)? A send would cut it off: the radio cannot listen
+    // while it talks. False in `yes` when the chip did not answer. Only in
+    // continuous RX (it wakes a sleeping chip). forget_arrival() clears the
+    // flags of a preamble that never became a packet.
+    bool arriving(bool& yes);
+    bool forget_arrival();
     uint32_t crc_errors() const {
         return crc_errors_;
     }

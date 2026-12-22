@@ -108,6 +108,15 @@ public:
     uint16_t device_errors() override {
         return setup_chip.device_errors();
     }
+    bool listen(Heard& out) override {
+        radio_link::Sx1262::ChipStats s{};
+        if (!receiver.chip_stats(s)) {
+            return false;
+        }
+        out.rssi_x2 = s.rssi_inst_x2;
+        out.packets = static_cast<uint16_t>(s.received + s.header);
+        return true;
+    }
 };
 
 class HeltecHost : public ground::Host {
@@ -136,6 +145,13 @@ public:
         p.end();
         return ok;
     }
+    bool save_seq(uint16_t next) override {
+        Preferences p;
+        p.begin(kNvsSpace, false);
+        const bool ok = p.putUShort("seq", next) == 2;
+        p.end();
+        return ok;
+    }
     // 0 when no pack is fitted: the divider then reads near 0 V.
     uint16_t battery_mv() override {
         digitalWrite(kPinBatteryAdcEnable, HIGH);
@@ -151,6 +167,9 @@ public:
     }
     uint8_t front_end() override {
         return fem == Fem::Kct8103l ? ground::kFemKct8103l : ground::kFemGc1109;
+    }
+    void pause() override {
+        delay(1);
     }
     void unique_id(uint8_t out[12]) override {
         const uint64_t mac = ESP.getEfuseMac();
@@ -174,7 +193,7 @@ void blink(int times) {
     }
 }
 
-void load(fc_config_t& c, bool& have, ground::Antenna& a) {
+void load(fc_config_t& c, bool& have, ground::Antenna& a, uint16_t& seq) {
     Preferences p;
     p.begin(kNvsSpace, true);
     uint8_t blob[FC_CONFIG_SIZE];
@@ -185,6 +204,7 @@ void load(fc_config_t& c, bool& have, ground::Antenna& a) {
            fc_config_unpack(blob, n, &c);
     a = p.getUChar("antenna", 0) == 1 ? ground::Antenna::Yagi
                                       : ground::Antenna::Monopole;
+    seq = p.getUShort("seq", 0);
     p.end();
 }
 
@@ -229,8 +249,9 @@ void setup() {
     fc_config_t saved;
     bool have = false;
     ground::Antenna antenna;
-    load(saved, have, antenna);
-    core.begin(have ? &saved : nullptr, antenna);
+    uint16_t seq = 0;
+    load(saved, have, antenna, seq);
+    core.begin(have ? &saved : nullptr, antenna, seq);
     blink(antenna == ground::Antenna::Yagi ? 2 : 1);
 }
 

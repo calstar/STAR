@@ -88,6 +88,16 @@ public:
         cfg_ = cfg;
     }
 
+    // The preamble the receiver is programmed for; 0 (the default): the
+    // configured one. The receiver's preamble search restarts periodically,
+    // so it must be set to the transmitter's preamble, or the longest one
+    // expected (SX1261/2 DS 6.1.1.1). A rocket hears only Arm/Un-arm, sent
+    // with lora_wake_preamble(): programmed for the configured 8 symbols it
+    // missed about half of them at any range (bench 2026-12-05).
+    void set_rx_preamble(uint16_t symbols) {
+        rx_preamble_ = symbols;
+    }
+
     // Full start-up from power-on (chip out of reset, BUSY low). Leaves the
     // chip in continuous RX with RF_SW set for receive.
     SetupStep configure();
@@ -140,6 +150,7 @@ private:
     uint32_t duty_rx_steps_ = 0;     // rxPeriod in 15.625 µs steps
     uint32_t duty_sleep_steps_ = 0;  // sleepPeriod in 15.625 µs steps
     uint16_t device_errors_ = 0;
+    uint16_t rx_preamble_ = 0;
     uint32_t tx_ok_ = 0;
     uint32_t tx_timeouts_ = 0;
     uint8_t tx_[2 + 255];  // WriteBuffer: opcode + offset + payload

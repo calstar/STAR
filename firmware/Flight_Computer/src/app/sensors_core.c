@@ -43,6 +43,7 @@ static void init_imu(sensors_core_t* c, uint32_t now_us) {
     c->imu.retry_at_us = now_us + SENSORS_RETRY_US;
     c->imu_last_us = now_us;
     c->imu_synced = false;
+    c->imu_temp_due_us = now_us; /* the first batch reads it */
     if (c->imu.ok) {
         imu_sync(c, now_us);
     }
@@ -104,8 +105,13 @@ sensors_settings_t sensors_settings(const fc_config_t* c) {
                                    : 488U;
     s.imu_ctrl2_g = (uint8_t)(odr << 4 | fs_g);
     s.imu_period_us = (1000000UL + c->imu_odr_hz / 2U) / c->imu_odr_hz;
-    /* Wake about once a millisecond, whatever the rate. */
-    s.imu_batch = c->imu_odr_hz >= 2000U ? c->imu_odr_hz / 1000U : 1U;
+    /* Wake about every 2 ms, whatever the rate: each wake is a FIFO status
+     * read and one burst, and at 64 MHz a frame costs ~30 us of CPU
+     * whatever its length (bench 2026-12-05). */
+    s.imu_batch = (c->imu_odr_hz * 2UL + 500UL) / 1000UL;
+    if (s.imu_batch == 0U) {
+        s.imu_batch = 1U;
+    }
     /* H3LIS100DL CTRL_REG1: normal mode, DR[4:3] 50/100/400 Hz, X/Y/Z on */
     uint8_t dr = c->highg_odr_hz == 50 ? 0U : c->highg_odr_hz == 100 ? 1U : 2U;
     s.highg_ctrl1 = (uint8_t)(0x20U | dr << 3 | 0x07U);
@@ -265,23 +271,34 @@ static void imu_drain(sensors_core_t* c, uint32_t now_us) {
         imu_sync(c, now_us);
         return;
     }
-    if (err == DEV_OK && words) {
+    if (err == DEV_OK && words && reached(now_us, c->imu_temp_due_us)) {
         err = ism330_read_temp(&c->imu_bus, &c->imu_temp);
+        c->imu_temp_due_us = now_us + SENSORS_IMU_TEMP_US;
     }
     if (err != DEV_OK) {
         failed(&c->imu, err, now_us);
         return; /* nothing popped: still in sync */
     }
+    /* Every word counted, in bursts of up to ISM330_BURST_MAX: one frame
+     * each, the chip rolling 7Eh back to 78h (checked on the board: see
+     * ism330_fifo_burst). */
     bool ok = true;
-    for (uint16_t i = 0; i < words; ++i) {
-        ism330_fifo_word_t w;
-        err = ism330_fifo_word(&c->imu_bus, &w);
+    for (uint16_t done = 0; done < words;) {
+        ism330_fifo_word_t w[ISM330_BURST_MAX];
+        uint16_t n = (uint16_t)(words - done);
+        if (n > ISM330_BURST_MAX) {
+            n = ISM330_BURST_MAX;
+        }
+        err = ism330_fifo_burst(&c->imu_bus, w, n);
         if (err != DEV_OK) {
             failed(&c->imu, err, now_us);
             c->imu_synced = false; /* part of a batch gone */
             return;
         }
-        ok = imu_word(c, &w) && ok;
+        for (uint16_t i = 0; i < n; ++i) {
+            ok = imu_word(c, &w[i]) && ok;
+        }
+        done = (uint16_t)(done + n);
     }
     if (words) {
         c->imu.error_streak = 0; /* a batch with no sample still answered */

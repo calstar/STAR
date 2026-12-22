@@ -6,8 +6,10 @@
  * no HAL, no RTOS; time and events are passed in, so the same code runs in
  * sensors_task on the board and in the host tests on a laptop.
  *
- *   IMU     batched in its FIFO at the full ODR (6667 Hz by default) and
- *           drained every imu_batch data-ready edges (EV_IMU, about 1 ms).
+ *   IMU     batched in its FIFO at the configured ODR (imu_odr_hz; up to
+ *           the chip's 6667 Hz, 1666 Hz by default: fc_config.c) and
+ *           drained every imu_batch data-ready edges (EV_IMU, about 2 ms)
+ *           in one FIFO_STATUS read and one burst (ism330_fifo_burst).
  *           Every sample is stamped with its own edge time from the board's
  *           edge ring (sensors_edges_t): the FIFO is emptied at a moment no
  *           edge is in flight, so FIFO sample k is edge (count then) + k.
@@ -15,7 +17,7 @@
  *           sample with no edge, or a count that disagrees on two drains
  *           running), empties the FIFO and pairs them again (imu_overruns,
  *           imu_resyncs). A sample with no stamp gets the last one + a
- *           period (missed_drdy++). The temperature is read once a batch.
+ *           period (missed_drdy++). The temperature: every SENSORS_IMU_TEMP_US.
  *   high-g  read on its data-ready edge (EV_HIGHG); its DRDY is a level, so
  *           if no edge for 2 periods it is read anyway (missed_drdy++)
  *   baro    (D2 -> D1 x 9) repeated, each conversion its datasheet maximum
@@ -43,8 +45,12 @@ extern "C" {
 #define SENSORS_EV_IMU (1U << 0)
 #define SENSORS_EV_HIGHG (1U << 1)
 
-#define SENSORS_IMU_PERIOD_US 150U    /* 6667 Hz (ISM330DHCX ODR) */
-#define SENSORS_IMU_BATCH 6U          /* edges per wake: 0.9 ms at 6667 Hz */
+/* The IMU at the chip's top ODR (6667 Hz, FIFO): what imu_odr_hz = 6667
+ * gives, and the rate the host tests drive. Not the default (fc_config.c). */
+#define SENSORS_IMU_PERIOD_US 150U /* 6667 Hz (ISM330DHCX ODR) */
+#define SENSORS_IMU_BATCH 13U      /* edges per wake: 1.95 ms at 6667 Hz */
+/* The IMU temperature (OUT_TEMP) is read this often, not every batch. */
+#define SENSORS_IMU_TEMP_US 100000U
 #define SENSORS_HIGHG_PERIOD_US 2500U /* 400 Hz (H3LIS100DL ODR) */
 #define SENSORS_BARO_STEP_US 9040U    /* OSR 4096 conversion, max (datasheet) */
 #define SENSORS_BARO_TEMP_EVERY 10U   /* one D2 per 10 conversions */
@@ -95,9 +101,10 @@ typedef struct {
     uint32_t imu_last_us, highg_last_us;
     /* IMU FIFO: synced = FIFO sample k is edge imu_edge + k */
     bool imu_synced;
-    uint32_t imu_edge;     /* edge index of the next sample out */
-    uint32_t imu_last_t;   /* stamp of the last sample out */
-    int16_t imu_temp;      /* latest temperature, read once a batch */
+    uint32_t imu_edge;   /* edge index of the next sample out */
+    uint32_t imu_last_t; /* stamp of the last sample out */
+    int16_t imu_temp;    /* latest temperature (SENSORS_IMU_TEMP_US) */
+    uint32_t imu_temp_due_us;
     int16_t imu_gyro[3];   /* a half-read time slot: gyro word first, */
     int16_t imu_accel[3];  /* accel word, or the other way round */
     uint8_t imu_have;      /* 1 gyro, 2 accel */

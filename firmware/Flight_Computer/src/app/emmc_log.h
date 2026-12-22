@@ -87,6 +87,9 @@ typedef struct {
     uint32_t read_budget_ms;    /* per read() call */
     uint32_t write_budget_ms;   /* per write() call (one chunk) */
     uint8_t write_attempts;     /* tries per chunk before FAULT */
+    /* Start-ups of the card before FAULT, one per chunk (each failed one
+     * loses its chunk). 1, the default: the eMMC, no init loop. 0 is 1. */
+    uint8_t mount_attempts;
 } emmc_log_config_t;
 
 typedef enum {
@@ -136,6 +139,7 @@ typedef struct {
     /* Writer side. */
     uint8_t write_chunk;
     uint8_t write_tries;
+    uint8_t mount_tries; /* failed start-ups so far (mount_attempts) */
     emmc_disk_state_t disk;
     uint32_t capacity; /* blocks, from start() */
     uint32_t epoch;

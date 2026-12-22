@@ -96,6 +96,17 @@ bool status_report_unpack(const uint8_t* p, size_t len, status_report_t* r);
 void telemetry_pack(const telemetry_t* t, uint8_t out[TELEMETRY_LEN]);
 bool telemetry_unpack(const uint8_t* p, size_t len, telemetry_t* t);
 
+/* Fixed-rate telemetry schedule (telemetry_task.c). *next_ms is when the
+ * last frame was due (start it at the task's first tick). Returns how long
+ * to wait from now_ms until the next one and moves *next_ms to it, so the
+ * frames start period_ms apart however long each send blocks. If the
+ * schedule fell behind (a send longer than the period), the next frame is
+ * due now (returns 0) and the grid restarts there: no burst to catch up.
+ * A wait is never longer than period_ms (a period just shortened).
+ * Millisecond tick, compared modulo 2^32. */
+uint32_t telemetry_wait_ms(uint32_t now_ms, uint32_t* next_ms,
+                           uint32_t period_ms);
+
 #ifdef __cplusplus
 }
 #endif

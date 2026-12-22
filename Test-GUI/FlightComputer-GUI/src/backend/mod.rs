@@ -417,7 +417,9 @@ impl Controller {
     }
 
     /// The link Arm and Un-arm go out on: the yagi station, or a flight
-    /// computer in the receiver role (it arms from wherever it is).
+    /// computer in the receiver role (it arms from wherever it is). Two
+    /// stations on the same antenna (two monopoles, the field setup of
+    /// 2026-12-05): the one the app connected to first, named by board ID.
     fn arming_link(&self) -> Result<Link, String> {
         if self.replay.is_some() {
             return Err("Replaying a radio log: nothing is sent".into());
@@ -428,20 +430,13 @@ impl Controller {
         if !self.second.as_ref().is_some_and(|s| s.client.is_ready()) {
             return Ok(Link::Primary); // one station, whichever antenna it is on
         }
-        // Two: the yagi sends, pointed at the rocket. The antenna is each board's
-        // own setting, so two boards can claim the same one; then nothing is sent
-        // until that is put right, rather than guess which board is which.
+        // Two: the yagi sends, pointed at the rocket. Two on the same antenna:
+        // the first-connected one, a rule the operator chooses by connecting
+        // that board first (arm_via names it by its board ID).
         let names = [self.station_name(Link::Primary), self.station_name(Link::Second)];
         match (names[0] == "yagi", names[1] == "yagi") {
-            (true, false) => Ok(Link::Primary),
             (false, true) => Ok(Link::Second),
-            (true, true) => {
-                Err("Both stations are set as the yagi: set the one on the monopole with Set monopole (or hold its PRG button 3 s)".into())
-            }
-            (false, false) => Err(format!(
-                "Neither station is set as the yagi ({} and {}): set the one on the yagi with Set yagi (or hold its PRG button 3 s)",
-                names[0], names[1]
-            )),
+            _ => Ok(Link::Primary),
         }
     }
 
@@ -1006,6 +1001,16 @@ impl Controller {
         g.stations = stations::station_views(&self.ground.merge, [&p1, &p2], &ids, arming.as_ref().ok().copied());
         g.can_arm = arming.is_ok();
         g.arm_via = match &arming {
+            Ok(link)
+                if self.second.as_ref().is_some_and(|s| s.client.is_ready())
+                    && self.station_name(Link::Primary) == self.station_name(Link::Second) =>
+            {
+                format!(
+                    "Arm and Un-arm go out on the first-connected {} station ({})",
+                    self.station_name(*link),
+                    stations::board_id(self.sh.client.info.as_ref())
+                )
+            }
             Ok(link) => format!("Arm and Un-arm go out on the {} station", self.station_name(*link)),
             Err(e) => e.clone(),
         };

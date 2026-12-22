@@ -49,10 +49,22 @@ static void test_check_names_the_first_bad_field(void) {
 
 static void test_telemetry_rate_fits_the_modulation(void) {
     fc_config_t c = fc_config_defaults();
-    CHECK(c.radio_sf == 7 && c.radio_bw_hz == 500000 && c.hb_flight_ms == 100);
-    /* Independent: SX1262 DS 6.1.4 by hand, 51 B at SF7/500 kHz, CR 4/5,
-     * 8 symbols: (12.25 + 8 + 16 x 5) x 256 us. And the C++ helper's
-     * tested values (test_sx1262_setup): SF9/125 kHz, 14 B. */
+    CHECK(c.radio_sf == 9 && c.radio_bw_hz == 500000 && c.hb_flight_ms == 200);
+    /* The defaults by hand (DS 6.1.4): 51 B at SF9/500 kHz, CR 4/5, 8
+     * symbols: 1.024 ms symbols, ceil((408 - 36 + 44) / 36) = 12 blocks,
+     * (12.25 + 8 + 12 x 5) x 1024 us = 82.176 ms; 41 % of 200 ms. The
+     * fastest allowed: 82.176 / 0.8 = 102.7 ms. */
+    CHECK(fc_config_time_on_air_us(&c, 51) == 82176);
+    CHECK(fc_config_check(&c) == 0);
+    c.hb_flight_ms = 103;
+    CHECK(fc_config_check(&c) == 0);
+    c.hb_flight_ms = 102;
+    CHECK(fc_config_check(&c) == 10);
+    /* Independent: 51 B at SF7/500 kHz, CR 4/5, 8 symbols:
+     * (12.25 + 8 + 16 x 5) x 256 us. And the C++ helper's tested values
+     * (test_sx1262_setup): SF9/125 kHz, 14 B. */
+    c = fc_config_defaults();
+    c.radio_sf = 7;
     CHECK(fc_config_time_on_air_us(&c, 51) == 25664);
     fc_config_t sf9 = c;
     sf9.radio_sf = 9;
@@ -62,7 +74,7 @@ static void test_telemetry_rate_fits_the_modulation(void) {
     CHECK(fc_config_time_on_air_us(&sf9, 10) == 991232);
 
     CHECK(fc_config_check(&c) == 0);
-    c.hb_flight_ms = 50; /* 26 ms of 50: 51 % */
+    c.hb_flight_ms = 50; /* SF7: 26 ms of 50: 51 % */
     CHECK(fc_config_check(&c) == 0);
     c.hb_flight_ms = 49; /* under the floor */
     CHECK(fc_config_check(&c) == 10);
@@ -115,13 +127,30 @@ static void test_unreadable_slot_is_skipped(void) {
 }
 
 static void test_sensor_registers_from_the_settings(void) {
-    /* The defaults: the IMU at its top ODR, 6667 Hz (1010), +-16 g and
-     * +-4000 dps as before; the rest the old constants (0x37, ...). */
+    /* The defaults: the IMU at its top 6667 Hz (1010), from the FIFO,
+     * +-16 g and +-4000 dps, batched at the rate the sensors_core tests
+     * drive their fake IMU; the rest the old constants (0x37, ...). */
     fc_config_t c = fc_config_defaults();
     sensors_settings_t s = sensors_settings(&c);
+    CHECK(c.imu_odr_hz == 6667);
     CHECK(s.imu_ctrl1_xl == 0xA4 && s.imu_ctrl2_g == 0xA1);
     CHECK(s.imu_period_us == SENSORS_IMU_PERIOD_US);
     CHECK(s.imu_batch == SENSORS_IMU_BATCH);
+    /* 1666 Hz (1000) is a choice: a wake about every 2 ms (3 samples,
+     * 1.8 ms), not one per sample. */
+    fc_config_t mid = c;
+    mid.imu_odr_hz = 1666;
+    s = sensors_settings(&mid);
+    CHECK(s.imu_ctrl1_xl == 0x84 && s.imu_ctrl2_g == 0x81);
+    CHECK(s.imu_period_us == 600 && s.imu_batch == 3);
+    fc_config_t r = c;
+    const uint16_t odrs[] = {26, 104, 208, 416, 833, 3332, 6667};
+    const uint32_t batches[] = {1, 1, 1, 1, 2, 7, 13};
+    for (unsigned i = 0; i < sizeof(odrs) / sizeof(odrs[0]); ++i) {
+        r.imu_odr_hz = odrs[i];
+        CHECK(sensors_settings(&r).imu_batch == batches[i]);
+    }
+    s = sensors_settings(&c);
     CHECK(s.highg_ctrl1 == 0x37 &&
           s.highg_period_us == SENSORS_HIGHG_PERIOD_US);
     CHECK(s.baro_osr_step == 4 && s.baro_step_us == SENSORS_BARO_STEP_US);
@@ -136,11 +165,30 @@ static void test_sensor_registers_from_the_settings(void) {
     CHECK(s.imu_period_us == 9615 && s.imu_batch == 1);
     CHECK(s.highg_ctrl1 == 0x27 && s.highg_period_us == 20000);
     CHECK(s.baro_osr_step == 1 && s.baro_step_us == 1170); /* its maximum */
-    /* The old 833 Hz is still a choice, one sample per wake. */
+    /* The old 833 Hz is still a choice, two samples per wake (2.4 ms). */
     c.imu_odr_hz = 833;
     s = sensors_settings(&c);
     CHECK((s.imu_ctrl1_xl >> 4) == 7 && s.imu_period_us == 1200);
-    CHECK(s.imu_batch == 1);
+    CHECK(s.imu_batch == 2);
+}
+
+/* How long the ground's second Un-arm frame can still be on the air when
+ * the rocket has heard the first: the wake preamble (~1065 ms of symbols)
+ * plus a 7-byte frame, plus 250 ms. By hand (DS 6.1.4, CR 4/5):
+ *   SF7/500 kHz: 256 us symbols, 4160 of preamble, 3 blocks:
+ *     (4 x 4160 + 49 + 4 x 3 x 5) / 4 x 256 us = 1071.9 ms -> 1321 ms
+ *   SF12/125 kHz (LDRO): 32768 us, 32 of preamble, 2 blocks:
+ *     (4 x 32 + 49 + 4 x 2 x 5) / 4 x 32768 us = 1777.7 ms -> 2027 ms */
+static void test_unarm_quiet_covers_the_second_frame(void) {
+    fc_config_t c = fc_config_defaults();
+    /* SF9/500 kHz (the default): 1.024 ms symbols, 1040 of preamble, 2
+     * blocks: (4 x 1040 + 49 + 4 x 2 x 5) / 4 x 1024 us = 1087.7 ms. */
+    CHECK(fc_config_unarm_quiet_ms(&c) == 1337);
+    c.radio_sf = 7;
+    CHECK(fc_config_unarm_quiet_ms(&c) == 1321);
+    c.radio_sf = 12;
+    c.radio_bw_hz = 125000;
+    CHECK(fc_config_unarm_quiet_ms(&c) == 2027);
 }
 
 static void test_detection_settings(void) {
@@ -246,6 +294,7 @@ static void test_version_2_blob_still_reads(void) {
 }
 
 int main(void) {
+    test_unarm_quiet_covers_the_second_frame();
     test_sensor_registers_from_the_settings();
     test_detection_settings();
     test_version_2_blob_still_reads();

@@ -127,19 +127,26 @@ self_test_reply_t self_test_devices_probe(void* context, uint16_t device_id,
                                              (actual_crc << 4) | expected_crc);
         }
     } else if (device_id == SELF_TEST_DEVICE_RADIO) {
+        uint16_t errors =
+            (uint16_t)(((uint16_t)frames[1].rx[2] << 8) | frames[1].rx[3]);
+        /* This check runs before radio_task powers the TCXO, so the chip's
+         * power-on oscillator start has failed: XOSC_START_ERR, and command
+         * status 5 (failure to execute) on both replies (bench 2026-12-05:
+         * 0x2A / 0xAA, errors 0x0020, every boot). That alone is a healthy
+         * radio; with any other error bit, status 5 still fails. */
+        bool cold = errors == SELF_TEST_RADIO_XOSC_START_ERR;
         for (uint8_t i = 0; i < count; ++i) {
             uint8_t status = frames[i].rx[1];
             uint8_t chip_mode = (status >> 4) & 7U;
             uint8_t command_status = (status >> 1) & 7U;
+            bool excused = cold && command_status == 5U;
             if (chip_mode < 2 || chip_mode > 6 ||
-                (command_status >= 3 && command_status <= 5)) {
+                (command_status >= 3 && command_status <= 5 && !excused)) {
                 return reply(SELF_TEST_FAIL,
                              SELF_TEST_DIAG_RADIO_STATUS | status);
             }
         }
-        uint16_t errors =
-            (uint16_t)(((uint16_t)frames[1].rx[2] << 8) | frames[1].rx[3]);
-        if (errors) {
+        if (errors & (uint16_t)~SELF_TEST_RADIO_XOSC_START_ERR) {
             return reply(SELF_TEST_FAIL, SELF_TEST_DIAG_RADIO_ERRORS | errors);
         }
     } else if (frames[0].rx[response_index] != expected) {

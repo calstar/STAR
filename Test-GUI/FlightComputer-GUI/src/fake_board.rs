@@ -824,7 +824,7 @@ mod tests {
         let conf = cfg::pack(&cfg::defaults().with("radio_sf", 11).with("hb_flight_ms", 1000)).unwrap();
         assert!(h.ack(msg::CONFIG_SET, &conf).ok());
         assert!(h.ack(msg::REBOOT, &p::REBOOT_MAGIC.to_le_bytes()).ok());
-        assert_eq!(h.board.active["radio_sf"], 7); // applied, never saved: gone
+        assert_eq!(h.board.active["radio_sf"], 9); // applied, never saved: gone
         assert!(h.ack(msg::CONFIG_SET, &conf).ok());
         assert!(h.ack(msg::CONFIG_SAVE, &[]).ok());
         let (_t, clock) = manual_clock();

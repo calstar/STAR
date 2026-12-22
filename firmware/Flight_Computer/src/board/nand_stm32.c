@@ -44,17 +44,38 @@ static osMutexId_t queue_mutex;
 static bool block_addressed; /* SDHC (OCR CCS): LBA, else byte address */
 static emmc_writer_t writer = {&flight_log, read_buf, 4000U}; /* 4 s calls */
 
+/* DIAGNOSTIC (nand_stm32_diag): the last port_start, and the last failed
+ * read or write: step << 24 | r1 << 16 | SPI4 kernel clock in 100 kHz. */
+static volatile uint32_t diag_start, diag_io, diag_starts, diag_csd_retries;
+static void note(volatile uint32_t* at, uint32_t step, uint8_t r1) {
+    uint32_t k = HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI45) / 100000UL;
+    *at = step << 24 | (uint32_t)r1 << 16 | (k & 0xFFFFU);
+}
+
 /* ---- SPI4 clock ---------------------------------------------------------- */
 
 /* Slowest prescaler code whose SCK is <= max_hz (H7 MBR: divide by
  * 2^(code+1)). SPI must be disabled to change CFG1; HAL leaves it so. */
+/* SPI4 is set up (main.c) with MasterKeepIOState off: between transfers,
+ * when the HAL clears SPE, SCK is not driven at all (RM0468 CFG2.AFCNTR) and
+ * PE2 has no pull. The SD protocol polls a byte at a time with CS low, so a
+ * stray edge on the floating SCK clocks the card one bit on and every byte
+ * after it is shifted: the CSD read failed (bad token or CRC) about 1 arming
+ * in 6, when the sensors task preempts this one between bytes. Keep the
+ * pins driven at their idle levels instead. SPE must be 0 to change CFG2. */
+static void keep_io(void) {
+    __HAL_SPI_DISABLE(&hspi4);
+    SET_BIT(hspi4.Instance->CFG2, SPI_CFG2_AFCNTR);
+    hspi4.Init.MasterKeepIOState = SPI_MASTER_KEEP_IO_STATE_ENABLE;
+}
+
 static void set_clock(uint32_t max_hz) {
     uint32_t kernel = HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI45);
     uint32_t code = 0;
     while (code < 7U && (kernel >> (code + 1U)) > max_hz) {
         ++code;
     }
-    __HAL_SPI_DISABLE(&hspi4);
+    keep_io();
     MODIFY_REG(hspi4.Instance->CFG1, SPI_CFG1_MBR, code << SPI_CFG1_MBR_Pos);
     hspi4.Init.BaudRatePrescaler = code << SPI_CFG1_MBR_Pos;
 }
@@ -123,19 +144,43 @@ static bool simple(uint8_t index, uint32_t arg, uint8_t* r1, uint8_t* extra,
 }
 
 /* After R1: the 0xFE token, len bytes, CRC16 (checked). */
+/* DIAGNOSTIC: the last data_in failure. kind << 28 | token << 20 | HAL
+ * ErrorCode (low 8) << 12 | count of 0xFF bytes waited (12 bits);
+ * kind 1 token read, 2 wrong token, 3 data read, 4 CRC read, 5 CRC wrong.
+ * diag_crc: received CRC << 16 | computed. diag_head: first 4 bytes. */
+static volatile uint32_t diag_data, diag_crc, diag_head, diag_data_fails;
+static bool data_fail(uint32_t kind, uint8_t token, uint32_t waited) {
+    diag_data = kind << 28 | (uint32_t)token << 20 |
+                (hspi4.ErrorCode & 0xFFU) << 12 | (waited & 0xFFFU);
+    diag_data_fails++;
+    return false;
+}
+
 static bool data_in(uint8_t* out, uint16_t len, uint32_t deadline) {
     uint8_t token = 0xFF, crc[2];
-    for (uint32_t i = 0; i < TOKEN_TRIES && token == 0xFFU; ++i) {
+    uint32_t i = 0;
+    for (; i < TOKEN_TRIES && token == 0xFFU; ++i) {
         if (!byte_in(&token, deadline)) {
-            return false;
+            return data_fail(1, token, i);
         }
     }
-    if (token != SD_DATA_TOKEN ||
-        board_spi_shift(DEV, NULL, out, len, deadline) != BOARD_SPI_OK ||
-        board_spi_shift(DEV, NULL, crc, 2, deadline) != BOARD_SPI_OK) {
-        return false;
+    if (token != SD_DATA_TOKEN) {
+        return data_fail(2, token, i);
     }
-    return sd_crc16(out, len) == (uint16_t)(crc[0] << 8 | crc[1]);
+    if (board_spi_shift(DEV, NULL, out, len, deadline) != BOARD_SPI_OK) {
+        return data_fail(3, token, i);
+    }
+    if (board_spi_shift(DEV, NULL, crc, 2, deadline) != BOARD_SPI_OK) {
+        return data_fail(4, token, i);
+    }
+    uint16_t got = (uint16_t)(crc[0] << 8 | crc[1]), want = sd_crc16(out, len);
+    if (got != want) {
+        diag_crc = (uint32_t)got << 16 | want;
+        diag_head = (uint32_t)out[0] << 24 | (uint32_t)out[1] << 16 |
+                    (uint32_t)out[2] << 8 | out[3];
+        return data_fail(5, token, i);
+    }
+    return true;
 }
 
 static uint32_t address(uint32_t lba) {
@@ -146,12 +191,20 @@ static uint32_t address(uint32_t lba) {
 
 static emmc_status_t port_start(void* context, uint32_t* block_count) {
     (void)context;
-    uint32_t deadline = board_now_ms() + 3000U;
+    /* This task is low priority: right after arming the sensors task and
+     * the eMMC's mount take the CPU, and a 3 s budget for the whole start-up
+     * ran out mid-CSD (bench 2026-12-05: token 0xFE read, then the data
+     * timed out, and every retry with it). Room for that, and a fresh
+     * second per CSD try below. */
+    uint32_t deadline = board_now_ms() + 10000U;
+    diag_starts++;
     if (board_spi_lock(DEV, deadline) != BOARD_SPI_OK) {
+        note(&diag_start, 1, 0xFF);
         return EMMC_ERR_TIMEOUT;
     }
     emmc_status_t st = EMMC_ERR_IO;
-    uint8_t r1, r7[4], ocr[4], csd[16];
+    uint8_t r1 = 0xFF, r7[4], ocr[4], csd[16];
+    uint32_t step = 2; /* CMD0 */
     set_clock(INIT_MAX_HZ);
     (void)board_spi_idle_clocks(DEV, 10, deadline); /* >= 74 clocks, CS high */
     bool ok = false;
@@ -159,11 +212,15 @@ static emmc_status_t port_start(void* context, uint32_t* block_count) {
         ok = simple(SD_CMD0_GO_IDLE, 0, &r1, NULL, 0, deadline) &&
              r1 == SD_R1_IDLE;
     }
-    if (!ok ||
-        !simple(SD_CMD8_SEND_IF_COND, SD_CMD8_ARG, &r1, r7, 4, deadline) ||
+    if (!ok) {
+        goto done;
+    }
+    step = 3; /* CMD8 */
+    if (!simple(SD_CMD8_SEND_IF_COND, SD_CMD8_ARG, &r1, r7, 4, deadline) ||
         r1 != SD_R1_IDLE || !sd_r7_ok(r7)) {
         goto done;
     }
+    step = 4; /* ACMD41 */
     uint32_t init_end = board_now_ms() + INIT_MS;
     do {
         if (simple(SD_CMD55_APP_CMD, 0, &r1, NULL, 0, deadline) &&
@@ -175,25 +232,43 @@ static emmc_status_t port_start(void* context, uint32_t* block_count) {
         }
         osDelay(10U);
     } while (!board_deadline_passed(init_end));
-    if (r1 != 0x00U || !simple(SD_CMD58_READ_OCR, 0, &r1, ocr, 4, deadline) ||
-        r1 != 0x00U) {
+    if (r1 != 0x00U) {
+        st = EMMC_ERR_TIMEOUT;
+        goto done;
+    }
+    step = 5; /* CMD58 */
+    if (!simple(SD_CMD58_READ_OCR, 0, &r1, ocr, 4, deadline) || r1 != 0x00U) {
         st = EMMC_ERR_TIMEOUT;
         goto done;
     }
     block_addressed = (ocr[0] & 0x40U) != 0U; /* OCR bit 30, CCS */
+    step = 6;                                 /* CMD16 */
     if (!block_addressed && (!simple(SD_CMD16_SET_BLOCKLEN, EMMC_BLOCK_SIZE,
                                      &r1, NULL, 0, deadline) ||
                              r1 != 0x00U)) {
         goto done;
     }
-    ok = command(SD_CMD9_SEND_CSD, 0, &r1, deadline) && r1 == 0x00U &&
-         data_in(csd, sizeof csd, deadline);
-    end(deadline);
+    step = 7; /* CMD9, CSD */
+    /* The CSD read comes back corrupted about 1 time in 6 on the first
+     * start-up after arming (R1 0x00, then no data token or a bad CRC16;
+     * bench 2026-12-05, while the sensors start). Read it again. */
+    ok = false;
+    for (int i = 0; i < 3 && !ok; ++i) {
+        if (i) {
+            diag_csd_retries++;
+        }
+        const uint32_t try_end = board_now_ms() + 1000U;
+        ok = command(SD_CMD9_SEND_CSD, 0, &r1, try_end) && r1 == 0x00U &&
+             data_in(csd, sizeof csd, try_end);
+        end(try_end);
+    }
     if (!ok || (*block_count = sd_csd_blocks(csd)) == 0U) {
         goto done;
     }
     st = EMMC_OK;
+    step = 0;
 done:
+    note(&diag_start, step, r1);
     set_clock(st == EMMC_OK ? DATA_MAX_HZ : INIT_MAX_HZ);
     board_spi_unlock(DEV);
     return st;
@@ -231,6 +306,7 @@ static emmc_status_t port_read(void* context, uint32_t lba, void* buffer,
     if (ok) {
         return EMMC_OK;
     }
+    note(&diag_io, board_deadline_passed(deadline) ? 0x11 : 0x10, r1);
     return board_deadline_passed(deadline) ? EMMC_ERR_TIMEOUT : EMMC_ERR_IO;
 }
 
@@ -282,6 +358,9 @@ static emmc_status_t port_write(void* context, uint32_t lba, const void* buffer,
     if (ok) {
         return EMMC_OK;
     }
+    /* A write: step, data response, CMD13 status byte, R1 (no clock). */
+    diag_io = (board_deadline_passed(deadline) ? 0x21UL : 0x20UL) << 24 |
+              (uint32_t)resp << 16 | (uint32_t)status << 8 | r1;
     return board_deadline_passed(deadline) ? EMMC_ERR_TIMEOUT : EMMC_ERR_IO;
 }
 
@@ -301,11 +380,17 @@ static const emmc_port_t port = {port_start, port_read, port_write, port_lock,
 /* ---- public -------------------------------------------------------------- */
 
 emmc_status_t nand_stm32_init(void) {
+    keep_io();
     queue_mutex = osMutexNew(NULL);
     if (!queue_mutex || !emmc_writer_init(&writer)) {
         return EMMC_ERR_NOT_READY;
     }
     emmc_log_config_t config = emmc_log_default_config();
+    /* The SD NAND's start-up at its first mount (on arming) failed 1 time
+     * in 6 on the bench (2026-12-05, a corrupted CSD read) and the whole
+     * backup was lost. Start it again on the next chunks (each failed try
+     * loses its chunk); the eMMC does not. */
+    config.mount_attempts = 3U;
     config.data_start_lba = DATA_START;
     return emmc_log_init(&flight_log, &port, NULL, &config, chunks, LOG_CHUNKS,
                          scratch);
@@ -322,4 +407,15 @@ emmc_writer_t* nand_stm32_writer(void) {
 void nand_stm32_writer_task(void* argument) {
     (void)argument;
     emmc_writer_run(&writer, false); /* HEALTH_LOG watches the eMMC */
+}
+
+uint32_t nand_stm32_diag(int which) {
+    return which == 0   ? diag_start
+           : which == 1 ? diag_io
+           : which == 2 ? diag_starts
+           : which == 3 ? diag_csd_retries
+           : which == 4 ? diag_data
+           : which == 5 ? diag_crc
+           : which == 6 ? diag_head
+                        : diag_data_fails;
 }

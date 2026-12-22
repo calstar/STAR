@@ -140,7 +140,7 @@ register codes. The GUI's allowed sets (and their datasheet citations) are
 | id | field | type | allowed | default |
 |---|---|---|---|---|
 | 1 | radio_freq_hz | u32 | 902 000 000 … 928 000 000, and the whole signal (± bw/2) inside it | 915 000 000 |
-| 2 | radio_sf | u8 | 7 … 12 | 7 |
+| 2 | radio_sf | u8 | 7 … 12 | 9 |
 | 3 | radio_bw_hz | u32 | 125000, 250000, 500000 | 500000 |
 | 4 | radio_cr | u8 | 5 … 8 (= 4/5 … 4/8) | 5 |
 | 5 | radio_tx_dbm | i8 | −9 … 22 | 22 |
@@ -148,11 +148,11 @@ register codes. The GUI's allowed sets (and their datasheet citations) are
 | 7 | radio_sync_word | u16 | 0x1424, 0x3444 | 0x1424 |
 | 8 | hb_self_test_ms | u16 | 100 … 60000 (saved; nothing sends in self-test yet) | 1000 |
 | 9 | hb_idle_ms | u16 | 1000 … 60000 | 10000 |
-| 10 | hb_flight_ms | u16 | 50 … 60000: telemetry period once armed (`telemetry_task.c`), and one telemetry frame (51 B) on air for at most 80 % of it at the configured SF/BW/CR/preamble (refused as field 10) | 100 |
+| 10 | hb_flight_ms | u16 | 50 … 60000: telemetry period once armed (`telemetry_task.c`), and one telemetry frame (51 B) on air for at most 80 % of it at the configured SF/BW/CR/preamble (refused as field 10) | 200 |
 | 11 | gnss_rate_ms | u16 | 100, 125, 200, 250, 500, 1000 | 100 |
 | 12 | gnss_dyn_model | u8 | 0, 2 … 8 (CFG-NAVSPG-DYNMODEL) | 8 (airborne <4g) |
 | 13 | gnss_constellations | u8 | bits: 0 GPS, 1 SBAS, 2 Galileo, 3 BeiDou, 4 QZSS, 5 GLONASS. Only 0x1F (the module's default) until the firmware sends CFG-SIGNAL | 0x1F |
-| 14 | imu_odr_hz | u16 | 26, 52, 104, 208, 416, 833, 1666, 3332, 6667 (above 833 read from the chip's FIFO) | 6667 |
+| 14 | imu_odr_hz | u16 | 26, 52, 104, 208, 416, 833, 1666, 3332, 6667 (above 833 read from the chip's FIFO in bursts; see `fc_config.c`) | 6667 |
 | 15 | imu_accel_fs_g | u8 | 2, 4, 8, 16 | 16 |
 | 16 | imu_gyro_fs_dps | u16 | 125, 250, 500, 1000, 2000, 4000 | 4000 |
 | 17 | highg_odr_hz | u16 | 50, 100, 400 (no 1000 Hz normal mode) | 400 |
@@ -330,8 +330,8 @@ decodes cannot drift from the rocket's.
   the `antenna` VALUE row says the same (0 monopole, 1 yagi). STATION_SET changes it;
   holding the board's PRG button 3 s toggles it. Kept in NVS.
 - **Arming.** Either station sends RADIO_ARM and RADIO_UNARM. The app picks which: the
-  yagi when both are connected, the only one otherwise; it sends nothing while both say
-  the same antenna. They go out at the SX1262's lowest power (-9 dBm at the chip; about
+  yagi when both are connected, the only one otherwise; when both say the same antenna
+  (two monopoles), the one the app connected to first, named by board ID. They go out at the SX1262's lowest power (-9 dBm at the chip; about
   +4 dBm out of a V4.3, -9 dBm out of a V4.2), whatever `radio_tx_dbm` says, because the
   other station sits beside it.
 - **Not there:** the LOG_* commands, LOG_SELECT, ENTER_DFU and the self-test answer

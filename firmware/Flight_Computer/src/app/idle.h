@@ -65,6 +65,10 @@ bool idle_init(idle_t* idle, const idle_config_t* config,
                const idle_port_t* port, void* context);
 /* Call on entry to Idle. The first wake after entry sends a heartbeat. */
 bool idle_enter(idle_t* idle, uint32_t now_ms);
+/* Entry back from ARMED on an Un-arm: the first heartbeat waits quiet_ms
+ * (fc_config_unarm_quiet_ms), while the ground still sends the second frame
+ * of its Un-arm pair and cannot hear it. Commands are still taken. */
+bool idle_enter_quiet(idle_t* idle, uint32_t now_ms, uint32_t quiet_ms);
 /* Call on every wake. now_ms must come from a clock that keeps counting
  * through Stop mode (see src/app/IDLE.md). Modular milliseconds;
  * gaps < 2^31. */

@@ -161,9 +161,39 @@ int main(void) {
     fake.status[0] = fake.status[1] = 0x24;
     for (unsigned bit = 0; bit < 16; ++bit) {
         fake.errors = (uint16_t)(1U << bit);
-        CHECK(probe(&devices, &fake, SELF_TEST_DEVICE_RADIO).diagnostic ==
-              (SELF_TEST_DIAG_RADIO_ERRORS | fake.errors));
+        self_test_reply_t r = probe(&devices, &fake, SELF_TEST_DEVICE_RADIO);
+        if (fake.errors == SELF_TEST_RADIO_XOSC_START_ERR) {
+            /* Expected until the TCXO is configured (DS p.82). */
+            CHECK(r.result == SELF_TEST_PASS);
+        } else {
+            CHECK(r.diagnostic == (SELF_TEST_DIAG_RADIO_ERRORS | fake.errors));
+        }
     }
+    /* The board at power-up, before radio_task powers the TCXO from DIO3
+     * (bench 2026-12-05, every boot): both status bytes say STDBY_RC with
+     * command status 5 (failure to execute: the chip's own oscillator start)
+     * and the only device error is XOSC_START_ERR. That is a healthy radio. */
+    fake.status[0] = 0x2A;
+    fake.status[1] = 0xAA;
+    fake.errors = 0x0020;
+    CHECK(probe(&devices, &fake, SELF_TEST_DEVICE_RADIO).result ==
+          SELF_TEST_PASS);
+    /* ... but anything beyond exactly that still fails: another error with
+     * it, a different command status, or a chip in the wrong mode. */
+    fake.errors = 0x0021; /* + RC64K_CALIB_ERR */
+    CHECK(probe(&devices, &fake, SELF_TEST_DEVICE_RADIO).diagnostic ==
+          (SELF_TEST_DIAG_RADIO_STATUS | 0x2A));
+    fake.errors = 0x0060; /* + PLL_LOCK_ERR */
+    CHECK(probe(&devices, &fake, SELF_TEST_DEVICE_RADIO).result ==
+          SELF_TEST_FAIL);
+    fake.errors = 0x0020;
+    fake.status[0] = fake.status[1] = 0x28; /* command status 4 */
+    CHECK(probe(&devices, &fake, SELF_TEST_DEVICE_RADIO).diagnostic ==
+          (SELF_TEST_DIAG_RADIO_STATUS | 0x28));
+    fake.status[0] = fake.status[1] = 0x1A; /* mode 1: not a valid mode */
+    CHECK(probe(&devices, &fake, SELF_TEST_DEVICE_RADIO).diagnostic ==
+          (SELF_TEST_DIAG_RADIO_STATUS | 0x1A));
+    fake.status[0] = fake.status[1] = 0x24;
     fake.errors = 0;
     /* A valid payload must never hide a failed/partial transport. */
     const self_test_result_t failures[] = {

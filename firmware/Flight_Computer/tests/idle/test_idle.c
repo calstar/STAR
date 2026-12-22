@@ -468,6 +468,38 @@ static void test_failure_count_saturates(void) {
     CHECK(idle_last_heartbeat(&idle)->consecutive_send_failures == 255);
 }
 
+/* Back from ARMED on an Un-arm: the ground is still sending the pair's
+ * second frame, and a heartbeat sent into it is lost (half-duplex; bench
+ * 2026-12-05: the ground heard IDLE ~10 s late). The first heartbeat waits
+ * quiet_ms, then the schedule is the usual one. */
+static void test_quiet_entry_holds_the_first_heartbeat(void) {
+    idle_t idle;
+    fake_t f;
+    setup(&idle, &f, 5000);
+    (void)idle_on_wake(&idle, 5000); /* the boot entry's heartbeat */
+    CHECK(f.send_calls == 1);
+    CHECK(idle_enter_quiet(&idle, 20000, 1800));
+    idle_result_t r = idle_on_wake(&idle, 20000);
+    CHECK(r.event == IDLE_EVENT_SLEEP && !r.heartbeat_sent);
+    CHECK(r.sleep_s == 2); /* rounded up: never before the quiet ends */
+    CHECK(f.send_calls == 1);
+    r = idle_on_wake(&idle, 21000); /* an early wake: still quiet */
+    CHECK(!r.heartbeat_sent && r.sleep_s == 1);
+    r = idle_on_wake(&idle, 21800);
+    CHECK(r.heartbeat_sent && r.sleep_s == 10);
+    CHECK(f.send_calls == 2 && f.sent.uptime_ms == 21800);
+    /* An Arm during the quiet is still taken at once. */
+    CHECK(idle_enter_quiet(&idle, 40000, 1800));
+    push_command(&f, IDLE_CMD_ARM);
+    r = idle_on_wake(&idle, 40000);
+    CHECK(r.event == IDLE_EVENT_ARM_REQUESTED);
+    /* Quiet 0 is idle_enter. */
+    CHECK(idle_enter_quiet(&idle, 50000, 0));
+    r = idle_on_wake(&idle, 50000);
+    CHECK(r.heartbeat_sent);
+    CHECK(!idle_enter_quiet(NULL, 0, 0));
+}
+
 int main(void) {
     test_conversion();
     test_init_rejects_bad_input();
@@ -489,6 +521,7 @@ int main(void) {
     test_long_gap_sends_one_heartbeat();
     test_clock_and_sequence_wraparound();
     test_failure_count_saturates();
+    test_quiet_entry_holds_the_first_heartbeat();
     puts("idle tests passed");
     return 0;
 }

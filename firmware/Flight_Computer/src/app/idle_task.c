@@ -126,12 +126,19 @@ static void idle_task(void* argument) {
     (void)board_sleep_init();
     config.heartbeat_interval_ms = board_config_get().hb_idle_ms;
     (void)idle_init(&idle, &config, &port, NULL);
+    bool came_from_boot = true;
     for (;;) {
         if (!want_active) {
             (void)osThreadFlagsWait(EV_MODE, osFlagsWaitAny, osWaitForever);
             continue;
         }
-        (void)idle_enter(&idle, osKernelGetTickCount());
+        /* From self-test: a heartbeat at once. Back from ARMED (an Un-arm):
+         * after the ground's second Un-arm frame, or it is not heard. */
+        fc_config_t cfg = board_config_get();
+        (void)idle_enter_quiet(&idle, osKernelGetTickCount(),
+                               came_from_boot ? 0U
+                                              : fc_config_unarm_quiet_ms(&cfg));
+        came_from_boot = false;
         while (want_active) {
             bool pending = radio_task_arm_pending();
             bringup_leds_note_awake(!pending);

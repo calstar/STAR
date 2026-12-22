@@ -24,6 +24,11 @@ typedef enum {
 #define SELF_TEST_DIAG_PROM_CRC 0x30000
 #define SELF_TEST_DIAG_RADIO_STATUS 0x40000
 #define SELF_TEST_DIAG_RADIO_ERRORS 0x50000
+/* SX1262 GetDeviceErrors bit 5 (DS p.82): the chip's power-on start of its
+ * oscillator failed. Expected on this board until radio_task powers the
+ * TCXO from DIO3 (sx1262_setup.cpp configure() then recalibrates and clears
+ * it), so the boot check, which runs first, excuses exactly this error. */
+#define SELF_TEST_RADIO_XOSC_START_ERR 0x0020U
 
 typedef struct {
     uint8_t tx[4];

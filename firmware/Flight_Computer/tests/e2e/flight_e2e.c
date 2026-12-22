@@ -54,7 +54,7 @@ static int phase_at(uint32_t t) {
 
 /* IMU raw: accel z by phase (1 g = 2049 LSB at 0.488 mg), the rest varies
  * with time so a reordered or stale sample cannot pass. The temperature
- * moves slowly (the chip's own is 52 Hz): it is read once per batch. */
+ * moves slowly (the chip's own is 52 Hz): it is read every 100 ms. */
 static void imu_truth(uint32_t t, int16_t out[7]) {
     static const int16_t accel_z[] = {2049, 16393, 0, 2049}; /* 1, 8, 0, 1 g */
     uint32_t ms = t / 1000U;
@@ -374,6 +374,11 @@ static void world_init(world_t* w, const faults_t* faults) {
     w->core.sink.record = sink;
     w->core.sink.ctx = w;
     set_chips(w, 0);
+    /* The IMU at its top ODR (6667 Hz, FIFO, SENSORS_IMU_PERIOD_US), set
+     * here: the default (fc_config_defaults) is lower. */
+    fc_config_t top = fc_config_defaults();
+    top.imu_odr_hz = 6667;
+    w->core.settings = sensors_settings(&top);
     sensors_core_init(&w->core, 0);
     fake_gnss_init(&w->gps, 9600, gps_truth); /* cold module (p.13) */
     w->gnss.io = fake_gnss_io(&w->gps);
@@ -543,14 +548,17 @@ static void check_sample_values(void) {
             imu_truth(t, v);
             int16_t got[7] = {s.temp,     s.gyro[0],  s.gyro[1], s.gyro[2],
                               s.accel[0], s.accel[1], s.accel[2]};
-            /* The temperature is the batch's, read up to two batches and
-             * a wake after the sample: it may be the next 0.1 s's. */
-            int16_t later[7];
+            /* The temperature is read every SENSORS_IMU_TEMP_US, at a
+             * drain up to two batches and a wake after the sample: it may
+             * be the last 0.1 s's or the next one's, never older. */
+            int16_t later[7], earlier[7];
             imu_truth(t + 2U * SENSORS_IMU_BATCH * SENSORS_IMU_PERIOD_US +
                           WAKE_LATENCY_US,
                       later);
+            imu_truth(t - SENSORS_IMU_TEMP_US, earlier);
             EXPECT(memcmp(&v[1], &got[1], 6 * sizeof(v[0])) == 0 &&
-                       (got[0] == v[0] || got[0] == later[0]),
+                       (got[0] == v[0] || got[0] == later[0] ||
+                        got[0] == earlier[0]),
                    "IMU sample at t=%u us differs from the profile", t);
         } else if (r->type == REC_HIGHG) {
             rec_highg_t s;

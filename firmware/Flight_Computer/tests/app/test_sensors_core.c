@@ -140,6 +140,11 @@ static void rig_init(rig_t* r, uint32_t start_us) {
     r->core.sink.ctx = &r->sink;
     r->now = start_us;
     r->imu_edges = r->highg_edges = 1;
+    /* The FIFO path at the chip's top ODR (6667 Hz, SENSORS_IMU_PERIOD_US),
+     * set here: the default (fc_config_defaults) is lower. */
+    fc_config_t top = fc_config_defaults();
+    top.imu_odr_hz = 6667;
+    r->core.settings = sensors_settings(&top);
     sensors_core_init(&r->core, r->now);
     r->next_imu = r->now + SENSORS_IMU_PERIOD_US;
     r->next_highg = r->now + SENSORS_HIGHG_PERIOD_US;
@@ -441,6 +446,50 @@ static void test_clock_wrap_is_harmless(void) {
     CHECK(r.sink.imu_mismatch == 0);
 }
 
+/* The SPI cost of the IMU: one FIFO_STATUS read and one burst per batch
+ * (not a frame per FIFO word), and the temperature about every 100 ms
+ * (not every batch). Bench 2026-12-05: each frame costs about 30 us of
+ * CPU at 64 MHz, and per-word frames were 4.6 per sample. */
+static void test_imu_reads_one_burst_per_batch_and_rarely_the_temp(void) {
+    static rig_t r;
+    rig_init(&r, 1000);
+    run(&r, 1000 + 1000000);
+    unsigned status = r.imu.reads_at[0x3A], bursts = r.imu.reads_at[0x78];
+    unsigned batches = IMU_HZ / SENSORS_IMU_BATCH;
+    CHECK(status >= batches - 2U && status <= batches + 2U);
+    CHECK(bursts <= status); /* never more than one burst per drain */
+    CHECK(bursts + 2U >= status);
+    CHECK(r.imu.reads_at[0x20] >= 9 && r.imu.reads_at[0x20] <= 11);
+    CHECK(r.core.imu_resyncs == 0 && conserved(&r));
+    /* A new temperature reaches the records within 100 ms. */
+    r.imu.regs[0x20] = 0x34;
+    r.imu.regs[0x21] = 0x01;
+    run(&r, r.now + SENSORS_IMU_TEMP_US +
+                3U * SENSORS_IMU_BATCH * SENSORS_IMU_PERIOD_US);
+    CHECK(r.sink.imu.temp == 0x0134);
+}
+
+/* A late wake finds more words than one burst holds: several bursts, every
+ * sample out once and in order, still in sync. */
+static void test_a_backlog_drains_in_several_bursts(void) {
+    static rig_t r;
+    rig_init(&r, 1000);
+    run(&r, 1000 + 100000);
+    unsigned before = r.sink.n[0];
+    /* 40 samples (80 words) pile up while the task is away. */
+    chip_until(&r, r.now + 40U * SENSORS_IMU_PERIOD_US);
+    r.now += 40U * SENSORS_IMU_PERIOD_US;
+    unsigned bursts = r.imu.reads_at[0x78];
+    sensors_core_step(&r.core, SENSORS_EV_IMU, r.edge_highg, r.now);
+    r.posted = r.count;
+    CHECK(r.imu.reads_at[0x78] - bursts >= 3U); /* 80 words > 2 x 32 */
+    CHECK(r.sink.n[0] - before >= 40U);
+    CHECK(r.sink.imu_mismatch == 0 && r.sink.non_monotonic == 0);
+    CHECK(r.core.imu_resyncs == 0 && conserved(&r));
+    run(&r, r.now + 100000);
+    CHECK(r.core.imu_resyncs == 0 && r.sink.imu_mismatch == 0);
+}
+
 int main(void) {
     test_nominal_rates_values_and_timestamps();
     test_highg_without_edges_is_read_on_timeout();
@@ -455,6 +504,8 @@ int main(void) {
     test_stop_powers_down_and_init_restarts();
     test_wait_never_overshoots_a_deadline();
     test_clock_wrap_is_harmless();
+    test_imu_reads_one_burst_per_batch_and_rarely_the_temp();
+    test_a_backlog_drains_in_several_bursts();
     puts("sensors_core: all tests passed");
     return 0;
 }

@@ -171,6 +171,7 @@ emmc_log_config_t emmc_log_default_config(void) {
     c.read_budget_ms = 100U;
     c.write_budget_ms = 1000U;
     c.write_attempts = 3U;
+    c.mount_attempts = 1U;
     return c;
 }
 
@@ -448,7 +449,11 @@ emmc_status_t emmc_log_service(emmc_log_t* log, uint32_t now_ms) {
     if (disk == EMMC_DISK_UNMOUNTED) {
         emmc_status_t st = mount(log, true);
         if (st != EMMC_OK) {
-            stop(log, EMMC_DISK_FAULT);
+            uint8_t limit =
+                log->config.mount_attempts ? log->config.mount_attempts : 1U;
+            if (++log->mount_tries >= limit) {
+                stop(log, EMMC_DISK_FAULT);
+            }
             release_write_chunk(log, false);
             return st;
         }

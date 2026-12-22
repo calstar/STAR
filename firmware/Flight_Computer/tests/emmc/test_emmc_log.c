@@ -30,6 +30,7 @@ typedef struct {
     uint32_t capacity;
     unsigned starts, reads, writes;
     emmc_status_t start_result;
+    int start_failures; /* the next N starts fail (EMMC_ERR_TIMEOUT) */
     int write_failures; /* the next N writes fail, nothing lands */
     bool torn_armed;    /* the next write lands only torn_mask blocks */
     uint32_t torn_mask; /* bit i = block i of that write lands */
@@ -60,6 +61,10 @@ static emmc_status_t f_start(void* ctx, uint32_t* count) {
     disk_t* d = ctx;
     CHECK(d->lock_depth == 0);
     d->starts++;
+    if (d->start_failures > 0) {
+        d->start_failures--;
+        return EMMC_ERR_TIMEOUT;
+    }
     if (d->start_result != EMMC_OK) {
         return d->start_result;
     }
@@ -776,6 +781,54 @@ static void test_card_check(void) {
     free(d.blocks);
 }
 
+/* A card slow to start (the SD NAND, bench 2026-12-05: FAULT on the first
+ * mount after arming, a corrupted CSD read; the whole flight's backup
+ * lost) is tried again on the
+ * next chunk, mount_attempts times. Each failed try loses its chunk. The
+ * default, 1, is the eMMC's: no init loop (test_start_failure). */
+static void test_mount_retried_when_asked(void) {
+    disk_t d;
+    emmc_log_t log;
+    disk_new(&d, DATA_START + 32 * 16);
+    d.start_failures = 2;
+    emmc_log_config_t c = config();
+    c.mount_attempts = 3;
+    CHECK(emmc_log_init(&log, &port, &d, &c, chunks, CHUNKS, scratch) ==
+          EMMC_OK);
+    uint8_t x = 1;
+    CHECK(emmc_log_on_state(&log, FLIGHT_IDLE, FLIGHT_ARMED, 0));
+    for (int i = 0; i < 2; ++i) {
+        CHECK(emmc_log_append(&log, 0x10, 0, &x, 1));
+        emmc_log_flush(&log);
+        CHECK(emmc_log_service(&log, 0) == EMMC_ERR_TIMEOUT);
+        CHECK(log.disk == EMMC_DISK_UNMOUNTED && log.recording);
+    }
+    CHECK(log.stats.chunks_lost == 2 && d.writes == 0);
+    CHECK(emmc_log_append(&log, 0x10, 0, &x, 1));
+    emmc_log_flush(&log);
+    CHECK(emmc_log_service(&log, 0) == EMMC_OK);
+    CHECK(log.disk == EMMC_DISK_MOUNTED && log.recording);
+    CHECK(d.starts == 3 && log.stats.chunks_written == 1);
+
+    /* Every try fails: FAULT after the third, as before. */
+    disk_t d2;
+    emmc_log_t log2;
+    disk_new(&d2, DATA_START + 32 * 16);
+    d2.start_result = EMMC_ERR_TIMEOUT;
+    CHECK(emmc_log_init(&log2, &port, &d2, &c, chunks, CHUNKS, scratch) ==
+          EMMC_OK);
+    CHECK(emmc_log_on_state(&log2, FLIGHT_IDLE, FLIGHT_ARMED, 0));
+    for (int i = 0; i < 3; ++i) {
+        CHECK(emmc_log_append(&log2, 0x10, 0, &x, 1));
+        emmc_log_flush(&log2);
+        CHECK(emmc_log_service(&log2, 0) == EMMC_ERR_TIMEOUT);
+    }
+    CHECK(log2.disk == EMMC_DISK_FAULT && !log2.recording);
+    CHECK(d2.starts == 3 && log2.stats.chunks_lost == 3);
+    free(d.blocks);
+    free(d2.blocks);
+}
+
 int main(void) {
     test_crc();
     test_no_io_before_arm();
@@ -793,6 +846,7 @@ int main(void) {
     test_torn_write_hole();
     test_stale_epoch();
     test_start_failure();
+    test_mount_retried_when_asked();
     test_write_retry();
     test_full();
     test_invalid_init();

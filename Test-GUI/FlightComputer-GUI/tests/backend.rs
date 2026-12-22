@@ -402,12 +402,12 @@ fn two_stations_heard_as_one_and_the_yagi_arms() {
     assert_eq!(r.b.view().ground.arm_via, "Arm and Un-arm go out on the yagi station");
     assert!(r.b.view().ground.second.mismatch.is_empty(), "both on the defaults");
 
-    // Each board's antenna is its own setting: two that say the same are refused
-    // rather than guessed at, until one is set right.
+    // Two on the same antenna (two monopoles, 2026-12-05): the first-connected
+    // station sends, and the line names it by its board ID.
     r.send(Command::StationAntenna { second: true, antenna: 0 });
-    assert!(r.wait(5.0, |v| !v.ground.can_arm), "{}", r.b.view().ground.arm_via);
     assert!(
-        r.b.view().ground.arm_via.starts_with("Neither station is set as the yagi (monopole and monopole)"),
+        r.wait(5.0, |v| v.ground.can_arm
+            && v.ground.arm_via.starts_with("Arm and Un-arm go out on the first-connected monopole station (")),
         "{}",
         r.b.view().ground.arm_via
     );
@@ -415,8 +415,11 @@ fn two_stations_heard_as_one_and_the_yagi_arms() {
     // Its link line names the antenna it is now, not the one its INFO named at connect.
     assert!(r.wait(5.0, |v| v.link.text.ends_with("heltec yagi")), "{}", r.b.view().link.text);
     r.send(Command::StationAntenna { second: true, antenna: 1 });
-    assert!(r.wait(5.0, |v| v.ground.arm_via.starts_with("Both stations are set as the yagi")), "{}", r.b.view().ground.arm_via);
-    assert!(!r.b.view().ground.can_arm);
+    assert!(
+        r.wait(5.0, |v| v.ground.can_arm && v.ground.arm_via.starts_with("Arm and Un-arm go out on the first-connected yagi station (")),
+        "{}",
+        r.b.view().ground.arm_via
+    );
     r.send(Command::StationAntenna { second: false, antenna: 0 });
     assert!(r.wait(5.0, |v| v.ground.can_arm), "{}", r.b.view().ground.arm_via);
     assert!(r.wait(5.0, |v| v.ground.second.text.ends_with("heltec yagi") && v.link.text.ends_with("heltec monopole")));

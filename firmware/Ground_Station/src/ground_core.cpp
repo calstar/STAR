@@ -65,7 +65,13 @@ LoraConfig lora_from(const fc_config_t& c) {
     return l;
 }
 
-void Core::begin(const fc_config_t* saved, Antenna antenna) {
+// Frame numbers reserved per flash write: 32 commands.
+constexpr uint16_t kSeqBlock = 64;
+
+void Core::begin(const fc_config_t* saved, Antenna antenna,
+                 uint16_t seq_start) {
+    tx_seq_ = seq_start;
+    seq_saved_ = seq_start;
     has_saved_ = saved != nullptr && fc_config_check(saved) == 0 &&
                  saved->role == FC_ROLE_RECEIVER;
     if (has_saved_) {
@@ -160,6 +166,8 @@ void Core::send_values() {
         {kU16, radio_.device_errors(), "radio_device_errors", "", ""},
         {kU32, n_.sends_ok, "radio_sends", "", ""},
         {kU32, n_.send_errors, "radio_send_errors", "", ""},
+        {kU32, tx_seq_, "radio_tx_seq", "", ""},
+        {kU32, seq_save_errors_, "radio_seq_save_errors", "", ""},
         {kU16, 0, "stream_rate_hz", "Hz", ""},
     };
     const uint8_t count = sizeof rows / sizeof rows[0];
@@ -253,6 +261,17 @@ void Core::ground_command(uint8_t type, uint8_t seq) {
     p[8] = radio_link::kTargetId;
     const uint16_t preamble =
         radio_link::lora_wake_preamble(lora_from(active_));
+    // Reserve the pair's numbers in flash before they go on the air. If the
+    // flash fails the command still goes (an Un-arm must); a reboot may then
+    // reuse a number, and the rocket refuses that Arm: the safe direction.
+    if (static_cast<int16_t>(static_cast<uint16_t>(seq_saved_ - tx_seq_)) < 2) {
+        const uint16_t next = static_cast<uint16_t>(tx_seq_ + kSeqBlock);
+        if (host_.save_seq(next)) {
+            seq_saved_ = next;
+        } else {
+            seq_save_errors_++;
+        }
+    }
     for (int i = 0; i < 2; ++i) {
         uint8_t buf[radio_link::kFrameMaxLen];
         size_t n = 0;
@@ -275,6 +294,86 @@ void Core::ground_command(uint8_t type, uint8_t seq) {
         n_.sends_ok++;
     }
     ack(type, seq, kOk, 0);
+}
+
+// SCAN: each channel in turn, the radio restarted there (configure(): from
+// reset, the same path as a config change) and listened to for the dwell,
+// its live RSSI read as fast as the SPI allows. A quiet channel has a low
+// max; a busy one a high max (others' packets come and go) or packets.
+void Core::scan(uint8_t seq, const uint8_t* p, size_t len) {
+    if (len != 11) {
+        ack(kScan, seq, kBadFrame, 0);
+        return;
+    }
+    const uint32_t first = get_u32(p), step = get_u32(p + 4);
+    const uint8_t count = p[8];
+    const uint16_t dwell = static_cast<uint16_t>(p[9] | p[10] << 8);
+    const uint64_t last = first + static_cast<uint64_t>(step) * (count - 1);
+    if (count == 0 || count > kScanMaxChannels) {
+        ack(kScan, seq, kBadValue, 0);
+        return;
+    }
+    if (dwell < kScanMinDwellMs || dwell > kScanMaxDwellMs) {
+        ack(kScan, seq, kBadValue, 1);
+        return;
+    }
+    if (first < kScanLowHz || last > kScanHighHz) {
+        ack(kScan, seq, kBadValue, 2);
+        return;
+    }
+    radio_link::LoraConfig cfg = lora_from(active_);
+    uint16_t failed = 0;
+    for (uint8_t i = 0; i < count; ++i) {
+        host_.pause();
+        cfg.freq_hz = static_cast<uint32_t>(first + step * i);
+        uint8_t r[16];
+        put_u32(r, cfg.freq_hz);
+        int32_t sum = 0;
+        int16_t lo = 0, hi = 0;
+        uint16_t samples = 0, packets = 0;
+        if (radio_.configure(cfg) == radio_link::SetupStep::Ok) {
+            const uint32_t t0 = host_.now_ms();
+            Radio::Heard h{};
+            while (static_cast<uint32_t>(host_.now_ms() - t0) < dwell &&
+                   samples < 0xFFFF) {
+                if (!radio_.listen(h)) {
+                    break;
+                }
+                lo = samples == 0 || h.rssi_x2 < lo ? h.rssi_x2 : lo;
+                hi = samples == 0 || h.rssi_x2 > hi ? h.rssi_x2 : hi;
+                sum += h.rssi_x2;
+                samples++;
+            }
+            packets = h.packets;
+        }
+        if (samples == 0) {
+            failed++;
+        }
+        const int16_t mean =
+            samples ? static_cast<int16_t>(sum / static_cast<int32_t>(samples))
+                    : 0;
+        const int16_t v[3] = {lo, mean, hi};
+        for (int k = 0; k < 3; ++k) {
+            r[4 + 2 * k] = static_cast<uint8_t>(v[k]);
+            r[5 + 2 * k] =
+                static_cast<uint8_t>(static_cast<uint16_t>(v[k]) >> 8);
+        }
+        r[10] = static_cast<uint8_t>(samples);
+        r[11] = static_cast<uint8_t>(samples >> 8);
+        r[12] = static_cast<uint8_t>(packets);
+        r[13] = static_cast<uint8_t>(packets >> 8);
+        send(kScanPoint, seq, r, 14);
+    }
+    // Back on the config's own channel, as begin() and apply() leave it.
+    n_.radio_setups++;
+    setup_ = radio_.configure(lora_from(active_));
+    if (setup_ != radio_link::SetupStep::Ok) {
+        ack(kScan, seq, kRadioError, 0x200 + static_cast<uint8_t>(setup_));
+    } else if (failed) {
+        ack(kScan, seq, kRadioError, failed);
+    } else {
+        ack(kScan, seq, kOk, count);
+    }
 }
 
 void Core::handle(const uint8_t* f, size_t len) {
@@ -310,6 +409,9 @@ void Core::handle(const uint8_t* f, size_t len) {
         case kRadioArm:
         case kRadioUnarm:
             ground_command(type, seq);
+            break;
+        case kScan:
+            scan(seq, p, len);
             break;
         case kStationSet:
             if (len != 1) {

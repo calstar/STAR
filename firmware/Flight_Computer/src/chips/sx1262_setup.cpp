@@ -159,7 +159,7 @@ bool Sx1262Setup::send_duty_cycle() {
 
 bool Sx1262Setup::back_to_rx() {
     control_.set_rx_switch(true);
-    if (!set_packet_params(0xFF, cfg_.preamble))
+    if (!set_packet_params(0xFF, rx_preamble_ ? rx_preamble_ : cfg_.preamble))
         return false;
     if (rx_mode_ == RxMode::DutyCycle) {
         return send_duty_cycle();
@@ -263,9 +263,13 @@ SetupStep Sx1262Setup::configure() {
     if (!set_packet_params(0xFF, cfg_.preamble)) {
         return SetupStep::PacketParams;
     }
+    // Preamble/header seen are flagged in the register only (listen-before-
+    // talk reads them), never on DIO1: a sniff would restart on them.
+    constexpr uint16_t kFlagged =
+        kIrqMask | kIrqPreambleDetected | kIrqHeaderValid;
     const uint8_t irq[9] = {kOpSetDioIrqParams,
-                            static_cast<uint8_t>(kIrqMask >> 8),
-                            static_cast<uint8_t>(kIrqMask),
+                            static_cast<uint8_t>(kFlagged >> 8),
+                            static_cast<uint8_t>(kFlagged),
                             static_cast<uint8_t>(kIrqMask >> 8),
                             static_cast<uint8_t>(kIrqMask),
                             0,

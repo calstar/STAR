@@ -69,6 +69,11 @@ uint8_t fc_config_check(const fc_config_t* c);
 /* LoRa time on air of a `payload`-byte packet at c's modulation, us. */
 uint32_t fc_config_time_on_air_us(const fc_config_t* c, uint8_t payload);
 
+/* After the rocket hears the first frame of the ground's Un-arm pair, how
+ * long the second may still be on the air (wake preamble + frame + 250 ms
+ * margin): Idle holds its first heartbeat that long (idle_enter_quiet). */
+uint32_t fc_config_unarm_quiet_ms(const fc_config_t* c);
+
 void fc_config_pack(const fc_config_t* c, uint8_t out[FC_CONFIG_SIZE]);
 /* Same settings. Never memcmp the struct: its padding bytes are garbage. */
 bool fc_config_equal(const fc_config_t* a, const fc_config_t* b);

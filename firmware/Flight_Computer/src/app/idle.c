@@ -68,11 +68,15 @@ bool idle_init(idle_t* idle, const idle_config_t* config,
 }
 
 bool idle_enter(idle_t* idle, uint32_t now_ms) {
+    return idle_enter_quiet(idle, now_ms, 0U);
+}
+
+bool idle_enter_quiet(idle_t* idle, uint32_t now_ms, uint32_t quiet_ms) {
     if (idle == NULL || !idle->initialized) {
         return false;
     }
-    /* First wake after entry sends a heartbeat immediately. */
-    idle->next_heartbeat_ms = now_ms;
+    /* The first wake at or after now + quiet_ms sends a heartbeat. */
+    idle->next_heartbeat_ms = now_ms + quiet_ms;
     idle->entered = true;
     return true;
 }

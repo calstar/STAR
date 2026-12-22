@@ -45,6 +45,21 @@ struct FakeRadio : Radio {
     uint16_t device_errors() override {
         return 0;
     }
+    // SCAN: each read takes 1 ms of *clock*; loud_hz is a busy channel.
+    uint32_t* clock = nullptr;
+    uint32_t loud_hz = 0;
+    int listens = 0;
+    bool listen(Heard& out) override {
+        listens++;
+        if (clock) {
+            ++*clock;
+        }
+        const bool loud = configs.back().freq_hz == loud_hz;
+        // The busy one: quiet floor with a packet every 4th read.
+        out.rssi_x2 = loud && listens % 4 == 0 ? -120 : -230;
+        out.packets = loud ? 2 : 0;
+        return true;
+    }
 };
 
 struct FakeHost : Host {
@@ -66,6 +81,13 @@ struct FakeHost : Host {
     bool save_antenna(Antenna a) override {
         antenna = a;
         return ++antenna_saves > 0;
+    }
+    uint16_t seq_saved = 0;
+    int seq_saves = 0;
+    bool save_seq(uint16_t next) override {
+        seq_saved = next;
+        seq_saves++;
+        return true;
     }
     uint8_t front_end() override {
         return kFemKct8103l;
@@ -147,7 +169,7 @@ static void test_starts_on_defaults_as_a_receiver_at_arm_power() {
     core.begin(nullptr, Antenna::Monopole);
     CHECK(r.configs.size() == 1);
     const LoraConfig& l = r.configs[0];
-    CHECK(l.freq_hz == 915000000u && l.sf == 7 && l.bw == 0x06 && l.cr == 1);
+    CHECK(l.freq_hz == 915000000u && l.sf == 9 && l.bw == 0x06 && l.cr == 1);
     CHECK(l.preamble == 8 && l.sync_word == 0x1424);
     CHECK(l.power_dbm == kArmPowerDbm && kArmPowerDbm == -9);
     CHECK(core.active().role == FC_ROLE_RECEIVER);
@@ -158,7 +180,7 @@ static void test_starts_on_defaults_as_a_receiver_at_arm_power() {
     FakeRadio r2;
     Core core2(r2, h);
     core2.begin(&rocket, Antenna::Monopole);
-    CHECK(r2.configs[0].sf == 7);
+    CHECK(r2.configs[0].sf == 9);
 }
 
 static void test_hello_names_the_station() {
@@ -300,8 +322,8 @@ static void test_arms_with_the_wake_preamble() {
     CHECK(radio_link::get_u32(a.payload) == radio_link::kArmKey);
     CHECK(radio_link::get_u32(a.payload + 4) == ~radio_link::kArmKey);
     CHECK(a.payload[8] == radio_link::kTargetId);
-    // ~1065 ms at SF7/500 kHz: 4160 symbols of 0.256 ms.
-    CHECK(r.sent[0].preamble == 4160 && r.sent[1].preamble == 4160);
+    // ~1065 ms at SF9/500 kHz (the default): 1040 symbols of 1.024 ms.
+    CHECK(r.sent[0].preamble == 1040 && r.sent[1].preamble == 1040);
 
     request(yagi, kRadioUnarm, 11);
     expect_ack(drain(h), kRadioUnarm, 11, kOk, 0);
@@ -342,9 +364,9 @@ static void test_value_table_once_a_second() {
     core.begin(nullptr, Antenna::Yagi);
     core.tick();
     auto f = drain(h);
-    CHECK(f.size() == 18);
+    CHECK(f.size() == 20);
     // Row 1, "state": IDLE, so the app lets the config be edited.
-    CHECK(f[1].type == kValue && f[1].p[0] == 1 && f[1].p[1] == 18 &&
+    CHECK(f[1].type == kValue && f[1].p[0] == 1 && f[1].p[1] == 20 &&
           f[1].p[3] == 1);
     CHECK(strcmp((const char*)f[1].p.data() + 7, "state") == 0);
     CHECK(strcmp((const char*)f[3].p.data() + 7, "antenna") == 0 &&
@@ -359,7 +381,7 @@ static void test_value_table_once_a_second() {
     CHECK(drain(h).empty());
     h.now += 1;
     core.tick();
-    CHECK(drain(h).size() == 18);
+    CHECK(drain(h).size() == 20);
 }
 
 static void test_flight_computer_only_requests_are_refused() {
@@ -385,7 +407,131 @@ static void test_flight_computer_only_requests_are_refused() {
     CHECK(f.size() == 1 && f[0].type == kInfo && f[0].seq == 3);
 }
 
+static uint16_t frame_seq(const Sent& s) {
+    radio_link::Frame f;
+    CHECK(radio_link::decode_frame(s.bytes.data(), s.bytes.size(), f) ==
+          radio_link::FrameStatus::Ok);
+    return f.seq;
+}
+
+// The rocket's arm gate refuses an Arm whose sequence number is not newer
+// than the last it heard, and remembers that until it reboots. A station
+// that restarted its count at 0 on every boot could not arm a rocket that
+// had heard it before (bench 2026-12-05). The station saves a block of
+// numbers ahead in flash and starts a boot at the end of the saved block.
+static void test_a_reboot_never_reuses_a_sequence_number() {
+    FakeRadio r;
+    FakeHost h;
+    uint16_t last = 0;
+    bool any = false;
+    for (int boot = 0; boot < 3; ++boot) {
+        Core c(r, h);
+        c.begin(nullptr, Antenna::Monopole, h.seq_saved);
+        for (int i = 0; i < 40; ++i) {
+            request(c, i % 2 ? kRadioUnarm : kRadioArm, (uint8_t)(i + 1));
+            (void)drain(h);
+            for (const Sent& s : r.sent) {
+                const uint16_t q = frame_seq(s);
+                CHECK(!any || (int16_t)(uint16_t)(q - last) > 0);
+                // Saved before it went on the air.
+                CHECK((int16_t)(uint16_t)(h.seq_saved - q) > 0);
+                last = q;
+                any = true;
+            }
+            r.sent.clear();
+        }
+    }
+    // 240 frames: a flash write per block, not per frame.
+    CHECK(h.seq_saves >= 3 && h.seq_saves <= 3 + 240 / 32);
+}
+
+static int16_t i16_at(const std::vector<uint8_t>& p, size_t i) {
+    return static_cast<int16_t>(p[i] | p[i + 1] << 8);
+}
+
+static std::vector<uint8_t> scan_args(uint32_t first, uint32_t step, uint8_t n,
+                                      uint16_t dwell) {
+    std::vector<uint8_t> a(11);
+    for (int i = 0; i < 4; ++i) {
+        a[i] = static_cast<uint8_t>(first >> (8 * i));
+        a[4 + i] = static_cast<uint8_t>(step >> (8 * i));
+    }
+    a[8] = n;
+    a[9] = static_cast<uint8_t>(dwell);
+    a[10] = static_cast<uint8_t>(dwell >> 8);
+    return a;
+}
+
+static void test_scan_reports_each_channel_and_returns_to_its_own() {
+    FakeRadio r;
+    FakeHost h;
+    r.clock = &h.now;
+    r.loud_hz = 915000000;
+    Core core(r, h);
+    core.begin(nullptr, Antenna::Monopole);
+    drain(h);
+    const auto a = scan_args(914500000, 500000, 3, 20);
+    request(core, kScan, 9, a.data(), 11);
+    const auto f = drain(h);
+    std::vector<Out> pts;
+    for (const Out& o : f) {
+        if (o.type == kScanPoint) {
+            pts.push_back(o);
+        }
+    }
+    CHECK(pts.size() == 3);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(pts[i].seq == 9 && pts[i].p.size() == 14);
+        CHECK(radio_link::get_u32(pts[i].p.data()) == 914500000u + 500000u * i);
+        const uint16_t samples = pts[i].p[10] | pts[i].p[11] << 8;
+        CHECK(samples == 20); /* the dwell, one read per fake ms */
+    }
+    // The busy channel stands out by its max and its packets, not its floor.
+    CHECK(i16_at(pts[0].p, 8) == -230 && i16_at(pts[2].p, 8) == -230);
+    CHECK(i16_at(pts[1].p, 4) == -230 && i16_at(pts[1].p, 8) == -120);
+    CHECK(i16_at(pts[1].p, 6) > -230 && i16_at(pts[1].p, 6) < -120);
+    CHECK((pts[1].p[12] | pts[1].p[13] << 8) == 2 && pts[0].p[12] == 0);
+    expect_ack(f, kScan, 9, kOk, 3);
+    // Each channel a fresh configure, then the config's own channel again.
+    CHECK(r.configs.size() == 1 + 3 + 1);
+    CHECK(r.configs[1].freq_hz == 914500000u && r.configs[3].sf == 9);
+    CHECK(r.configs.back().freq_hz == 915000000u);
+    CHECK(core.setup_step() == SetupStep::Ok);
+}
+
+static void test_scan_refuses_what_it_cannot_do() {
+    FakeRadio r;
+    FakeHost h;
+    r.clock = &h.now;
+    Core core(r, h);
+    core.begin(nullptr, Antenna::Monopole);
+    drain(h);
+    auto a = scan_args(915000000, 500000, 0, 20);
+    request(core, kScan, 1, a.data(), 11);
+    expect_ack(drain(h), kScan, 1, kBadValue, 0);
+    a = scan_args(915000000, 500000, 65, 20);
+    request(core, kScan, 2, a.data(), 11);
+    expect_ack(drain(h), kScan, 2, kBadValue, 0);
+    a = scan_args(915000000, 500000, 2, 5);
+    request(core, kScan, 3, a.data(), 11);
+    expect_ack(drain(h), kScan, 3, kBadValue, 1);
+    a = scan_args(901000000, 500000, 2, 20); /* below the band */
+    request(core, kScan, 4, a.data(), 11);
+    expect_ack(drain(h), kScan, 4, kBadValue, 2);
+    a = scan_args(927500000, 500000, 2, 20); /* 928.0 is the edge: ok */
+    request(core, kScan, 5, a.data(), 11);
+    expect_ack(drain(h), kScan, 5, kOk, 2);
+    a = scan_args(927500000, 500000, 3, 20); /* 928.5: past it */
+    request(core, kScan, 6, a.data(), 11);
+    expect_ack(drain(h), kScan, 6, kBadValue, 2);
+    request(core, kScan, 7, a.data(), 10);
+    expect_ack(drain(h), kScan, 7, kBadFrame, 0);
+    CHECK(r.configs.size() == 1 + 2 + 1); /* only the good one ran */
+}
+
 int main() {
+    test_scan_reports_each_channel_and_returns_to_its_own();
+    test_scan_refuses_what_it_cannot_do();
     test_starts_on_defaults_as_a_receiver_at_arm_power();
     test_hello_names_the_station();
     test_heard_frames_go_to_usb_as_radio_rx();
@@ -394,6 +540,7 @@ int main() {
     test_station_set_is_saved_and_named();
     test_value_table_once_a_second();
     test_flight_computer_only_requests_are_refused();
+    test_a_reboot_never_reuses_a_sequence_number();
     printf("test_core: ok\n");
     return 0;
 }

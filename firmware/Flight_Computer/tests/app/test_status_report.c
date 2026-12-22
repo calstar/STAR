@@ -99,9 +99,45 @@ static void test_telemetry_round_trip_and_layout(void) {
     CHECK(telemetry_unpack(b, sizeof b, &back) && back.hmsl_mm == -2500);
 }
 
+/* Telemetry is sent every hb_flight_ms from the start of one frame to the
+ * next, however long the blocking send takes (bench: ~38 ms, which a plain
+ * osDelay(period) added to every period: 138 ms, 7.2 Hz instead of 10). */
+static void test_telemetry_keeps_its_period_through_a_slow_send(void) {
+    uint32_t now = 5000, next = now, starts[6];
+    for (int i = 0; i < 6; ++i) {
+        now += telemetry_wait_ms(now, &next, 100);
+        starts[i] = now;
+        now += 38; /* the send blocks until TxDone */
+    }
+    for (int i = 1; i < 6; ++i) {
+        CHECK(starts[i] - starts[i - 1] == 100);
+    }
+    CHECK(starts[0] == 5100);
+}
+
+static void test_telemetry_late_send_restarts_without_a_burst(void) {
+    uint32_t now = 0, next = 0;
+    now += telemetry_wait_ms(now, &next, 100); /* frame at 100 */
+    now += 250;                                /* a send overran: now 350 */
+    CHECK(telemetry_wait_ms(now, &next, 100) == 0); /* send again at once */
+    CHECK(next == 350);
+    now += 38; /* 388: then back on a 100 ms grid from 350 */
+    CHECK(telemetry_wait_ms(now, &next, 100) == 62);
+    /* A shorter period (new settings) never waits longer than it. */
+    next = 10000;
+    CHECK(telemetry_wait_ms(500, &next, 50) == 50 && next == 550);
+    /* The tick counter wraps (49.7 days): still 100 ms apart. */
+    now = 0xFFFFFFC0U;
+    next = now;
+    now += telemetry_wait_ms(now, &next, 100);
+    CHECK(now == 0x24U);
+}
+
 int main(void) {
     test_status_round_trip_and_layout();
     test_telemetry_round_trip_and_layout();
+    test_telemetry_keeps_its_period_through_a_slow_send();
+    test_telemetry_late_send_restarts_without_a_burst();
     printf("test_status_report: ok\n");
     return 0;
 }

@@ -28,6 +28,13 @@ emmc_writer_t* nand_stm32_writer(void);
 /* The writer: loops emmc_log_service() on the NAND log. Low priority. */
 void nand_stm32_writer_task(void* argument);
 
+/* DIAGNOSTIC: 0 the last start-up, 1 the last failed read/write
+ * (step << 24 | r1 << 16 | SPI4 kernel clock / 100 kHz; start steps 1 lock,
+ * 2 CMD0, 3 CMD8, 4 ACMD41, 5 CMD58, 6 CMD16, 7 CSD, 0 OK; 0x10 read,
+ * 0x11 read timeout, 0x20 write, 0x21 write timeout), 2 start-ups,
+ * 3 CSD reads retried. */
+uint32_t nand_stm32_diag(int which);
+
 #ifdef __cplusplus
 }
 #endif

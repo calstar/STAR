@@ -607,18 +607,29 @@ mod tests {
     #[test]
     fn telemetry_rate_is_checked_against_its_own_frame() {
         let mut t = ConfigState::default();
-        // Defaults: SF7/500 kHz, 100 ms: a 51 B frame is 25.7 ms, 26 % busy.
+        // Defaults: SF9/500 kHz, 200 ms: a 51 B frame is 82.2 ms (test_fc_config.c
+        // by hand: 82.176 ms), 41 % busy. Allowed; the note says Un-arm may need tries.
+        let (issues, notes) = t.checks();
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(notes.len() == 1 && notes[0].contains("41 %"), "{notes:?}");
+        let lines = t.link_lines();
+        let line = |k: &str| lines.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap();
+        assert_eq!(line("Telemetry on air (51 B)"), "82.2 ms");
+        assert_eq!(line("Telemetry rate"), "5 Hz");
+        assert_eq!(line("Radio busy, armed"), "41 %");
+        assert_eq!(line("Listening for Un-arm"), "118 ms of every 200 ms");
+        assert!(line("Battery, telemetry (estimate)").starts_with("+25 mA"));
+        // The old SF7/500 kHz at 10 Hz: 25.7 ms, 26 % busy, no notes.
+        t.set_editor(cfg::defaults().with("radio_sf", 7).with("hb_flight_ms", 100));
         assert!(t.checks().0.is_empty() && t.checks().1.is_empty());
         let lines = t.link_lines();
         let line = |k: &str| lines.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap();
         assert_eq!(line("Telemetry on air (51 B)"), "25.7 ms");
-        assert_eq!(line("Telemetry rate"), "10 Hz");
-        assert_eq!(line("Radio busy, armed"), "26 %");
         assert_eq!(line("Listening for Un-arm"), "74 ms of every 100 ms");
         assert!(line("Battery, telemetry (estimate)").starts_with("+16 mA"));
-        // The old settings at 10 Hz: 329 ms a frame in 100 ms. Blocked, and named
+        // SF9/125 kHz at 10 Hz: 329 ms a frame in 100 ms. Blocked, and named
         // as the interval, as the firmware does (BAD_VALUE detail 10).
-        t.set_editor(cfg::defaults().with("radio_sf", 9).with("radio_bw_hz", 125_000));
+        t.set_editor(cfg::defaults().with("radio_sf", 9).with("radio_bw_hz", 125_000).with("hb_flight_ms", 100));
         let (issues, _) = t.checks();
         assert!(issues.iter().any(|i| i.starts_with("Telemetry interval") && i.contains("329 ms")), "{issues:?}");
         // 80 % passes, past it does not (fc_config.c, test_fc_config.c).
@@ -627,7 +638,7 @@ mod tests {
         t.set_editor(cfg::defaults().with("radio_sf", 9).with("radio_bw_hz", 125_000).with("hb_flight_ms", 410));
         assert!(!t.checks().0.is_empty());
         // 20 Hz at SF7/500: 51 % busy, allowed with a note.
-        t.set_editor(cfg::defaults().with("hb_flight_ms", 50));
+        t.set_editor(cfg::defaults().with("radio_sf", 7).with("hb_flight_ms", 50));
         let (issues, notes) = t.checks();
         assert!(issues.is_empty() && notes.iter().any(|n| n.contains("51 %")), "{issues:?} {notes:?}");
     }

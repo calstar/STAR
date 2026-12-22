@@ -74,6 +74,31 @@ static void test_packet_flag_is_cleared_after_reading(void) {
     TEST_ASSERT_EQUAL(RadioStatus::NoData, radio.receive(buf, sizeof buf, len));
 }
 
+static void test_arriving_sees_a_packet_in_flight_only(void) {
+    Sx1262 radio(chip);
+    bool yes = true;
+    TEST_ASSERT_TRUE(radio.arriving(yes));
+    TEST_ASSERT_FALSE(yes);  // nothing
+    chip.set_irq(kIrqPreambleDetected);
+    TEST_ASSERT_TRUE(radio.arriving(yes));
+    TEST_ASSERT_TRUE(yes);  // a preamble: hold the send
+    chip.set_irq(kIrqPreambleDetected | kIrqHeaderValid);
+    TEST_ASSERT_TRUE(radio.arriving(yes));
+    TEST_ASSERT_TRUE(yes);
+    TEST_ASSERT_TRUE(radio.forget_arrival());
+    TEST_ASSERT_EQUAL_HEX16(0, chip.irq());
+    // Already here (RxDone): sending no longer cuts anything off.
+    chip.packet_arrives(kFrame, sizeof kFrame, 0);
+    chip.set_irq(chip.irq() | kIrqPreambleDetected | kIrqHeaderValid);
+    TEST_ASSERT_TRUE(radio.arriving(yes));
+    TEST_ASSERT_FALSE(yes);
+    // Taking the packet clears its arrival flags too.
+    uint8_t buf[16];
+    uint8_t len = 0;
+    TEST_ASSERT_EQUAL(RadioStatus::Ok, radio.receive(buf, sizeof buf, len));
+    TEST_ASSERT_EQUAL_HEX16(0, chip.irq());
+}
+
 static void test_biggest_packet_255_bytes_is_read_whole(void) {
     Sx1262 radio(chip);
     uint8_t big[255];
@@ -295,6 +320,7 @@ int main(void) {
     RUN_TEST(test_the_four_exchanges_happen_in_order);
     RUN_TEST(test_start_position_in_the_chip_buffer_is_used);
     RUN_TEST(test_packet_flag_is_cleared_after_reading);
+    RUN_TEST(test_arriving_sees_a_packet_in_flight_only);
     RUN_TEST(test_biggest_packet_255_bytes_is_read_whole);
     RUN_TEST(test_packet_bigger_than_the_box_is_dropped);
     RUN_TEST(test_radio_crc_error_drops_the_packet);

@@ -146,11 +146,11 @@ static FIELDS: [Field; N] = [
         .limits(902_000_000, 928_000_000)
         .source("Semtech SX1261/2 datasheet Rev 2.2 (150-960 MHz chip range); limits are the US amateur 33 cm band, 47 CFR 97.301")
         .help("Carrier frequency, anywhere in the 33 cm ham band. The ground station must match."),
-    Field::new(2, "radio_sf", "Radio", "Spreading factor", Ty::U8, 7, "")
+    Field::new(2, "radio_sf", "Radio", "Spreading factor", Ty::U8, 9, "")
         .choices(&[7, 8, 9, 10, 11, 12])
         .labels(&[(7, "SF7"), (8, "SF8"), (9, "SF9"), (10, "SF10"), (11, "SF11"), (12, "SF12")])
         .source("Semtech SX1261/2 datasheet Rev 2.2 §6.1.1.1 (chip: SF5-SF12); SF7-12 is what the firmware's time on air covers (firmware src/app/fc_config.c)")
-        .help("Each step up: +2.5 dB of range, twice the time on air. SF7 at 500 kHz leaves ~25-35 dB to spare at 15,000 ft."),
+        .help("Each step up: +2.5 dB of range, twice the time on air. Default SF9: in the 2026-12-05 field test SF7 reached its SNR floor at 400 ft at bad orientations and with the antenna on the ground; SF9 gives 5 dB more."),
     Field::new(3, "radio_bw_hz", "Radio", "Bandwidth", Ty::U32, 500_000, "Hz")
         .choices(&[125_000, 250_000, 500_000])
         .labels(&[(125_000, "125 kHz"), (250_000, "250 kHz"), (500_000, "500 kHz")])
@@ -182,10 +182,10 @@ static FIELDS: [Field; N] = [
         .limits(1000, 60_000)
         .source("#137: roughly every ten seconds in idle; at least 1 s (Idle sleeps in whole seconds, firmware src/app/fc_config.c)")
         .help("How often the board radios its status while idle on the pad."),
-    Field::new(10, "hb_flight_ms", "Radio", "Telemetry interval (armed / in flight)", Ty::U16, 100, "ms")
+    Field::new(10, "hb_flight_ms", "Radio", "Telemetry interval (armed / in flight)", Ty::U16, 200, "ms")
         .limits(50, 60_000)
         .source("firmware src/app/fc_config.c: >= 50 ms, and the 51-byte telemetry frame on air for at most 80 % of it, so an armed rocket still hears an Un-arm")
-        .help("How often the armed board radios its latest sensor readings: 100 ms is 10 Hz. The time on air, how busy the radio is and the battery it costs show below."),
+        .help("How often the armed board radios its latest sensor readings: 200 ms is 5 Hz (an SF9 frame is 82 ms on air, so the radio is busy 41 % of the time and listens for Un-arm the rest). The time on air, how busy the radio is and the battery it costs show below."),
     // ---- GNSS (MAX-M10S)
     Field::new(11, "gnss_rate_ms", "GNSS", "Navigation rate", Ty::U16, 100, "ms")
         .choices(&[100, 125, 200, 250, 500, 1000])
@@ -213,8 +213,8 @@ static FIELDS: [Field; N] = [
     // ---- IMU (ISM330DHCX)
     Field::new(14, "imu_odr_hz", "IMU", "Output data rate", Ty::U16, 6667, "Hz")
         .choices(&[26, 52, 104, 208, 416, 833, 1666, 3332, 6667])
-        .source("ST ISM330DHCX datasheet DS13012 Rev 7 p.49 Table 43 (ODR_XL) / p.50 Table 46 (ODR_G); 6667 Hz is the chip's top rate, read from its FIFO in ~1 ms batches with every sample stamped at its own data-ready edge (firmware src/app/sensors_core.c, src/app/fc_config.c)")
-        .help("IMU sample rate, for both accel and gyro. The noise per √Hz is the same at every rate; a higher rate sees faster motion and fills the log faster (~160 kB/s at 6667 Hz)."),
+        .source("ST ISM330DHCX datasheet DS13012 Rev 7 p.49 Table 43 (ODR_XL) / p.50 Table 46 (ODR_G); above 833 Hz read from its FIFO with every sample stamped at its own data-ready edge (firmware src/app/sensors_core.c). Default 6667 Hz, the top rate: with FIFO bursts and the I-cache on, the sensors task takes 39 % of the 64 MHz CPU with nothing dropped (bench 2026-12-05, src/app/fc_config.c)")
+        .help("IMU sample rate, for both accel and gyro. The noise per √Hz is the same at every rate; a higher rate sees faster motion and fills the log faster (~40 kB/s at 1666 Hz, ~160 kB/s at 6667 Hz). The NAND backup keeps about 1 kHz of IMU samples whatever this is; the eMMC keeps every one."),
     Field::new(15, "imu_accel_fs_g", "IMU", "Accel range", Ty::U8, 16, "g")
         .choices(&[2, 4, 8, 16])
         .labels(&[(2, "±2 g"), (4, "±4 g"), (8, "±8 g"), (16, "±16 g")])
@@ -544,6 +544,8 @@ mod tests {
         // app/sensors_core.h: high-g 400 Hz; app/gnss_core.h: 100 ms, airborne 4g.
         let d = defaults();
         assert_eq!((d["imu_odr_hz"], d["imu_accel_fs_g"], d["imu_gyro_fs_dps"]), (6667, 16, 4000));
+        // SF9 at 500 kHz, telemetry every 200 ms (field test 2026-12-05).
+        assert_eq!((d["radio_sf"], d["radio_bw_hz"], d["hb_flight_ms"]), (9, 500_000, 200));
         assert_eq!(d["highg_odr_hz"], 400);
         assert_eq!((d["gnss_rate_ms"], d["gnss_dyn_model"]), (100, 8));
         // radio/sx1262_setup.h kDefaultLora and bringup_task.c, as fc_config_defaults().

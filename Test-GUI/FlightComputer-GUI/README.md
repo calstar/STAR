@@ -78,12 +78,13 @@ Rocket tab's **Ground stations** card, pick the other's port and press *Connect*
 - **Either one alone works**, Arm included: one station, on either antenna, receives,
   tracks and arms by itself.
 - **With both, the yagi arms.** Arm and Un-arm go out on the station set as the yagi.
+  With both set the same (two monopoles, as flown), the first-connected station arms.
 - **Which is which** is each board's own setting, kept in its flash: nothing on the board
   can tell what is screwed into its antenna port. A new board says monopole. *Set yagi* /
   *Set monopole* changes it (STATION_SET), as holding the board's PRG button for 3 s does
   (the LED then blinks once for monopole, twice for yagi). The app learns it from the
-  board's INFO (`heltec yagi`) and its `antenna` row. If both boards say the same, Arm is
-  greyed out and says which to change: the app does not guess.
+  board's INFO (`heltec yagi`) and its `antenna` row. If both boards say the same, the
+  first-connected station arms, and the card tags it *arms*.
 - **Same radio settings.** The card lists any radio field (frequency, SF, bandwidth, CR,
   sync word) that differs between the stations. One button gives the second station the
   first one's settings and saves them. The Config tab edits the first station.

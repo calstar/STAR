@@ -142,3 +142,18 @@ bool telemetry_unpack(const uint8_t* p, size_t len, telemetry_t* t) {
     t->num_sv = (uint8_t)get(&p, 1);
     return true;
 }
+
+uint32_t telemetry_wait_ms(uint32_t now_ms, uint32_t* next_ms,
+                           uint32_t period_ms) {
+    *next_ms += period_ms;
+    int32_t ahead = (int32_t)(*next_ms - now_ms);
+    if (ahead <= 0) {
+        *next_ms = now_ms; /* behind: send now, and the grid starts here */
+        return 0;
+    }
+    if ((uint32_t)ahead > period_ms) {
+        *next_ms = now_ms + period_ms; /* the period was just shortened */
+        return period_ms;
+    }
+    return (uint32_t)ahead;
+}

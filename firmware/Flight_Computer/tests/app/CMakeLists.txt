@@ -22,6 +22,7 @@ add_library(star_app STATIC
     ${ROOT}/src/app/fc_config.c
     ${ROOT}/src/app/status_report.c
     ${ROOT}/src/app/emmc_log.c
+    ${ROOT}/src/app/backup_thin.c
     ${ROOT}/src/chips/ubx.c
     ${ROOT}/src/chips/gnss_frame.c
     ${FAKES}/fake_gnss.c
@@ -33,7 +34,7 @@ add_library(star_app STATIC
 target_link_libraries(star_app PUBLIC m)
 target_include_directories(star_app PUBLIC ${ROOT}/src/app ${ROOT}/src/chips ${ROOT}/src/radio ${FAKES})
 
-set(TESTS test_sensors_core test_flight_detect test_gnss_core test_boot_report test_sleep_math test_mode_core test_fc_config test_status_report test_led_show)
+set(TESTS test_sensors_core test_flight_detect test_gnss_core test_boot_report test_sleep_math test_mode_core test_fc_config test_status_report test_led_show test_backup_thin)
 foreach(t ${TESTS})
     add_executable(${t} ${t}.c)
     target_link_libraries(${t} PRIVATE star_app)

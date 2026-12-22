@@ -140,6 +140,8 @@ void restart(const LoraConfig* cfg) {
 void try_setup() {
     take();
     status.setup_attempts++;
+    // Listen for the ground's Arm/Un-arm preamble, not our own 8 symbols.
+    setup.set_rx_preamble(lora_wake_preamble(setup.config()));
     const SetupStep step = setup.configure();
     status.setup_step = static_cast<uint8_t>(step);
     status.device_errors = setup.device_errors();
@@ -244,6 +246,34 @@ void radio_task(void*) {
                 (void)setup.start_rx_duty_cycle(want_rx_ms, want_sleep_ms);
             }
         }
+        // DIAGNOSTIC: the chip's own counts while it listens continuously.
+        if (!want_sniff && !confirming) {
+            Sx1262::ChipStats cs;
+            if (receiver.chip_stats(cs)) {
+                status.chip_mode = cs.mode;
+                status.chip_irq = cs.irq;
+                status.chip_rx = cs.received;
+                status.chip_crc = cs.crc;
+                status.chip_header = cs.header;
+                static int16_t lo = 0, hi = -400;
+                static uint8_t n = 0;
+                if (cs.rssi_inst_x2 < lo || n == 0) {
+                    lo = cs.rssi_inst_x2;
+                }
+                if (cs.rssi_inst_x2 > hi || n == 0) {
+                    hi = cs.rssi_inst_x2;
+                }
+                if (++n == 32) {
+                    status.noise_min_x2 = lo;
+                    status.noise_max_x2 = hi;
+                    n = 0;
+                }
+                status.chip_reads++;
+                if (cs.mode != 5) {
+                    status.chip_not_rx++;
+                }
+            }
+        }
         status.frames_ok = link.frames_ok();
         status.frames_dropped = link.frames_dropped();
         status.radio_errors = link.radio_errors();
@@ -325,6 +355,36 @@ bool radio_task_start(void) {
     };
     thread = mutex ? osThreadNew(radio_task, nullptr, &attr) : nullptr;
     return thread != nullptr;
+}
+
+radio_send_result_t radio_task_send_frame_polite(uint8_t type,
+                                                 const uint8_t* payload,
+                                                 uint8_t len) {
+    static bool holding;
+    static uint32_t held_since;
+    if (!mutex) {
+        return RADIO_SEND_NO_RADIO;
+    }
+    take();
+    bool busy = false;
+    // Continuous RX only: reading the chip wakes it from a sniff's sleep.
+    if (configured && !want_sniff && !confirming && receiver.arriving(busy) &&
+        busy) {
+        const uint32_t now = board_now_ms();
+        if (!holding) {
+            holding = true;
+            held_since = now;
+        }
+        if ((uint32_t)(now - held_since) < RADIO_HOLD_MAX_MS) {
+            status.tx_held++;
+            give();
+            return RADIO_SEND_HELD;
+        }
+        (void)receiver.forget_arrival();  // never became a packet
+    }
+    holding = false;
+    give();
+    return radio_task_send_frame(type, payload, len);
 }
 
 radio_send_result_t radio_task_send_frame(uint8_t type, const uint8_t* payload,

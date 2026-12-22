@@ -18,7 +18,11 @@ fc_config_t fc_config_defaults(void) {
      * dev_h3lis100dl.c (0x37), dev_ms5611.h. hb_flight_ms had no constant. */
     fc_config_t c = {
         .radio_freq_hz = 915000000UL,
-        .radio_sf = 7,
+        /* SF9 at 500 kHz (field test 2026-12-05, 400 ft): SF7's SNR reached
+         * -7.75 dB, its -7.5 dB floor, at bad orientations and with the
+         * antenna on the ground; SF9 gives 5 dB more. 500 kHz, not narrower:
+         * US 915 MHz at full power without hopping. */
+        .radio_sf = 9,
         .radio_bw_hz = 500000UL,
         .radio_cr = 5,
         .radio_tx_dbm = 22,
@@ -26,11 +30,17 @@ fc_config_t fc_config_defaults(void) {
         .radio_sync_word = 0x1424,
         .hb_self_test_ms = 1000,
         .hb_idle_ms = 10000,
-        .hb_flight_ms = 100,
+        /* 5 Hz: an SF9 telemetry frame is 82 ms on air, so the radio is
+         * busy 41 % of the time and listens for Un-arm the rest. */
+        .hb_flight_ms = 200,
         .gnss_rate_ms = 100,
         .gnss_dyn_model = 8,
         .gnss_constellations = 0x1F,
-        .imu_odr_hz = 6667, /* the ISM330DHCX's top ODR, via its FIFO */
+        /* The chip's top rate. With the I-cache on, FIFO bursts every ~2 ms
+         * and the NAND backup thinned to ~1 kHz IMU, the sensors task takes
+         * 39 % of the 64 MHz CPU, with nothing dropped on either log
+         * (bench 2026-12-05; it starved the board before those changes). */
+        .imu_odr_hz = 6667,
         .imu_accel_fs_g = 16,
         .imu_gyro_fs_dps = 4000,
         .highg_odr_hz = 400,
@@ -83,6 +93,20 @@ uint32_t fc_config_time_on_air_us(const fc_config_t* c, uint8_t payload) {
     const uint32_t quarters =
         4U * c->radio_preamble + 17U + 32U + 4U * blocks * c->radio_cr;
     return quarters * tsym_us / 4U;
+}
+
+/* The Un-arm frame: header + CRC, no payload (src/radio/frame.h kUnArmLen,
+ * kFrameOverhead); its preamble is lora_wake_preamble's ~1065 ms. */
+#define UNARM_FRAME_BYTES 7U
+#define WAKE_PREAMBLE_US 1065000UL
+#define UNARM_QUIET_MARGIN_MS 250U
+
+uint32_t fc_config_unarm_quiet_ms(const fc_config_t* c) {
+    fc_config_t w = *c;
+    const uint32_t tsym_us = (1000000UL << c->radio_sf) / c->radio_bw_hz;
+    w.radio_preamble = (uint16_t)(WAKE_PREAMBLE_US / tsym_us);
+    return fc_config_time_on_air_us(&w, UNARM_FRAME_BYTES) / 1000U +
+           UNARM_QUIET_MARGIN_MS;
 }
 
 /* What the firmware can run, which is narrower than the chips in places:

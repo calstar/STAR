@@ -29,16 +29,27 @@ static int xfer(void* ctx, const uint8_t* tx, uint8_t* rx, uint16_t len) {
                                   (f->fifo_ovr_latched ? 0x08U : 0U));
         f->fifo_ovr_latched = false; /* "reset when this register is read" */
     }
-    if (f->fifo && read && addr == 0x78) { /* one word per frame */
+    if (read) {
+        f->reads_at[addr & 0x7FU]++;
+    }
+    if (f->fifo && read && addr == 0x78) {
+        /* FIFO_DATA_OUT_TAG..Z_H: the address rolls back to 78h after 7Eh,
+         * so a long frame reads word after word, popping each one as its
+         * tag byte goes out. An empty FIFO reads zeros. */
         uint8_t word[7] = {0};
-        if (f->fifo_n) {
-            memcpy(word, f->fifo_word[f->fifo_head], 7);
-            f->fifo_head = (f->fifo_head + 1U) % 438U;
-            f->fifo_n--;
-            f->fifo_popped++;
-        }
-        for (uint16_t i = 1; i < len && rx; ++i) {
-            rx[i] = i <= 7 ? word[i - 1] : 0;
+        for (uint16_t i = 1; i < len; ++i) {
+            if ((i - 1U) % 7U == 0U) {
+                memset(word, 0, sizeof(word));
+                if (f->fifo_n) {
+                    memcpy(word, f->fifo_word[f->fifo_head], 7);
+                    f->fifo_head = (f->fifo_head + 1U) % 438U;
+                    f->fifo_n--;
+                    f->fifo_popped++;
+                }
+            }
+            if (rx) {
+                rx[i] = word[(i - 1U) % 7U];
+            }
         }
         return DEV_OK;
     }

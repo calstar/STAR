@@ -19,8 +19,16 @@ static void telemetry_task(void* argument) {
     static sensors_core_t s; /* static: too big for the stack */
     static telemetry_t t;
     uint32_t seen[4] = {0};
+    /* Fixed rate: a frame every hb_flight_ms from the start of the last
+     * one. osDelay(period) alone added each send's blocking time (TxDone,
+     * ~38 ms at SF7/500 kHz) to the period: 7.2 Hz instead of 10. */
+    uint32_t next = osKernelGetTickCount();
     for (;;) {
-        osDelay(board_config_get().hb_flight_ms);
+        uint32_t wait = telemetry_wait_ms(osKernelGetTickCount(), &next,
+                                          board_config_get().hb_flight_ms);
+        if (wait) {
+            osDelay(wait);
+        }
         flight_state_t state = app_state();
         if (!armed(state)) {
             continue;
@@ -54,7 +62,7 @@ static void telemetry_task(void* argument) {
         t.num_sv = g->latest.num_sv;
         uint8_t p[TELEMETRY_LEN];
         telemetry_pack(&t, p);
-        (void)radio_task_send_frame(FRAME_TELEMETRY, p, sizeof p);
+        (void)radio_task_send_frame_polite(FRAME_TELEMETRY, p, sizeof p);
     }
 }
 

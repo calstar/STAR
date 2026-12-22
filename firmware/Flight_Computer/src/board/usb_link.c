@@ -1,5 +1,17 @@
 #include "usb_link.h"
 
+/* The commit and build time (scripts/fw_version.py writes it into the build
+ * directory). A build without that script says so. */
+#if defined(__has_include)
+#if __has_include("fw_version.h")
+#include "fw_version.h"
+#endif
+#endif
+#ifndef FW_GIT
+#define FW_GIT "unknown"
+#define FW_BUILD_UNIX 0UL
+#endif
+
 #include <stdbool.h>
 #include <string.h>
 
@@ -98,13 +110,15 @@ static uint32_t get_u32(const uint8_t* p) {
 }
 
 static void send_info(uint8_t seq) {
-    /* protocol 1, config version and size, uptime, UID, fw_git, build 0 */
+    /* protocol 1, config version and size, uptime, UID, fw_git, build */
     uint8_t p[40] = {1, FC_CONFIG_VERSION, FC_CONFIG_SIZE, 0};
     put_u32(p + 4, osKernelGetTickCount());
     put_u32(p + 8, HAL_GetUIDw0());
     put_u32(p + 12, HAL_GetUIDw1());
     put_u32(p + 16, HAL_GetUIDw2());
-    memcpy(p + 20, "usb-link", 8);
+    /* fw_git[16], NUL-padded, then build_unix (scripts/fw_version.py). */
+    strncpy((char*)p + 20, FW_GIT, 16);
+    put_u32(p + 36, (uint32_t)FW_BUILD_UNIX);
     (void)send(INFO, seq, p, sizeof p, false);
 }
 

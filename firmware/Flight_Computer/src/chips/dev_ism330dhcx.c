@@ -196,6 +196,34 @@ int ism330_fifo_word(const dev_bus_t* bus, ism330_fifo_word_t* out) {
     return DEV_OK;
 }
 
+int ism330_fifo_burst(const dev_bus_t* bus, ism330_fifo_word_t* out,
+                      uint16_t n) {
+    if (!bus || !out || n > ISM330_BURST_MAX) {
+        return DEV_ERR_PARAM;
+    }
+    if (n == 0U) {
+        return DEV_OK;
+    }
+    /* Static: 225 bytes each is a lot of a task stack; one caller (the
+     * sensors task) at a time. */
+    static uint8_t tx[1U + 7U * ISM330_BURST_MAX];
+    static uint8_t rx[1U + 7U * ISM330_BURST_MAX];
+    tx[0] = (uint8_t)(SPI_READ | REG_FIFO_DATA_OUT_TAG);
+    uint16_t len = (uint16_t)(1U + 7U * n);
+    if (bus->xfer(bus->ctx, tx, rx, len) != DEV_OK) {
+        return DEV_ERR_BUS;
+    }
+    for (uint16_t k = 0; k < n; ++k) {
+        const uint8_t* w = &rx[1U + 7U * k];
+        out[k].tag = (uint8_t)(w[0] >> 3);
+        out[k].cnt = (uint8_t)((w[0] >> 1) & 0x03U);
+        for (int i = 0; i < 3; ++i) {
+            out[k].xyz[i] = le16(&w[1 + 2 * i]);
+        }
+    }
+    return DEV_OK;
+}
+
 int ism330_read_temp(const dev_bus_t* bus, int16_t* out) {
     if (!bus || !out) {
         return DEV_ERR_PARAM;

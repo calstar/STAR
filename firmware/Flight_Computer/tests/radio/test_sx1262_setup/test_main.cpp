@@ -210,7 +210,7 @@ static void test_configure_follows_the_datasheet_order(void) {
     TEST_ASSERT_EQUAL_HEX8_ARRAY(mod, chip.cmds[12], sizeof mod);
     const uint8_t pkt[] = {0x8C, 0x00, 0x08, 0x00, 0xFF, 0x01, 0x00};
     TEST_ASSERT_EQUAL_HEX8_ARRAY(pkt, chip.cmds[13], sizeof pkt);  // CRC on
-    const uint8_t irq[] = {0x08, 0x02, 0x63, 0x02, 0x63, 0, 0, 0, 0};
+    const uint8_t irq[] = {0x08, 0x02, 0x77, 0x02, 0x63, 0, 0, 0, 0};
     TEST_ASSERT_EQUAL_HEX8_ARRAY(irq, chip.cmds[14], sizeof irq);
     TEST_ASSERT_EQUAL_HEX8(0xDE, chip.tx_clamp);  // 0xC8 | 0x1E, errata 15.2
     TEST_ASSERT_EQUAL_HEX8(0x14, chip.sync[0]);
@@ -440,6 +440,40 @@ static void test_start_continuous_after_duty_cycle(void) {
     TEST_ASSERT_EQUAL(-1, chip.find(0x94, rx + 1));
 }
 
+static void test_rx_preamble_set_for_the_longest_expected(void) {
+    // DS 6.1.1.1: the receiver is programmed for the transmitter's preamble.
+    Sx1262Setup radio(chip, control, kDefaultLora);
+    radio.set_rx_preamble(1040);
+    TEST_ASSERT_EQUAL(SetupStep::Ok, radio.configure());
+    int rx = chip.find(0x82);
+    int pp = -1;
+    for (int i = 0; i < rx; ++i) {
+        if (chip.cmds[i][0] == 0x8C)
+            pp = i;  // the last one before SetRx
+    }
+    TEST_ASSERT_TRUE(pp >= 0);
+    TEST_ASSERT_EQUAL_HEX8(0x04, chip.cmds[pp][1]);  // 1040 = 0x0410
+    TEST_ASSERT_EQUAL_HEX8(0x10, chip.cmds[pp][2]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, chip.cmds[pp][4]);
+    // A send keeps its own preamble, then listens for the long one again.
+    chip.n_cmds = 0;
+    const uint8_t frame[14] = {0};
+    TEST_ASSERT_EQUAL(RadioStatus::Ok, radio.send(frame, sizeof frame));
+    int tx_pp = chip.find(0x8C);
+    TEST_ASSERT_EQUAL_HEX8(0x00, chip.cmds[tx_pp][1]);
+    TEST_ASSERT_EQUAL_HEX8(0x08, chip.cmds[tx_pp][2]);
+    int tx = chip.find(0x83);
+    int rx_pp = chip.find(0x8C, tx);
+    TEST_ASSERT_EQUAL_HEX8(0x04, chip.cmds[rx_pp][1]);
+    TEST_ASSERT_EQUAL_HEX8(0x10, chip.cmds[rx_pp][2]);
+    // And in sniff mode.
+    chip.n_cmds = 0;
+    TEST_ASSERT_TRUE(radio.start_rx_duty_cycle(33, 1000));
+    int dpp = chip.find(0x8C);
+    TEST_ASSERT_EQUAL_HEX8(0x04, chip.cmds[dpp][1]);
+    TEST_ASSERT_EQUAL_HEX8(0x10, chip.cmds[dpp][2]);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_frequency_word_and_time_on_air);
@@ -457,5 +491,6 @@ int main(int, char**) {
     RUN_TEST(test_rearm_is_noop_in_continuous_mode);
     RUN_TEST(test_send_returns_to_duty_cycle_not_continuous);
     RUN_TEST(test_start_continuous_after_duty_cycle);
+    RUN_TEST(test_rx_preamble_set_for_the_longest_expected);
     return UNITY_END();
 }

@@ -26,10 +26,22 @@ extern "C" {
 
 typedef enum {
     RADIO_SEND_OK = 0,
-    RADIO_SEND_TIMEOUT,  /* no TxDone in time */
-    RADIO_SEND_NO_RADIO, /* chip not set up or not answering */
-    RADIO_SEND_BAD_FRAME /* payload does not fit the frame type */
+    RADIO_SEND_TIMEOUT,   /* no TxDone in time */
+    RADIO_SEND_NO_RADIO,  /* chip not set up or not answering */
+    RADIO_SEND_BAD_FRAME, /* payload does not fit the frame type */
+    RADIO_SEND_HELD       /* a packet is arriving: not sent (polite) */
 } radio_send_result_t;
+
+/* As radio_task_send_frame, but not while a packet is arriving: the radio
+ * cannot hear while it talks, and telemetry sent over the end of an Un-arm
+ * lost it about half the time (bench 2026-12-05). Holds for at most
+ * RADIO_HOLD_MAX_MS from the first held send (the wake preamble plus the
+ * frame), then sends anyway: a preamble that never became a packet must not
+ * silence the link. For telemetry, which simply skips a held frame. */
+#define RADIO_HOLD_MAX_MS 1300U
+radio_send_result_t radio_task_send_frame_polite(uint8_t type,
+                                                 const uint8_t* payload,
+                                                 uint8_t len);
 
 typedef enum { RADIO_CMD_ARM = 1, RADIO_CMD_DISARM } radio_command_t;
 
@@ -40,6 +52,16 @@ typedef struct {
     uint32_t frames_ok, frames_dropped, radio_errors, crc_errors;
     uint32_t tx_ok, tx_timeouts;
     uint32_t arms, disarms;
+    /* DIAGNOSTIC, listening continuously only (radio_task.cpp): the chip's
+     * own view, read about once a second. */
+    uint8_t chip_mode;                       /* 5 = RX */
+    uint16_t chip_irq;                       /* IRQ register at the read */
+    uint16_t chip_rx, chip_crc, chip_header; /* GetStats */
+    uint32_t chip_reads, chip_not_rx;        /* reads; reads not in RX */
+    /* GetRssiInst, dBm x 2: min / max over the last 32 reads (noise floor
+     * and the loudest moment). */
+    int16_t noise_min_x2, noise_max_x2;
+    uint32_t tx_held; /* polite sends held: a packet was arriving */
 } radio_status_t;
 
 /* The last frame received (any type), with its signal quality. RSSI in
