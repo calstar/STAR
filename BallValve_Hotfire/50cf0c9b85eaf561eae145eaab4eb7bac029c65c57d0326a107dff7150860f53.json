@@ -3,6 +3,7 @@
   "built_by": "ci",
   "commits": [
     "658e8a12ee5ef23bc2800087767dea5054d58cfa",
+    "8f3681086c78bf0dd99368a91abb01f385ff786a",
     "b7c03767e8dcb9a2596999a5e6cf77d31614f35b"
   ],
   "esptool": "tool-esptoolpy @ 2.41100.260830",
@@ -17,8 +18,8 @@
   "pio_env": "esp32s3",
   "platform": "espressif32 @ 7.1.3 (required: espressif32 @ 7.1.3)",
   "run_attempt": "1",
-  "run_id": "48755747203",
-  "run_url": "https://github.com/calstar/STAR/actions/runs/48755747203",
-  "subject": "Repo deep clean and gitignore QoL (#271)",
+  "run_id": "51043275955",
+  "run_url": "https://github.com/calstar/STAR/actions/runs/51043275955",
+  "subject": "Flight computer GUI + ground stations, full-rate sensors, flight-event log (#203)",
   "toolchains": "toolchain-riscv32-esp @ 8.4.0+2021r2-patch5,toolchain-riscv32-esp @ 8.4.0+2021r2-patch5) toolchain-xtensa-esp32s3 @ 8.4.0+2021r2-patch5,toolchain-xtensa-esp32s3 @ 8.4.0+2021r2-patch5)"
 }
