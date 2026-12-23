@@ -89,11 +89,9 @@ void handleCommandLine(int client_fd, const std::string& raw, sequencer::Sequenc
         uint32_t hold_ms = 0;
         sequencer::ValvePlan plan;
 
-        // Optional trailing :VALVES=<plan>, stripped BEFORE the duration is parsed so the
-        // duration's "split on the last colon" sees the same string it always did. Keyed on a
-        // literal marker rather than on position: a state name would have to contain ":VALVES="
-        // to be mistaken for one, and such a name misparses into an unknown state that is refused
-        // rather than into an unintended actuation — the direction to fail in.
+        // Optional trailing :VALVES=<plan>, stripped before the duration so its "split on the last
+        // colon" sees the same string as before. A state name containing ":VALVES=" misparses
+        // into an unknown state, which is refused.
         const size_t vmark = rest.rfind(":VALVES=");
         if (vmark != std::string::npos) {
             std::string why;
@@ -127,16 +125,9 @@ void handleCommandLine(int client_fd, const std::string& raw, sequencer::Sequenc
         }
 
         std::string why;
-        // An empty plan takes the plan-free overload, so a frame with no VALVES field reaches the
-        // service by exactly the path it did before plans existed. Evaluated lazily, AFTER the
-        // empty-name check — a transition must not be attempted for a command already known bad.
-        auto accepted = [&]() {
-            return plan.empty() ? svc.transitionTo(state_name, hold_ms, &why)
-                                : svc.transitionTo(state_name, hold_ms, plan, &why);
-        };
         if (state_name.empty()) {
             sendReply("ERR:empty state name\n");
-        } else if (accepted()) {
+        } else if (svc.transitionTo(state_name, hold_ms, plan, &why)) {
             // Echo the window actually used so the client displays the sequencer's number rather
             // than assuming its own was honoured.
             sendReply(hold_ms ? "OK:" + std::to_string(hold_ms) + "\n" : std::string("OK\n"));

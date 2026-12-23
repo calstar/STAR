@@ -124,13 +124,8 @@ function handleCommand(ws: WebSocket, command: CommandPayload): void {
         }
         holdSuffix = `:${holdMs}`;
       }
-      // Optional per-run valve plan: valves held shut for this entry, or opened on their own delay
-      // instead of the delays CSV's. Appended only when it is well formed, so a malformed plan
-      // never reaches the wire and a frame without one is byte-for-byte what it always was.
-      //
-      // Like the hold above, this check is convenience and not safety: the sequencer validates
-      // independently and is the authority on which states accept a plan at all (never the burn),
-      // which valves it may name, and whether a delay fits in the window. See valve-plan.ts.
+      // Optional per-run valve plan (valve-plan.ts). Like the hold, this check is convenience: the
+      // sequencer validates independently.
       let valveSuffix = '';
       if (command.data.valvePlan !== undefined) {
         const built = valvePlanSuffix(command.data.valvePlan);

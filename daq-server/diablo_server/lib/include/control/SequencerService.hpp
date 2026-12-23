@@ -87,16 +87,9 @@ public:
     bool transitionTo(const std::string& state_name);
     bool transitionTo(const std::string& state_name, uint32_t requested_hold_ms,
                       std::string* refusal_reason = nullptr);
-    /**
-     * Transition, with a per-run valve plan: valves held shut for this entry, or opened on their
-     * own delay instead of the delays CSV's. See ValvePlan.hpp for why it travels with the command
-     * instead of being stored.
-     *
-     * Honoured only for a state whose hold is gui_settable — the flow state — and only for valves
-     * that state's column OPENS. Anything else is REFUSED WITHOUT TRANSITIONING, for the reason
-     * the hold override is: a frame queued by a disconnected client and replayed on reconnect must
-     * leave the rig where it was, not retime a burn.
-     */
+    /** With a per-run valve plan (ValvePlan.hpp). Accepted only for a gui_settable hold state and
+     *  only for valves its column opens; otherwise refused WITHOUT transitioning, so a replayed
+     *  frame cannot retime a burn. An empty plan is the overload above. */
     bool transitionTo(const std::string& state_name, uint32_t requested_hold_ms,
                       const ValvePlan& plan, std::string* refusal_reason = nullptr);
     /** Resolve-free overload. Internal callers use this so a state never round-trips through its
@@ -232,23 +225,14 @@ private:
         std::string gate_actuator;
     };
 
-    /**
-     * The valve a hold's window is measured on for one entry, and that valve's two staggers.
-     *
-     * Normally the configured gate actuator, with the two delays precomputed in HoldRule. A valve
-     * plan can change both: it can retime the gate, and it can hold the gate shut — which is what
-     * "characterize the other tank only" does on a stand whose [flow].gate_actuator is a fuel
-     * valve. A window measured on a valve that never opened is not a window, so when the gate is
-     * held shut the reference moves to the first valve that DOES open and the requested duration
-     * becomes how long that one is open.
-     */
+    /** The valve a hold's window is measured on for one entry, and its two staggers. Normally the
+     *  configured gate; if the plan holds the gate shut, the first valve that does open. */
     struct HoldReference {
         std::string role;
         uint32_t open_delay_ms = 0;
         uint32_t close_delay_ms = 0;
     };
 
-    /** Resolve the reference valve for this entry. `plan` may be null (the configured gate). */
     HoldReference holdReferenceFor(State to, const HoldRule& rule, const ValvePlan* plan) const;
 
     StateMachine state_machine_;

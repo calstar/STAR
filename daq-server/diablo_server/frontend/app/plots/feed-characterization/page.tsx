@@ -64,13 +64,8 @@ interface CharacterizationResult {
   sampleCount?: number;
   stdevDeltaPsi?: number;
   cvDeltaPPercent?: number;
-  /**
-   * What the valves did on the run this number came from — "Ox Main +250 ms · Fuel Main held shut".
-   *
-   * A CdA measured with one side held shut, or with a stagger trimmed between shots, is a
-   * measurement of a different thing than the row above it. Without this the table is two numbers
-   * that disagree and no way to tell why, which is how a bench session ends in an argument.
-   */
+  /** What the valves did on this run ("Ox Main +250 ms · Fuel Main held shut"): a row measured
+   *  with one side shut or a trimmed stagger is not comparable with one that was not. */
   valves?: string;
 }
 
@@ -153,18 +148,10 @@ export default function FeedCharacterizationPage() {
    *  the window. */
   const [drainTimeoutMs, setDrainTimeoutMs] = usePersisted('drainTimeoutMs', 3000);
 
-  /**
-   * Per-valve settings for the next run, keyed by actuator role name.
-   *
-   * Persisted like the rest of the operator's setup: trimming the lead between the two mains is an
-   * afternoon of shots, and losing the trim on a page reload means starting the search over. The
-   * CONFIG is still the default — a role absent from here runs on the delays CSV's timing — so
-   * this only ever holds what the operator deliberately changed, and the card says so beside each
-   * row. Nothing here is sent unless it differs from the config.
-   */
+  /** Per-valve settings for the next run, by role. Persisted so a trim survives a reload; a role
+   *  absent here runs on the delays CSV's timing. */
   const [valveSettings, setValveSettings] = usePersisted<Record<string, ValveSetting>>('valvePlan', {});
-  /** What the valves actually did on the last run, frozen at the moment it ran. Read from the
-   *  settings at run time rather than at Calculate time: the operator trims between the two. */
+  /** Frozen when the run starts, not at Calculate: the operator trims in between. */
   const [lastValveSummary, setLastValveSummary] = useState<string | null>(null);
 
   const [results, setResults] = useState<CharacterizationResult[]>([]);
@@ -257,56 +244,21 @@ export default function FeedCharacterizationPage() {
   const canManual = controlEnabled && debugMode;
   const maxHoldSec = flowCfg?.maxMs ? flowCfg.maxMs / 1000 : null;
 
-  // ── The valves this run moves ────────────────────────────────────────────────────────────────
-  //
-  // Which valves a characterization run opens is the flow state's own column, resolved by the
-  // server from the same two CSVs the sequencer reads. Nothing here names a valve: a stand whose
-  // mains are called something else, or which has three of them, gets its own rows with no code
-  // change, and a stand with no readable CSV gets no rows and the controls say so rather than
-  // offering valves that may not exist.
+  // ── The valves this run moves: the flow state's column, resolved by the server ─────────────
   const flowValves = useMemo(() => flowCfg?.valves ?? [], [flowCfg]);
   const gateActuator = flowCfg?.gateActuator ?? null;
   const requestedMs = Math.round(commandedDurationSec * 1000);
-
-  /** This run's setting for one valve. Absent = the config's own timing, which is the default. */
-  const settingFor = useCallback(
-    (role: string) => valveSettingFor(flowValves, valveSettings, role),
-    [flowValves, valveSettings],
-  );
-  const setValve = useCallback(
-    (role: string, patch: Partial<ValveSetting>) =>
-      setValveSettings((prev) => ({ ...prev, [role]: { ...settingFor(role), ...patch } })),
-    [setValveSettings, settingFor],
-  );
-  const openDelayMs = useCallback(
-    (role: string) => valveOpenDelayMs(flowValves, valveSettings, role),
-    [flowValves, valveSettings],
-  );
-
-  const valvePlan = useMemo(
-    () => buildValvePlan(flowValves, valveSettings),
-    [flowValves, valveSettings],
-  );
-  /** True when nothing differs from the config — then the field is omitted from the command
-   *  entirely and the frame is byte-for-byte the one this page always sent. */
+  const setValve = (role: string, patch: Partial<ValveSetting>) =>
+    setValveSettings((prev) => ({ ...prev, [role]: { ...valveSettingFor(flowValves, prev, role), ...patch } }));
+  const { valvePlan, reference, holdMsPlanned, planProblem, valveSummary } = useMemo(() => ({
+    valvePlan: buildValvePlan(flowValves, valveSettings),
+    reference: referenceValve(flowValves, valveSettings, gateActuator),
+    holdMsPlanned: plannedHoldMs(requestedMs, flowValves, valveSettings, gateActuator),
+    planProblem: valvePlanProblem(requestedMs, flowValves, valveSettings, gateActuator),
+    valveSummary: valvePlanSummary(requestedMs, flowValves, valveSettings, gateActuator),
+  }), [flowValves, valveSettings, gateActuator, requestedMs]);
+  /** Nothing differs from the config: the command then omits valvePlan entirely. */
   const planIsConfig = Object.keys(valvePlan).length === 0;
-
-  const reference = useMemo(
-    () => referenceValve(flowValves, valveSettings, gateActuator),
-    [flowValves, valveSettings, gateActuator],
-  );
-  const holdMsPlanned = useMemo(
-    () => plannedHoldMs(requestedMs, flowValves, valveSettings, gateActuator),
-    [requestedMs, flowValves, valveSettings, gateActuator],
-  );
-  const planProblem = useMemo(
-    () => valvePlanProblem(requestedMs, flowValves, valveSettings, gateActuator),
-    [requestedMs, flowValves, valveSettings, gateActuator],
-  );
-  const valveSummary = useCallback(
-    () => valvePlanSummary(requestedMs, flowValves, valveSettings, gateActuator),
-    [requestedMs, flowValves, valveSettings, gateActuator],
-  );
   // The PT list comes from the rig's own [sensor_roles_*], so it follows a config edit with no code
   // change. The page used to hardcode Fuel/LOX/COPV pairs belonging to the full stand — on a rig
   // that does not have those roles every preset resolved to null, dP was never a number, and the
@@ -373,8 +325,7 @@ export default function FeedCharacterizationPage() {
       return;
     }
     if (planProblem) {
-      // The sequencer refuses these too, without transitioning. Stopping here costs the operator
-      // a sentence instead of a refusal notification after the baseline has already been taken.
+      // The sequencer refuses these too; saying so here saves taking a baseline first.
       setPulseStatus(planProblem);
       return;
     }
@@ -434,22 +385,16 @@ export default function FeedCharacterizationPage() {
       // duration that never happened.
       const holdMs = Math.round(commandedDurationSec * 1000);
       setPulsePhase('wait_spike');
-      // The duration asked for is how long the REFERENCE valve is open; the sequencer holds the
-      // state for longer or shorter than that to make it so (see plannedHoldMs). Say both numbers,
-      // because the top of the trace is the state and the window being integrated is the valve.
+      // The request is how long the REFERENCE valve is open; the state is held longer or shorter
+      // to make it so (plannedHoldMs). Show both.
       setPulseStatus(
         `Sequencer holding ${stateName(flowState)} ${(holdMsPlanned / 1000).toFixed(3)} s` +
         (reference ? ` so "${reference}" is open ${(holdMs / 1000).toFixed(3)} s` : '') +
         ' — recording trace…',
       );
-      // Freeze what the valves are doing for the run record before anything moves: the operator
-      // trims between shots, so reading this at Calculate time would label the number with the
-      // NEXT run's plan.
-      setLastValveSummary(valveSummary());
+      setLastValveSummary(valveSummary);
       ws.sendCommand({
         commandType: 'state_transition',
-        // Omitted entirely when nothing differs from the config, so an untouched card puts the
-        // same frame on the wire it always did.
         data: planIsConfig
           ? { state: flowState, holdMs }
           : { state: flowState, holdMs, valvePlan },
@@ -461,8 +406,7 @@ export default function FeedCharacterizationPage() {
       let entered = false;
       let exited = false;
       let tValveCloseSec: number | null = null;
-      // Measured against the STATE's window, not the valve's: what is being waited for is the
-      // sequencer leaving the hold, and a plan can make the state's window the longer of the two.
+      // The STATE's window: what is awaited is the sequencer leaving the hold.
       const giveUpAt = Date.now() + holdMsPlanned + spikeTimeoutMs;
       while (Date.now() < giveUpAt) {
         if (pulseAbortRef.current) break;
@@ -756,7 +700,7 @@ export default function FeedCharacterizationPage() {
       r.baselineDownPsi?.toFixed(2) ?? '',
       r.spikeTimeSec?.toFixed(4) ?? '',
       r.sampleCount?.toString() ?? '',
-      // Quoted: the summary carries the separators this file is built out of.
+      // Quoted: the summary may contain commas.
       `"${(r.valves ?? '').replace(/"/g, '""')}"`,
     ]);
 
@@ -785,8 +729,6 @@ export default function FeedCharacterizationPage() {
             system: `${upEntity} / ${ventToAtmosphere ? 'atm' : downEntity}`,
             fluid: selectedFluid,
             commandedDurationSec,
-            // What the valves did, and the plan that produced it — a trace without this cannot be
-            // compared against the next one.
             valves: lastValveSummary,
             valvePlan: planIsConfig ? null : valvePlan,
             baselineMs,
@@ -1023,10 +965,8 @@ export default function FeedCharacterizationPage() {
 
           <p className="text-[9px] text-gray-500 leading-snug">
             Every valve <span className="font-mono">{flowState !== null ? stateName(flowState) : 'the flow state'}</span>{' '}
-            opens, with the stagger its delays column gives it. Change one here and it applies to
-            the next run only — the config is untouched, so nothing survives into a run you did not
-            set up. Trim the delays until both mains open together; hold a side shut to characterize
-            one tank at a time.
+            opens, with its configured stagger. Changes apply to the runs you press here, never to
+            the config.
           </p>
 
           {flowValves.length === 0 ? (
@@ -1038,8 +978,8 @@ export default function FeedCharacterizationPage() {
           ) : (
             <div className="flex flex-col gap-2">
               {flowValves.map((v) => {
-                const st = settingFor(v.role);
-                const d = openDelayMs(v.role);
+                const st = valveSettingFor(flowValves, valveSettings, v.role);
+                const d = valveOpenDelayMs(flowValves, valveSettings, v.role);
                 const isRef = reference === v.role;
                 const closeAt = holdMsPlanned + v.closeDelayMs;
                 return (
@@ -1427,8 +1367,6 @@ export default function FeedCharacterizationPage() {
                 <th className="px-2 py-1 font-bold">σΔP</th>
                 <th className="px-2 py-1 font-bold">CdA</th>
                 <th className="px-2 py-1 font-bold">Re</th>
-                {/* What the valves did. A row measured with one side held shut, or with a trimmed
-                    stagger, is a measurement of a different thing than the row above it. */}
                 <th className="px-2 py-1 font-bold">Valves</th>
               </tr>
             </thead>

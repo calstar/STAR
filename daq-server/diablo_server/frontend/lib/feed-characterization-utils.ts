@@ -269,23 +269,17 @@ export function upstreamSlopePsiPerSec(
   return num / den;
 }
 
-
 // ── Per-run valve plans ───────────────────────────────────────────────────────────────────────
 //
-// The feed-characterization tab retimes the flow state's valves one run at a time: trimming the
-// lead between the two mains until they open together, and holding one side shut to characterize
-// one tank at a time. The functions below are the whole of that arithmetic, kept out of the
-// component because two of them have to agree EXACTLY with the sequencer
-// (SequencerService::holdReferenceFor and the plan validation beside it). A card that showed a
-// different window from the one the sequencer runs would be worse than showing none.
+// referenceValve and plannedHoldMs must match SequencerService::holdReferenceFor and the plan
+// validation exactly, or the card shows a different window from the one the sequencer runs.
 
 /** One valve the flow state opens, as the server resolves it from the two state-machine CSVs. */
 export interface FlowValve {
   role: string;
   /** Its stagger on the way in, from the flow state's delays column, in ms. */
   delayMs: number;
-  /** The same valve's stagger in the RETURN state's column: it closes that much after the expiry
-   *  transition, not at it. */
+  /** Its stagger in the RETURN state's column: it closes that long after the expiry. */
   closeDelayMs: number;
 }
 
@@ -314,14 +308,8 @@ export function valveOpenDelayMs(
   return s.shut ? 0 : Math.max(0, Math.round(s.delayMs));
 }
 
-/**
- * The plan to send: only what differs from the config.
- *
- * An untouched card produces `{}`, and the caller omits the field entirely — so a stand nobody has
- * retimed puts exactly the frame on the wire it put there before plans existed, and the sequencer
- * takes exactly the path it took before. An explicit 0 against a configured stagger IS a
- * difference and is sent; a 0 against a config that already says 0 is not.
- */
+/** The plan to send: only what differs from the config, so an untouched card gives `{}`. A 0
+ *  against a configured stagger is a difference; a 0 against a configured 0 is not. */
 export function buildValvePlan(
   valves: FlowValve[],
   settings: Record<string, ValveSetting>,
@@ -338,15 +326,8 @@ export function buildValvePlan(
   return plan;
 }
 
-/**
- * The valve the requested duration is measured on.
- *
- * Normally the configured gate ([flow].gate_actuator). When the gate is held shut — which is what
- * characterizing the other side alone does — the window moves to the first valve that DOES open,
- * because a window measured on a valve that never opened is not a window. Ties break on the name
- * only to be deterministic. null when no valve opens, or when the stand configures no gate at all
- * (then the window is the state's own, as it was before gating existed).
- */
+/** The valve the requested duration is measured on: the gate, or if it is held shut the earliest
+ *  valve that opens (ties by name). null with no gate configured or nothing opening. */
 export function referenceValve(
   valves: FlowValve[],
   settings: Record<string, ValveSetting>,
@@ -362,11 +343,8 @@ export function referenceValve(
   )[0]!.role;
 }
 
-/**
- * How long the sequencer will hold the state: requested + the reference's open stagger − its
- * stagger in the return state. Clamped at 1 ms, which is what the sequencer does rather than let
- * the subtraction underflow.
- */
+/** How long the sequencer holds the state: requested + the reference's open stagger − its
+ *  return-state stagger, clamped at 1 ms like the sequencer. */
 export function plannedHoldMs(
   requestedMs: number,
   valves: FlowValve[],
@@ -379,13 +357,7 @@ export function plannedHoldMs(
   return Math.max(1, Math.round(requestedMs) + valveOpenDelayMs(valves, settings, ref) - close);
 }
 
-/**
- * Why the sequencer would refuse this plan, in a sentence, or null.
- *
- * Said in the browser so the operator reads it before pressing rather than as a refusal after the
- * baseline has been taken. The sequencer enforces all of it independently — this is a courtesy,
- * never the gate.
- */
+/** Why the sequencer would refuse this plan, or null. A courtesy: the sequencer enforces it. */
 export function valvePlanProblem(
   requestedMs: number,
   valves: FlowValve[],
