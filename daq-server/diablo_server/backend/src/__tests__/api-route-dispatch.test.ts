@@ -96,6 +96,7 @@ POST /api/ota-flash/flash-all
 GET /api/ota-flash/projects
 GET /api/pressure-limits
 GET /api/sensor-config
+GET /api/stand-pid
 GET /api/state-csv
 POST /api/state-csv
 GET /api/state-script
@@ -166,6 +167,9 @@ const CASES: Case[] = [
   ['GET', '/api/ota-flash/projects', null, 200],
   ['GET', '/api/pressure-limits', null, 200],
   ['GET', '/api/sensor-config', null, 200],
+  // 404 with the route's own message while no stand_pid.json is committed in daq-server/config/;
+  // 200 once one is.
+  ['GET', '/api/stand-pid', null, 404],
   ['GET', '/api/state-csv', null, 400],     // no ?name → Unknown CSV ""
   ['POST', '/api/state-csv', '{}', 403],
   ['GET', '/api/state-script', null, 200],
