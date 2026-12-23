@@ -26,6 +26,11 @@ defaults:
   run:
     working-directory: lib/stardesign-ui
 
+# A newer push to the same PR cancels the older run; runs on main always finish.
+concurrency:
+  group: stardesign-ui-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Shared UI (types + tests)

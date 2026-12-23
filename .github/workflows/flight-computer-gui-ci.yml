@@ -22,6 +22,11 @@ on:
       - 'firmware/Flight_Computer/src/app/records.h'
       - '.github/workflows/flight-computer-gui-ci.yml'
 
+# A newer push to the same PR cancels the older run; runs on main always finish.
+concurrency:
+  group: flight-computer-gui-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: ${{ matrix.os }}
