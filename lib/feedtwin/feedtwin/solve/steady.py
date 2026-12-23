@@ -916,8 +916,10 @@ def _damped_update(
     reference = _scaled_norm(residual, scale, ignore)
     fraction = 1.0
 
+    # np.asarray: mypy >= 2.5 types `ndarray + float * ndarray` as Any, which
+    # --strict will not return as ndarray. A no-op at runtime (same array).
     for _ in range(20):
-        trial = x + fraction * step
+        trial = np.asarray(x + fraction * step)
         if np.all(trial[: len(node_index)] > 0.0):
             try:
                 trial_residual = _residuals(
@@ -940,7 +942,7 @@ def _damped_update(
     # a solve the caller asked not to raise. A near-vacuum boundary -- a tank
     # sitting at atmosphere while a 4500 psi bottle is opened onto it -- hits it
     # every time.
-    trial = x + 0.01 * step
+    trial = np.asarray(x + 0.01 * step)
     pressures = trial[: len(node_index)]
     floor = np.maximum(x[: len(node_index)] * 0.01, 1.0)
     trial[: len(node_index)] = np.where(pressures > 0.0, pressures, floor)
