@@ -4,6 +4,7 @@
   "commits": [
     "08dd159b1deecc72ae67d0d7e1d2329f1dbd6364",
     "8f3681086c78bf0dd99368a91abb01f385ff786a",
+    "9101ef30cb28a7998c9aff2b26dd8891d2100ed8",
     "c22e418b4d71c078dddda3af916255ba9990a620"
   ],
   "esptool": "tool-esptoolpy @ 2.41100.260830",
@@ -18,8 +19,8 @@
   "pio_env": "heltec_v4",
   "platform": "espressif32 @ 7.1.3 (required: espressif32 @ 7.1.3)",
   "run_attempt": "1",
-  "run_id": "51274760344",
-  "run_url": "https://github.com/calstar/STAR/actions/runs/51274760344",
-  "subject": "SD NAND: mount at power-up; recover from a read cut short (#275)",
+  "run_id": "51279086271",
+  "run_url": "https://github.com/calstar/STAR/actions/runs/51279086271",
+  "subject": "Generalize the Diablo names: star_server, DaqEnums/COMMS_VERSION, the engine state machine (#223)",
   "toolchains": "toolchain-riscv32-esp @ 8.4.0+2021r2-patch5,toolchain-riscv32-esp @ 8.4.0+2021r2-patch5) toolchain-xtensa-esp32s3 @ 8.4.0+2021r2-patch5,toolchain-xtensa-esp32s3 @ 8.4.0+2021r2-patch5)"
 }
