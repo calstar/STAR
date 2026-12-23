@@ -15,6 +15,7 @@ type name**. This is that code, once.
 | `api.ts` | The design API client. `createDesignApi<T>` is the mirror of `DesignStore` on the backend: the apps differ only in route prefix and payload shape, so those are its parameters. Also `keyOf`/`refOf` — a design is addressed by `(owner, id)`, never `id` alone. |
 | `ChangeModal.tsx` | The Change dialog: editable list, the view-only tree, the share picker, rename, leave, copy. |
 | `Modal.tsx` | The dialog shell everything that would otherwise be a `window.confirm` is built on. |
+| `useTeamDesigns.ts` | The main design, the STAR set and asking to edit, as `ChangeModal`'s `featured` / `onFeature` / `curated` props, from the app's design API and a re-list callback. EngineDesign, star-openrocket and feed-twin use it; pid-designer wires the same by hand (it also polls). |
 | `useCheckout.ts` | The client half of checkouts: current holder, Take/Release, the poll that runs only while you *don't* hold it, and the release-on-tab-close beacon. |
 | `CheckoutControl.tsx` | The status chip (*Editing* / *Alice is editing* / *Read only*) and its one button, plus `ReadOnlyNotice`. |
 | `readOnly.tsx` | `ReadOnlyProvider` / `useDisabled`, so a leaf input knows the design is not checked out without a prop threaded through every panel. |

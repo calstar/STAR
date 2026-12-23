@@ -24,7 +24,7 @@ import { Button, Modal } from '../ui'
 import * as api from '../../api/documents'
 import { designApi, keyOf, refOf } from '../../api/documents'
 import type { DocMeta, DocRef, MicroVersion, ReleaseVersion } from '../../api/documents'
-import { btn, ChangeModal, CheckoutControl, CheckoutLostDialog, useCheckout } from '@stardesign-ui'
+import { btn, ChangeModal, CheckoutControl, CheckoutLostDialog, useCheckout, useTeamDesigns } from '@stardesign-ui'
 
 // v2 because the remembered design is now (owner, id): a shared design is not
 // identified by its id alone. A v1 value is a bare id, which was always one of
@@ -155,6 +155,11 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
     [documents, activeKey],
   )
 
+  // The team's designs: the main one, the STAR set and asking to edit
+  // (lib/stardesign-ui useTeamDesigns). Each changes which rows the list holds.
+  const relist = useCallback(async () => { setDocuments(await api.listDocuments()) }, [])
+  const team = useTeamDesigns(designApi, relist)
+
   // Load a document's working copy and apply it to the live config.
   const openDoc = useCallback(async (ref: DocRef) => {
     loadedKey.current = null
@@ -179,6 +184,8 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
   const checkout = useCheckout({
     api: designApi,
     ref: activeRef,
+    // A STAR design not shared with you opens read only: nothing to take.
+    editable: active?.editable !== false,
     reload: useCallback(async () => {
       if (!activeRef) return
       const { config: fresh } = await api.loadDocument(activeRef)
@@ -524,6 +531,9 @@ export function ConfigVersions({ config, onRestore, onEditableChange, inline = f
           onShare={share}
           onLeave={leave}
           onCopy={copy}
+          featured={team.featured}
+          onFeature={team.onFeature}
+          curated={team.curated}
         />
       )}
 

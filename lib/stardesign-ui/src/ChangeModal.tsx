@@ -27,6 +27,12 @@
  * with you -- and, for an admin, **Other**: everyone else's. Sharing is the
  * creator's or an admin's; anyone else may ask to edit, and the requests head
  * the dialog for whoever can answer them.
+ *
+ * Curated but not private (`curated.everyone`: EngineDesign, star-openrocket,
+ * feed-twin) keeps STAR and Mine and makes the third tab **Everyone**, for
+ * everyone: the rest of the team's designs, searchable by name or person, each
+ * with Request edit and Copy. The design the whole team wants is in STAR; the
+ * one you half remember is a search away, not in somebody's folder.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -72,6 +78,9 @@ interface Props<T> {
     onRequest: (ref: DocRef, on: boolean) => Promise<void>;
     /** Approve or deny someone's request. Creator or admin. */
     onAnswer: (ref: DocRef, email: string, approve: boolean) => Promise<void>;
+    /** Not private: everyone may open and copy everything, so the third tab
+     *  is Everyone -- the browse tree, for everyone, searchable. */
+    everyone?: boolean;
   };
 }
 
@@ -104,6 +113,14 @@ export function ChangeModal<T>({
 
   const [tree, setTree] = useState<BrowseGroup[] | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  // Curated and private, the list already holds everything you may see and
+  // browse is empty; open (or not curated), browse is the rest of the team's.
+  const browsing = !curated || !!curated.everyone;
+  const everyone = !!curated?.everyone;
+  const refreshTree = useCallback(async () => {
+    try { setTree(await api.browse()); } catch { /* keep what is shown */ }
+  }, [api]);
   const [users, setUsers] = useState<TeamUser[]>([]);
 
   const reset = useCallback(() => {
@@ -116,8 +133,7 @@ export function ChangeModal<T>({
   // the dialog closes, since someone else may have shared something meanwhile.
   useEffect(() => {
     let cancelled = false;
-    // Curated, the list already holds everything you may see; browse is empty.
-    if (curated) setTree([]);
+    if (!browsing) setTree([]);
     else void api.browse().then((t) => !cancelled && setTree(t)).catch(() => !cancelled && setTree([]));
     // A missing roster is survivable -- you can still rename, create and copy;
     // only the share picker has nothing to offer.
@@ -163,11 +179,25 @@ export function ChangeModal<T>({
   // the whole list and the second is the browse tree. Anyone but an admin is
   // only ever sent their own and those shared with them, so for them every
   // non-STAR row is Mine -- which also covers a server too old to say.
-  const isMine = (d: DesignMeta) => !!d.mine || !!d.sharedWithMe || !featured?.isAdmin;
+  // Open, the list is only ever STAR, yours and shared -- for admins too.
+  const isMine = (d: DesignMeta) => everyone || !!d.mine || !!d.sharedWithMe || !featured?.isAdmin;
   const rows = curated
     ? documents.filter((d) =>
         tab === 'editable' ? !!d.star : !d.star && (tab === 'mine') === isMine(d))
     : documents;
+
+  // The tree, narrowed by the search box: a design matches on its name or on
+  // its creator's. Searching opens every group that has a match.
+  const q = query.trim().toLowerCase();
+  const shownTree = (tree ?? [])
+    .map((g) => ({
+      ...g,
+      designs: !q || (g.ownerName || g.owner).toLowerCase().includes(q)
+        ? g.designs
+        : g.designs.filter((x) => x.name.toLowerCase().includes(q)),
+    }))
+    .filter((g) => g.designs.length > 0);
+  const groupOpen = (owner: string) => !!q || expanded === owner;
 
   const tabBtn = (t: Tab) =>
     `border-b-2 px-3 pb-2 text-xs font-medium transition-colors ${
@@ -187,9 +217,9 @@ export function ChangeModal<T>({
             Mine
           </button>
         )}
-        {(!curated || featured?.isAdmin) && (
+        {(!curated || everyone || featured?.isAdmin) && (
           <button className={tabBtn('viewonly')} onClick={() => { setTab('viewonly'); reset(); }}>
-            {curated ? 'Other' : openToAll ? 'Older' : 'View only'}
+            {everyone ? 'Everyone' : curated ? 'Other' : openToAll ? 'Older' : 'View only'}
           </button>
         )}
       </div>
@@ -232,12 +262,12 @@ export function ChangeModal<T>({
         </div>
       )}
 
-      {tab === 'editable' || curated ? (
+      {tab === 'editable' || (curated && !(everyone && tab === 'viewonly')) ? (
         <div className="max-h-[55vh] overflow-y-auto">
           {curated && tab === 'editable' ? (
             <p className="mb-2 text-[10px] text-[var(--color-text-muted)]">
               {admin
-                ? `The ${noun}s everyone sees. Star one in Mine or Other; Make main picks the one a new tab opens on.`
+                ? `The ${noun}s everyone sees. Star one in Mine or ${everyone ? 'Everyone' : 'Other'}; Make main picks the one a new tab opens on.`
                 : `The team's ${noun}s. Ask to edit one, or take your own copy.`}
             </p>
           ) : curated && tab === 'viewonly' ? (
@@ -490,34 +520,90 @@ export function ChangeModal<T>({
       ) : (
         <div className="max-h-[55vh] overflow-y-auto">
           <p className="mb-2 text-[10px] text-[var(--color-text-muted)]">
-            {openToAll
-              ? `${Noun}s nobody has touched in the last ${openToAll.recentDays} days. Open one to edit it in place, or take your own copy.`
-              : `Everyone else's ${noun}s. Opening one takes your own copy of it; the original is untouched.`}
+            {everyone
+              ? `The rest of the team's ${noun}s. Ask to edit one - its creator or an admin approves, and it joins Mine - or take your own copy.`
+              : openToAll
+                ? `${Noun}s nobody has touched in the last ${openToAll.recentDays} days. Open one to edit it in place, or take your own copy.`
+                : `Everyone else's ${noun}s. Opening one takes your own copy of it; the original is untouched.`}
           </p>
+          {(tree?.length ?? 0) > 0 && (
+            <input
+              value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder={`Search ${noun}s or people`} aria-label={`Search ${noun}s or people`}
+              className="mb-2 w-full rounded border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none"
+            />
+          )}
           {tree === null && <p className="py-3 text-xs text-[var(--color-text-muted)]">Loading…</p>}
           {tree?.length === 0 && (
             <p className="py-3 text-xs text-[var(--color-text-muted)]">
               {openToAll ? `Nothing older than ${openToAll.recentDays} days.` : `Nobody else has ${noun}s yet.`}
             </p>
           )}
-          {tree?.map((g) => (
+          {(tree?.length ?? 0) > 0 && shownTree.length === 0 && (
+            <p className="py-3 text-xs text-[var(--color-text-muted)]">Nothing matches that.</p>
+          )}
+          {shownTree.map((g) => (
             <div key={g.owner} className="mb-1">
               <button
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-bg-tertiary)]"
                 onClick={() => setExpanded(expanded === g.owner ? null : g.owner)}
               >
                 <span className="w-3 shrink-0 text-[10px] text-[var(--color-text-muted)]">
-                  {expanded === g.owner ? '▾' : '▸'}
+                  {groupOpen(g.owner) ? '▾' : '▸'}
                 </span>
                 <span className="flex-1 truncate text-xs text-[var(--color-text-primary)]">
                   {g.ownerName || g.owner}
                 </span>
                 <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{g.designs.length}</span>
               </button>
-              {expanded === g.owner &&
+              {groupOpen(g.owner) &&
                 g.designs.map((x) => {
                   const ref: DocRef = { id: x.id, owner: g.owner };
                   const key = keyOf(ref);
+                  if (everyone) {
+                    return (
+                      <div key={key} className="flex w-full items-center gap-2 whitespace-nowrap rounded py-1 pl-7 pr-2 hover:bg-[var(--color-bg-tertiary)]">
+                        <span className="min-w-[8rem] flex-1 truncate text-xs text-[var(--color-text-primary)]" title={x.name}>
+                          {x.name}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">
+                          {relativeTime(x.updatedAt ?? undefined)}
+                        </span>
+                        {!x.editable && (
+                          <button
+                            className={ghostBtn} disabled={busy === `ask:${key}`}
+                            title={x.requestedByMe
+                              ? 'Waiting for its creator or an admin. Click to withdraw the request.'
+                              : `Ask its creator or an admin to let you edit "${x.name}"`}
+                            onClick={() => void run(`ask:${key}`, async () => {
+                              await curated!.onRequest(ref, !x.requestedByMe);
+                              await refreshTree();
+                            })}
+                          >
+                            {x.requestedByMe ? 'Requested' : 'Request edit'}
+                          </button>
+                        )}
+                        <button
+                          className={ghostBtn} disabled={busy === key}
+                          title={`Take your own copy of "${x.name}" to work on`}
+                          onClick={() => void run(key, async () => { await onCopy(ref); onClose(); })}
+                        >
+                          {busy === key ? 'Copying…' : 'Copy'}
+                        </button>
+                        <StarToggle
+                          on={!!x.star}
+                          busy={busy === `star:${key}`}
+                          onToggle={admin ? () => void run(`star:${key}`, async () => {
+                            await curated!.onStar(ref, !x.star);
+                            await refreshTree();
+                          }) : undefined}
+                          title={admin
+                            ? 'Not in STAR. Click to add it: it heads everyone\'s list.'
+                            : `Not a STAR ${noun}`}
+                        />
+                      </div>
+                    );
+                  }
                   if (openToAll && onOpen && x.editable) {
                     return (
                       <div key={key} className="flex w-full items-center gap-2 rounded py-1 pl-7 pr-2 hover:bg-[var(--color-bg-tertiary)]">

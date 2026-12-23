@@ -167,6 +167,7 @@ def test_only_an_admin_can_choose_the_main_diagram(client):
     assert client.get(FEATURED, headers=B).json() == {
         "featured": None, "isAdmin": False, "recentDays": documents.store.recent_days,
         "curated": False,
+        "private": False,
     }
 
     r = _feature(client, a_id)

@@ -201,11 +201,15 @@ def test_every_content_write_needs_the_checkout(client, path, method, body):
 def test_housekeeping_is_not_blocked_by_someone_elses_checkout(client, name, method, path, body):
     """A checkout guards the design's *content*. Renaming or re-sharing is not
     concurrent editing, and blocking it would let a stale checkout freeze a
-    design nobody can tidy."""
+    design nobody can tidy.
+
+    Bob holds it and Alice, its creator, tidies: sharing is the creator's (or
+    an admin's) since the STAR set came to every app."""
     doc_id = _create(client)
     _share(client, doc_id, [B["X-Auth-Email"]])
-    assert client.post(f"{BASE}/{doc_id}/checkout", headers=A).status_code == 200
-    r = client.request(method, f"{BASE}/{doc_id}{path}", headers=B, params=OWNER_A, json=body)
+    _free(client, doc_id)
+    assert client.post(f"{BASE}/{doc_id}/checkout", headers=B, params=OWNER_A).status_code == 200
+    r = client.request(method, f"{BASE}/{doc_id}{path}", headers=A, json=body)
     assert r.status_code == 200, f"{name} was blocked by a checkout"
 
 

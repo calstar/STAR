@@ -33,7 +33,7 @@ import { btn, dangerBtn, ghostBtn, primaryBtn, relativeTime } from '../lib/ui';
 import { readActive, writeActive } from '../lib/activeDesign';
 import { pickInitialDesign } from '../lib/initialDesign';
 import { applyUiState, snapshotUiState } from '../lib/designState';
-import { ChangeModal, CheckoutControl, CheckoutLostDialog, useCheckout } from '@stardesign-ui';
+import { ChangeModal, CheckoutControl, CheckoutLostDialog, useCheckout, useTeamDesigns } from '@stardesign-ui';
 import { Modal } from './ui';
 
 const AUTOSAVE_POLL_MS = 4000;
@@ -160,6 +160,11 @@ export function DesignVersions({ onRestore, onEditableChange, inline = false, re
     [documents, activeKey],
   );
 
+  // The team's designs: the main one, the STAR set and asking to edit
+  // (lib/stardesign-ui useTeamDesigns). Each changes which rows the list holds.
+  const relist = useCallback(async () => { setDocuments(await api.listDocuments()); }, []);
+  const team = useTeamDesigns(designApi, relist);
+
   // Apply a snapshot: sync the backend session first, then the app's state.
   const apply = useCallback(
     async (doc: api.EngineDesignDoc) => {
@@ -199,6 +204,8 @@ export function DesignVersions({ onRestore, onEditableChange, inline = false, re
   const checkout = useCheckout({
     api: designApi,
     ref: activeRef,
+    // A STAR design not shared with you opens read only: nothing to take.
+    editable: active?.editable !== false,
     reload: useCallback(async () => {
       if (activeRef) await openDoc(activeRef);
     }, [activeRef, openDoc]),
@@ -726,6 +733,9 @@ export function DesignVersions({ onRestore, onEditableChange, inline = false, re
           onShare={share}
           onLeave={leave}
           onCopy={copy}
+          featured={team.featured}
+          onFeature={team.onFeature}
+          curated={team.curated}
         />
       )}
 
