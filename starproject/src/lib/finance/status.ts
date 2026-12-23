@@ -2,14 +2,22 @@ import type { ReimbursementStatus } from "@prisma/client";
 
 // Who may move a reimbursement between statuses. "owner" is the member who filed
 // it in STARProject; "worker" is callink-worker through the worker API.
-export type Actor = "admin" | "owner" | "worker";
+//
+// No approval step here: approving is CalLink's (stage 2, a PVP's). Filing one puts
+// it straight in the worker's queue (approved), to be filed on CalLink under the
+// filer's own CalLink account. pending_approval and awaiting_send are from before
+// that; the owner or an officer sends them (into the queue, under their account).
+export type Actor = "admin" | "pvp" | "owner" | "worker";
+
+const STAFF_OR_OWNER: Actor[] = ["admin", "pvp", "owner"];
 
 const TRANSITIONS: Record<ReimbursementStatus, Partial<Record<ReimbursementStatus, Actor[]>>> = {
-  pending_approval: { approved: ["admin"], rejected: ["admin"], cancelled: ["admin", "owner"] },
-  approved: { submitting: ["worker"], cancelled: ["admin"] },
+  pending_approval: { approved: STAFF_OR_OWNER, rejected: ["admin", "pvp"], cancelled: STAFF_OR_OWNER },
+  awaiting_send: { approved: STAFF_OR_OWNER, rejected: ["admin", "pvp"], cancelled: STAFF_OR_OWNER },
+  approved: { submitting: ["worker"], cancelled: STAFF_OR_OWNER },
   // submitting -> approved is the worker releasing a dry run.
   submitting: { submitted: ["worker"], failed: ["worker"], approved: ["worker"] },
-  failed: { approved: ["admin"], cancelled: ["admin"] },
+  failed: { approved: STAFF_OR_OWNER, cancelled: STAFF_OR_OWNER },
   submitted: {},
   rejected: {},
   cancelled: {},
@@ -21,8 +29,9 @@ export function canTransition(from: ReimbursementStatus, to: ReimbursementStatus
 }
 
 export const STATUS_LABEL: Record<ReimbursementStatus, string> = {
-  pending_approval: "Pending approval",
-  approved: "Approved, queued",
+  pending_approval: "Not sent to CalLink",
+  awaiting_send: "Not sent to CalLink",
+  approved: "Queued for CalLink",
   submitting: "Filing on CalLink",
   submitted: "On CalLink",
   failed: "Filing failed",
@@ -69,6 +78,7 @@ export function displayStatus(r: {
   }
   const tone: Record<ReimbursementStatus, Tone> = {
     pending_approval: "amber",
+    awaiting_send: "amber",
     approved: "violet",
     submitting: "violet",
     submitted: "blue",
@@ -79,7 +89,7 @@ export function displayStatus(r: {
   return { key: r.status, label: STATUS_LABEL[r.status], tone: tone[r.status] };
 }
 
-/** Statuses an admin has to act on. */
+/** Statuses an officer should look at: a filing that failed or may have happened. */
 export function needsAdmin(r: { status: ReimbursementStatus; needsCheck: boolean }): boolean {
-  return r.status === "pending_approval" || r.status === "failed" || r.needsCheck;
+  return r.status === "failed" || r.needsCheck;
 }

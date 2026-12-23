@@ -657,7 +657,10 @@ int main(int argc, char* argv[]) {
     std::signal(SIGTERM, signalHandler);
 
     // Parse config once (paths + [calibration.*] params + per-sensor models) before the loaders.
-    const fsw::config::Config cal_cfg = fsw::config::load(config_path);
+    // Fail fast (STYLE S11): every problem listed, exit 78, before any socket opens.
+    fsw::config::Config cal_cfg;
+    if (const int rc = fsw::config::load_at_startup(config_path, "[Calibration]", cal_cfg))
+        return rc;
     auto or_default = [](const std::string& v, const char* d) {
         return v.empty() ? d : v;
     };
@@ -1541,8 +1544,25 @@ int main(int argc, char* argv[]) {
         return true;
     };
 
-    if (!connect_and_register())
-        return 1;
+    // Elodin may not be up yet (the units start together): retry with backoff, capped, logging
+    // each attempt, instead of exiting 1 (C6-9). The wait is sliced so SIGTERM/SIGINT still ends
+    // the service promptly; it then falls through to the normal shutdown path below and exits 0.
+    {
+        constexpr int kConnectBackoffStartMs = 250;
+        constexpr int kConnectBackoffMaxMs = 4000;
+        constexpr int kConnectWaitSliceMs = 100;
+        int backoff_ms = kConnectBackoffStartMs;
+        int attempt = 1;
+        while (running && !connect_and_register()) {
+            elodin_client.disconnect();  // a half-done attempt (connected, subscribe failed)
+            std::cerr << "[Cal] Elodin not reachable (attempt " << attempt << "), retrying in "
+                      << backoff_ms << " ms" << std::endl;
+            for (int waited = 0; running && waited < backoff_ms; waited += kConnectWaitSliceMs)
+                std::this_thread::sleep_for(std::chrono::milliseconds(kConnectWaitSliceMs));
+            backoff_ms = std::min(backoff_ms * 2, kConnectBackoffMaxMs);
+            ++attempt;
+        }
+    }
     // Allow read_packet() to yield every 1 s so a refused subscription is asked for again (below)
     // on the tracker's 1 s retry even when nothing else is arriving.
     elodin_client.set_recv_timeout_ms(1000);
@@ -1557,7 +1577,6 @@ int main(int argc, char* argv[]) {
     int packet_count = 0;
     static std::atomic<bool> logged_ch5{false};
     auto last_save = std::chrono::steady_clock::now();
-    std::map<uint16_t, int32_t> last_adc_map;
     // Every re-subscribe adds a copy of the command stream; handle each command once.
     fsw::calibration::CommandDedupe command_dedupe;
 
@@ -1572,7 +1591,6 @@ int main(int argc, char* argv[]) {
                 // Samples either side of the gap are not a continuous record; averaging
                 // across it would blend pre-disconnect codes into the next capture.
                 capture_window.clear();
-                last_adc_map.clear();
                 std::cout << "[Cal] Reconnected to Elodin" << std::endl;
             }
             continue;
@@ -1857,7 +1875,6 @@ int main(int argc, char* argv[]) {
 
             elodin_client.begin_batch();
             if (t->channel.kind == "PT") {
-                last_adc_map[uid] = code;
                 capture_window.push(uid, code, ts_ns, rx_ns);
                 const bool fac_ok = pt_calibration.is_calibrated(t->logical_ch);
                 const double psi_fac =
@@ -1880,7 +1897,6 @@ int main(int argc, char* argv[]) {
                 psi = std::isfinite(psi) ? std::clamp(psi, -3000.0, 20000.0) : 0.0;
                 publish(psi, cal_status);
             } else if (t->channel.kind == "LC") {
-                last_adc_map[uid] = code;
                 capture_window.push(uid, code, ts_ns, rx_ns);
                 const bool cubic_ok = lc_calibration.is_calibrated(t->logical_ch);
                 const double kg_cubic =
@@ -1980,7 +1996,6 @@ int main(int argc, char* argv[]) {
             const uint32_t hp_wire_adc = is_loop ? fsw::calibration::hp_pt_shunt_code(adc_u32) : 0u;
             const int32_t cal_adc = is_loop ? static_cast<int32_t>(hp_wire_adc) : adc_i32;
 
-            last_adc_map[uid] = cal_adc;
             capture_window.push(uid, cal_adc, ts_ns, rx_ns);
 
             const uint8_t pt_log_ch =
@@ -2072,7 +2087,6 @@ int main(int argc, char* argv[]) {
                                        // (cubic operator fit, or the datasheet physics formula).
             const uint16_t uid = resolve_lc_sensor_uid(type_lo, ch_eff, lc_boards);
 
-            last_adc_map[uid] = adc_i32;
             capture_window.push(uid, adc_i32, ts_ns, rx_ns);
 
             const uint8_t lc_log_ch =

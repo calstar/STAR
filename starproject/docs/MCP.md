@@ -285,12 +285,14 @@ defineTool(server, "archive_task", {
 
 ## Tools
 
-**PVPs only, for now:** every reimbursement tool (from `list_reimbursements` through
-`get_worker_status`, drafts included) and the purchase-request tools
-(`list_`/`get_`/`create_`/`approve_`/`reject_`/`cancel_purchase_request`) refuse anyone
-who is not a PVP (`src/lib/pvp.ts`), admins included, before they run
-(`guardedDefine` in `src/mcp/tools/_shared.ts`). The web pages are unchanged. The
-"admins only" notes below still apply on top.
+**Admins or PVPs:** every reimbursement tool (from `list_reimbursements` through
+`get_worker_status`, drafts included) refuses anyone who is neither an admin nor a PVP
+before it runs (`guardedDefine` in `src/mcp/tools/_shared.ts`); the notes below still
+apply on top (a reimbursement goes straight to CalLink under its filer's own connected CalLink
+account; there is no approval step in STARProject). **Purchase requests** are
+open to every member, as the page is (any member lists, reads and makes one, and cancels
+their own); `approve_`/`reject_purchase_request` refuse anyone who is not a PVP
+(`src/lib/pvp.ts`), admins included. The web pages are unchanged.
 The Finance tab's tools (`get_finance_overview`, accounts, planned income) are
 admins only, as the tab is; the budget-line tools are open to every member, as
 Subteams → Budget is.
@@ -301,14 +303,18 @@ Subteams → Budget is.
 | `health` | DB round-trip and counts | read |
 | `list_api_tokens` | Your tokens with their scopes (never the secret) | read |
 | `revoke_api_token` | Revoke one of your tokens | destructive |
-| `list_tasks` | The /tasks list with its filters (status, project + subprojects, subteam, assignee, mine, archived, search, due range, overdue, blocked); `{ total, tasks }`, paged. `archived` defaults to active, or all when status includes done | read |
-| `get_task` | One task by `taskId` or `number`: fields, assignees, creator, blockers both ways, project path, activity log | read |
+| `list_tasks` | The /tasks list with its filters (status, project + subprojects, subteam, assignee, mine, archived, search, due range, overdue, blocked); `{ total, tasks }`, paged. `archived` defaults to active, or all when status includes done. A PCB board's row carries `pcb` (current stage, stages) and is overdue when its current stage is | read |
+| `get_task` | One task by `taskId` or `number`: fields, assignees, creator, blockers both ways, project path, activity log, and `pcb` (stages) on a PCB board | read |
 | `board` | A project's (with subtree) or subteam's open tasks grouped by status, plus those done in the last 30 days in `done` (most recently completed first), sorted like the Board view | read |
 | `gantt` | A project's or subteam's timeline rows (`toGanttTasks`): dated open (not done) tasks with dependencies | read |
 | `my_tasks` | The home page's "My tasks": active tasks assigned to you, soonest due first | read |
 | `create_task` | New task in a project: title, description, priority, assignees, subteam, dates, points (admins only); returns it with its `#number` | write; logs created + assigned, emails assignees |
-| `update_task` | Edit any subset of fields; `null` clears priority / subteam / dates / description / blockedNote / points; `points` is admins only; `assigneeIds` replaces the set | idempotent; done ⇄ archived follows the UI |
-| `set_task_dates` | Start and due together (the Gantt drag) | idempotent |
+| `update_task` | Edit any subset of fields; `null` clears priority / subteam / dates / description / blockedNote / points; `points` is admins only; `assigneeIds` replaces the set. On a PCB board `assigneeIds`, and `dueDate` once a stage is dated, are refused: the stages set them | idempotent; done ⇄ archived follows the UI |
+| `set_task_dates` | Start and due together (the Gantt drag); a PCB board with dated stages must keep its due date | idempotent |
+| `set_pcb` | Make a task a PCB board: six stages (components, schematic, layout, review, solder, bringup), open, undated, unassigned; optional `altiumUrl` (null clears) | idempotent |
+| `update_pcb_stage` | One stage's `dueDate` (null clears), `status` (open / done / skipped) and `assigneeIds` (replaces). Then the task's assignees become everyone on any stage and its due date the last unskipped stage's. Nothing cascades | idempotent; logs each change, emails new assignees |
+| `shift_pcb_dates` | Move a whole board: its start and every stage date by `days` (the Gantt bar drag) | idempotent; one History row |
+| `remove_pcb` | Stop tracking a task as a PCB board; its stages go, its assignees and due date stay | destructive |
 | `move_task` | Kanban move: `status` plus `boardOrder`, or `afterTaskId` / `beforeTaskId` (midpoint of the neighbours on `boardProjectId`'s board -- that project and its subprojects, as the project page shows; default the task's own project); default end of column | idempotent |
 | `archive_task` | Hide from active lists, or `archived=false` to restore | idempotent |
 | `delete_task` | Permanent; returns `{deleted, number}` | destructive, admins only |
@@ -357,6 +363,7 @@ Subteams → Budget is.
 | `approve_purchase_request` | Approve a waiting request, all of it or the lines in `itemIds`; approved lines become Approved, the rest stay Planned | write; PVPs only |
 | `reject_purchase_request` | Reject a waiting request with a reason; lines stay Planned | write; PVPs only |
 | `cancel_purchase_request` | Withdraw a waiting request | write; its maker or a PVP |
+| `bulk_decide_purchase_requests` | The page's Set status on several waiting requests by PR number: `approve` (every line), `reject` (one `reason`), `cancel`. Each goes through the single-request action; returns `{ done, failed }` | destructive; approve/reject PVPs only, cancel its maker or a PVP |
 | `list_pvps` | The PVPs (purchase approvers), seed or added | read |
 | `add_pvp` / `remove_pvp` | Change the PVP list | PVPs only; the last PVP can't be removed |
 | `list_blockers` | By `taskId`: blocked-by and blocking lists; by `projectId`: every edge (the Gantt arrows) | read |
@@ -371,23 +378,26 @@ Subteams → Budget is.
 | `delete_subteam` | Delete a subteam; its tasks keep existing with no subteam; returns `tasksDetached` | admins only; destructive |
 | `list_users` | Everyone who has signed in (the assignee picker's team): id, email, name, displayName, isAdmin, createdAt, openTaskCount | read |
 | `get_user` | One user by `userId` or `email` (exactly one): the same summary plus `assignedTaskCount`, `archivedTaskCount`, `tasksByStatus`. Never settings or tokens | read |
-| `list_reimbursements` | Every reimbursement (STAR's and CalLink's), filtered by any of: `status`, `mine`, `review`, `search`, `person` (payee or submitter name), `vendor`, `minAmount`/`maxAmount` (dollars), `from`/`to` (Berkeley days), `schoolYear`, `source` (`callink`/`starproject`), `projectId`, `subteamId`; `sort` newest/oldest/largest/smallest, `limit`; `withItems` adds line items. Returns `{ total, totalCents, rows }` (totals before `limit`) | read |
+| `list_reimbursements` | Every reimbursement (STAR's and CalLink's), filtered by any of: `status`, `mine`, `review`, `search`, `person` (payee or submitter name), `vendor`, `minAmount`/`maxAmount` (dollars), `from`/`to` (Berkeley days), `schoolYear`, `source` (`callink`/`starproject`), `projectId`, `subteamId`; rows carry `projectLabel` and `subteamName`; `sort` newest/oldest/largest/smallest, `limit`; `withItems` adds line items. Returns `{ total, totalCents, rows }` (totals before `limit`) | read |
 | `get_reimbursement` | One reimbursement by R-number: fields, items + receipts, timeline, `can`; PII and receipt links redacted unless you are the payee, the filer or an admin | read |
 | `get_reimbursement_receipts` | A reimbursement's line items plus the receipt files: PDFs as embedded resources, images as images (`item` for one item; up to 20 MB per call). A CalLink receipt not yet held is downloaded for that call (callink-worker, up to 30 s wait) and kept; nothing is downloaded unless asked for | read; payee, filer and admins only |
 | `get_payee_defaults` | What the New reimbursement form pre-fills for you (saved profile, else your newest CalLink request, else account) | read |
-| `file_reimbursement` | File a reimbursement like the form: the form's fields plus `receipts` (base64 PDF/PNG/JPEG, one per item, under 4 MB); lands as `pending_approval` | write; same code path as `POST /api/finance/requests` |
+| `create_receipt_upload` | One-time upload links (`count`, 15 min) for receipt files: PUT the raw bytes (`curl -T receipt.pdf "<uploadUrl>"`, optional `&name=`) to `/api/mcp/uploads/<id>`, then name the `uploadId` in a receipt | write; only the minter can use an upload; deleted once filed |
+| `file_reimbursement` | File a reimbursement like the form: the form's fields plus `receipts`, one per item, each an `uploadId` from `create_receipt_upload` or inline base64 (PDF/PNG/JPEG under 4 MB); goes straight into the CalLink queue, filed under your own connected CalLink account | write; same code path as `POST /api/finance/requests` |
 | `draft_reimbursement` | Start a draft (D-number): any of the form's fields so far, plus `receipts` by item index; returns `problems`, what filing still needs | write; private to you |
 | `update_reimbursement_draft` | Change a draft: fields given replace (payee merges, `items` replaces the list), `receipts` set by item index, `removeReceipts` | write |
 | `list_reimbursement_drafts` / `get_reimbursement_draft` | Your drafts with their fields, receipts and `problems` | read |
 | `file_reimbursement_draft` | File a ready draft exactly as `file_reimbursement` does, then delete it | write; refused while it has problems |
 | `delete_reimbursement_draft` | Throw a draft away | destructive |
-| `approve_reimbursement` | Queue a pending reimbursement for the CalLink worker | admins only; write |
-| `reject_reimbursement` | Reject a pending reimbursement with a reason (≤1000 chars) | admins only; destructive (final) |
-| `retry_reimbursement` | Put a failed filing back in the queue | admins only; write |
-| `cancel_reimbursement` | Cancel before it reaches CalLink: the filer while pending, an admin also when approved or failed | destructive (final) |
-| `resolve_needs_check` | Record whether a filing the worker could not confirm is on CalLink (`filed`) | admins only; write |
-| `request_callink_login` | Ask callink-worker to sign in to CalLink (sends the Duo push) | admins only; write |
-| `get_worker_status` | The CalLink worker's last report and the sign-in banner state | admins only; read |
+| `send_reimbursement` | Send one never sent (`pending_approval`/`awaiting_send`, from before filing went straight to CalLink): queue it, to be filed under your own CalLink | its filer, admins or PVPs; write |
+| `reject_reimbursement` | Reject a pending or awaiting-send reimbursement with a reason (≤1000 chars) | admins or PVPs; destructive (final) |
+| `retry_reimbursement` | Put a failed filing back in the CalLink queue, to be filed under your own CalLink | its filer, admins or PVPs; write |
+| `cancel_reimbursement` | Cancel before it reaches CalLink: unsent, queued or failed | its filer, admins or PVPs; destructive (final) |
+| `bulk_set_reimbursement_status` | The list's Set status on several by R-number: `send`, `retry`, `reject` (`note` required), `cancel`, with the same per-status rules as the single tools. Returns `{ done, failed }` | destructive (reject/cancel are final) |
+| `resolve_needs_check` | Record whether a filing the worker could not confirm is on CalLink (`filed`); not filed becomes Filing failed, to retry | admins only; write |
+| `get_callink_connection` | Your own CalLink connection: CalNet ID, state, when it runs out, how many of yours are queued for it. Connecting (passphrase + Duo) is only on the Reimbursements page, never over MCP | read |
+| `disconnect_callink` | Disconnect your own CalLink; what you queued waits until you connect again | destructive |
+| `get_worker_status` | The CalLink worker's last report and every member's CalLink connection (who, CalNet ID, state, expiry) | admins only; read |
 | `tag_reimbursement` | Set the project and subteam a reimbursement counts under in the Finance tab's spending breakdown (left out stays, null clears) | write; admins or its filer |
 | `get_finance_overview` | The Finance tab for a school year: CalLink SUMMARY and other accounts, hand-kept accounts, spending (paid/pending by month, subteam, project), planned income, every subteam's budget; cents | admins only; read |
 | `create_finance_account` / `update_finance_account` | Add an account CalLink doesn't report (balance in dollars, may be negative); change one (left out stays; a CalLink account takes only its note) | admins only; write |

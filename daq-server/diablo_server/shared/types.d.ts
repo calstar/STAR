@@ -162,6 +162,24 @@ export interface CommandPayload {
          * start a hold. Omit to use the state's configured default.
          */
         holdMs?: number;
+        /**
+         * state_transition: what this ONE entry does with individual valves — hold a valve shut, or
+         * open it on its own delay instead of the delays CSV's. Keyed by actuator role name.
+         *
+         * Two jobs on the feed-characterization bench, both of which the CSVs cannot do because config
+         * is frozen for the life of a run: trimming the lead between the two mains until they open
+         * together, and running one tank at a time by holding the other side shut.
+         *
+         * Same authority and the same gate as holdMs: the SEQUENCER decides, it accepts a plan only
+         * for a state whose hold is client-settable (never the burn), only for valves that state's
+         * column OPENS, and it refuses WITHOUT TRANSITIONING — so a frame replayed after a reconnect
+         * cannot retime anything. `delayMs` is counted from state entry, and an explicit 0 is how a
+         * configured stagger is cancelled; omit a valve entirely to leave it on the CSV's timing.
+         */
+        valvePlan?: Record<string, {
+            shut?: boolean;
+            delayMs?: number;
+        }>;
     };
 }
 /**
@@ -213,6 +231,9 @@ export interface ConnectionStatus {
     resolutionPct?: number;
     /** Age of the newest delivered sample at the last flush, in ms. */
     lagMs?: number;
+    /** Calibrated channels (entity names, e.g. `PT2_Cal.CH1`) the backend has flagged stale: silent
+     *  while their raw channel delivers (D-SUB). Absent when there are none. */
+    staleChannels?: string[];
 }
 export interface MissionStartTime {
     missionStartTime: number;
@@ -247,11 +268,9 @@ export interface CalibrationStatusPayload {
     channels: CalibrationChannelStatus[];
     phase2Enabled: boolean;
     timestamp: number;
-    /** Absolute path of the calibration file that was loaded at startup, or null if none. */
-    calibrationFilePath?: string | null;
 }
 /** Commands the frontend sends to drive the calibration engine */
-export type CalibrationCommandType = 'capture_reference' | 'fit_channel' | 'reset_channel' | 'enable_phase2' | 'disable_phase2' | 'zero_all' | 'save_coefficients' | 'clear_calibration' | 'capture_cubic_point' | 'clear_cubic_channel' | 'capture_point' | 'new_calibration' | 'tare_lc' | 'clear_tare_lc';
+export type CalibrationCommandType = 'capture_reference' | 'fit_channel' | 'reset_channel' | 'enable_phase2' | 'disable_phase2' | 'zero_all' | 'capture_cubic_point' | 'clear_cubic_channel' | 'capture_point' | 'new_calibration' | 'tare_lc' | 'clear_tare_lc';
 export interface CalibrationCommand {
     commandType: CalibrationCommandType;
     sensorId?: number;
@@ -373,6 +392,17 @@ export interface BoardStatus {
     heartbeatTimes?: number[];
     /** Board-LAN DHCP status for this board's IP; absent when star-dhcp is not installed. */
     dhcp?: BoardDhcpStatus;
+    /**
+     * Lowercase hex SHA-256 of the firmware image the board reports running, from
+     * its heartbeat. This is the digest ESP-IDF appends to the app image, not
+     * sha256(firmware.bin); resolve it to a commit with
+     * firmware/tools/which_firmware.py. Absent until the board reports one; all
+     * zeros means the board could not compute it (its image does not verify) and
+     * is also what the board simulator sends.
+     */
+    firmwareDigest?: string;
+    /** Epoch ms when this digest was first seen, for display. */
+    firmwareSeenMs?: number;
 }
 /** What star-dhcp (dnsmasq) says about one board address. See backend/src/dhcp-status.ts. */
 export interface BoardDhcpStatus {

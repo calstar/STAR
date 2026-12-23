@@ -77,6 +77,15 @@ export function ReimbursementDetail({
             {d.callinkStage && ` (${d.callinkStage})`}
           </>
         )}
+        {d.filer && (
+          <>
+            {" · "}
+            {d.status === "submitted" ? "Filed on CalLink as " : "Files on CalLink as "}
+            {d.filer.name}
+            {d.filer.calnetId && d.status !== "submitted" && ` (${d.filer.calnetId})`}
+            {d.status === "approved" && !d.filer.connected && ", once they connect CalLink"}
+          </>
+        )}
       </p>
 
       {d.status === "rejected" && d.reviewNote && (

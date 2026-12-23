@@ -1,0 +1,35 @@
+input fixtures/bad/duplicate_key.toml readable=true bytes=48
+
+=== config::load
+EXCEPTION std::invalid_argument: [Config] fixtures/bad/duplicate_key.toml refused: line 3: not valid TOML: Error while parsing key-value pair: cannot redefine existing integer 'sensor_port'
+
+=== config::load_from_string
+EXCEPTION std::invalid_argument: [Config] config text refused: line 3: not valid TOML: Error while parsing key-value pair: cannot redefine existing integer 'sensor_port'
+
+=== StateMachine
+EXCEPTION std::invalid_argument: [Config] config text refused: line 3: not valid TOML: Error while parsing key-value pair: cannot redefine existing integer 'sensor_port'
+
+=== ActuatorCommander
+EXCEPTION std::invalid_argument: [Config] config text refused: line 3: not valid TOML: Error while parsing key-value pair: cannot redefine existing integer 'sensor_port'
+
+=== load_dynamic_states
+
+=== hold_rule_inputs
+fire_state = 255 "Unknown"
+fire_expiry = 255 "Unknown"
+fire isAllowed(state, expiry) = false
+parseHoldMs("1500") = true 1500
+parseHoldMs(" 250 ") = true 250
+parseHoldMs("0") = false 0
+parseHoldMs("1e3") = false 0
+parseHoldMs("-5") = false 0
+parseHoldMs("3600000") = true 3600000
+parseHoldMs("3600001") = false 0
+parseHoldMs("") = false 0
+parseHoldMs("12x") = false 0
+
+=== captured stdout
+
+=== captured stderr
+
+=== exit 1

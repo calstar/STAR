@@ -1,0 +1,40 @@
+vent["Fuel Fill Press"] = 0
+vent["Fuel Fill Vent"] = 0
+vent["Fuel Main"] = 0
+vent["Fuel Press"] = 1
+vent["Fuel Vent"] = 1
+vent["GN2 Vent"] = 1
+vent["GSE High Press Control"] = 0
+vent["GSE High Press Vent"] = 0
+vent["GSE LOX Fill Vent"] = 0
+vent["GSE Low Press Vent"] = 0
+vent["GSE Med Press Control"] = 0
+vent["LOX Dump"] = 0
+vent["LOX Fill"] = 0
+vent["LOX Main"] = 0
+vent["LOX Press"] = 1
+vent["LOX Vent"] = 1
+abort["Fuel Fill Press"] = 0
+abort["Fuel Fill Vent"] = 0
+abort["Fuel Main"] = 1
+abort["Fuel Press"] = 1
+abort["Fuel Vent"] = 1
+abort["GN2 Vent"] = 1
+abort["GSE High Press Control"] = 0
+abort["GSE High Press Vent"] = 0
+abort["GSE LOX Fill Vent"] = 0
+abort["GSE Low Press Vent"] = 0
+abort["GSE Med Press Control"] = 0
+abort["LOX Dump"] = 1
+abort["LOX Fill"] = 0
+abort["LOX Main"] = 1
+abort["LOX Press"] = 1
+abort["LOX Vent"] = 1
+packets.count = 0
+
+=== captured stdout
+
+=== captured stderr
+[ConfigBroadcast] config re-read refused, keeping the last good packets: [Config] config/config.toml refused: line 2: [network].sensor_port = 70000 is out of range (1 to 65535); line 3: [network].actuator_cmd_port = -1 is out of range (1 to 65535); line 6: [database].port = 65536 is out of range (1 to 65535); line 15: [logs].backend_udp_port = -8092 is out of range (1 to 65535); line 22: [boards.pt_board].send_port = -5 is out of range (1 to 65535); line 21: [boards.pt_board].listen_port = 65537 is out of range (1 to 65535); line 23: [boards.pt_board].active_connectors[0] = 0 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[1] = 256 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[2] = -1 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[3] = 300 is out of range (1 to 255); line 9: [controller_service].port = 0 is out of range (1 to 65535); line 12: [actuator_service].port = 99999 is out of range (1 to 65535)
+
+=== exit 0

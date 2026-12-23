@@ -28,7 +28,7 @@ export function assertValidProfileName(name: string): void {
 }
 
 /** Locate scripts/calibration/calibrations, covering dev (tsx) and dist layouts + cwd variants. */
-function getCalibrationsDir(): string {
+export function getCalibrationsDir(): string {
   // An explicit directory wins — the hermetic tests point this at a temp dir so they can never
   // touch the real live store (which the integration harness has already lost once).
   if (process.env.DAQ_CALIBRATIONS_DIR) return process.env.DAQ_CALIBRATIONS_DIR;
@@ -50,6 +50,17 @@ function getCalibrationsDir(): string {
  *  valve, so unlike the load-cell tare this file is never cleared at session start. */
 export function ballValveCalPath(): string {
   return path.join(getCalibrationsDir(), 'ball_valve_endpoints.json');
+}
+
+/** Ball valve closed/open command currents (ball-valve-current.ts), read by config_broadcast
+ *  (lib ValveCommandCurrent.hpp) every cycle. Not session-scoped, like the endpoints. */
+export function ballValveCurrentPath(): string {
+  return path.join(getCalibrationsDir(), 'ball_valve_currents.json');
+}
+
+/** Running trial currents (ball-valve-current.ts), read by config_broadcast every cycle. */
+export function ballValveTrialsPath(): string {
+  return path.join(getCalibrationsDir(), 'ball_valve_trials.json');
 }
 
 export function livePath(): string {

@@ -9,6 +9,7 @@
 import { ElodinClient, ElodinPacketType } from './elodin-client.js';
 import { readDeployedConfig } from './routes/config.js';
 import { t7Channels } from '../../shared/config-validation.js';
+import { boardSlot } from './sensor-config.js';
 
 // ── FNV-1a hash (matching db.hpp msg_id) ────────────────────────────────────
 
@@ -84,7 +85,10 @@ export const MAX_PAIR_ATTEMPTS = 12;
  *  provably a misattribution — and re-sending it would spawn a SECOND stream task for a live
  *  table, doubling its rate (the hazard documented above). Guarding on delivery makes that
  *  structurally impossible rather than merely unlikely. */
-const deliveredPairs = new Set<string>();
+const deliveredPairs = new Map<string, number>();
+/** When each pair still marked subscribed was last sent, for the liveness watch (D-SUB,
+ *  server/subscription-watch.ts): a pair is judged silent only against its own subscribe time. */
+const subscribedAtMs = new Map<string, number>();
 /** Rejected pairs awaiting a retry, with their backoff. */
 const rejectedPairs = new Map<string, { attempts: number; nextAttemptMs: number }>();
 /** Pairs that exhausted MAX_PAIR_ATTEMPTS — stop asking, and stop logging about it. */
@@ -106,7 +110,17 @@ function backoffMs(attempts: number): number {
 
 /** Record that the DB delivered a packet for this pair. */
 export function notePairDelivered(high: number, low: number): void {
-    deliveredPairs.add(`${high},${low}`);
+    deliveredPairs.set(`${high},${low}`, nowFn());
+}
+
+/** When the DB last delivered a row for `key` (`high,low`) on this connection; undefined if never. */
+export function pairDeliveredAtMs(key: string): number | undefined {
+    return deliveredPairs.get(key);
+}
+
+/** When `key` was last subscribed on this connection; undefined if it is not marked subscribed. */
+export function pairSubscribedAtMs(key: string): number | undefined {
+    return subscribedVTableStreamPairs.has(key) ? subscribedAtMs.get(key) : undefined;
 }
 
 /** Call on Elodin disconnect so the next connect re-sends all streams cleanly. */
@@ -114,6 +128,7 @@ export function clearSubscriptionState(): void {
     subscriptionGeneration++;
     runningPass = null;
     subscribedVTableStreamPairs.clear();
+    subscribedAtMs.clear();
     pendingSubscriptionReqIds.clear();
     deliveredPairs.clear();
     rejectedPairs.clear();
@@ -246,8 +261,7 @@ export function buildVTableStreamSubscriptionList(cfgIn?: unknown): Array<[numbe
             if (t === 'T7') continue;
             const id = Number(b.board_id ?? b.id ?? 0);
             if (!Number.isInteger(id) || id <= 0 || id > 255) continue;
-            const mod = id % 10;
-            const boardNumberRaw = mod === 0 ? 10 : mod;
+            const boardNumberRaw = boardSlot(id);
             const boardNumber = ((boardNumberRaw - 1) % 8) + 1;
             // active_connectors (active_connections is the older spelling) is the only
             // statement of which channels exist. No 1..num_sensors fallback: a board with an
@@ -337,6 +351,10 @@ export function buildVTableStreamSubscriptionList(cfgIn?: unknown): Array<[numbe
         : Array.from({ length: 255 }, (_, i) => i + 1);
     for (const id of heartbeatBoardIds) {
         addUnique(0x10, id);
+        // Firmware digest [0x11, board_id]. daq_bridge writes it only when a board's
+        // firmware changes, so this pair is usually silent -- that is not a dead
+        // table, and it must stay subscribed or a reflash goes unnoticed.
+        addUnique(0x11, id);
         for (let s = 0x60; s <= 0x6F; s++) addUnique(s, id);
     }
 
@@ -421,6 +439,7 @@ async function subscribeVTables(client: ElodinClient, cfg: unknown, generation: 
             const thisId = reqId++;
             pendingSubscriptionReqIds.set(thisId, key);
             subscribedVTableStreamPairs.add(key);
+            subscribedAtMs.set(key, nowFn());
             const ok = client.sendRawMessage(vtableStreamMsgId, ElodinPacketType.MSG, payload, thisId);
             if (ok) {
                 successCount++;

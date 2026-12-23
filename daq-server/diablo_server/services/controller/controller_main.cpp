@@ -38,6 +38,8 @@
 #include "control/RobustDDPController.hpp"
 #include "control/StateMachine.hpp"
 #include "net/DaqInterface.hpp"
+#include "net/TcpCommandServer.hpp"
+#include "service/StopSignals.hpp"
 
 /** Resolve path relative to config: paths like output/lut/... are relative to project root. */
 static std::string resolveConfigPath(const std::string& config_path, const std::string& path) {
@@ -51,12 +53,7 @@ static std::string resolveConfigPath(const std::string& config_path, const std::
 }
 
 // ── Signal handling ────────────────────────────────────────────────────
-static std::atomic<bool> g_running{true};
-
-static void signalHandler(int /*sig*/) {
-    std::cout << "\n[controller_service] Caught signal, shutting down…" << std::endl;
-    g_running = false;
-}
+static auto& g_running = fsw::service::running();
 
 // ── TCP control server (FIRE_START / FIRE_STOP) ─────────────────────────
 // The sequencer connects, sends "FIRE_START\n" or "FIRE_STOP\n", reads the reply, disconnects.
@@ -136,7 +133,9 @@ static void runControlServer(fsw::control::ControllerService* svc, uint16_t port
 
     struct sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
+    // Loopback only (SEC-4): the sequencer is the one client ([controller_service].host,
+    // 127.0.0.1). FIRE_START/FIRE_STOP must not be reachable from the LAN.
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons(port);
     if (bind(listen_fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
         std::cerr << "[ControllerService] ❌ Control bind(" << port
@@ -144,74 +143,16 @@ static void runControlServer(fsw::control::ControllerService* svc, uint16_t port
         ::close(listen_fd);
         return;
     }
+    // Kept: D-CTL (D17) — control/startup: S14, listen() status dropped, the service runs on with
+    // no TCP fire gate; loud half: none (the ready line below prints regardless; gap 6)
     ::listen(listen_fd, 4);
     std::cout << "[ControllerService] 🎮 Control server on TCP :" << port
               << "  (FIRE_START | FIRE_STOP)" << std::endl;
 
-    // Threads are counted and joined rather than detached, so none outlives `svc`.
-    struct Conn {
-        std::thread th;
-        int fd{-1};
-        std::atomic<bool> done{false};
-    };
-    std::vector<std::unique_ptr<Conn>> conns;
-
-    auto reap_finished = [&conns]() {
-        for (auto it = conns.begin(); it != conns.end();) {
-            if ((*it)->done.load()) {
-                if ((*it)->th.joinable())
-                    (*it)->th.join();
-                it = conns.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    };
-
-    while (g_running) {
-        reap_finished();
-
-        struct timeval tv{0, 10000};  // 10 ms — keeps the g_running check cheap and responsive
-        fd_set fds;
-        FD_ZERO(&fds);
-        FD_SET(listen_fd, &fds);
-        if (select(listen_fd + 1, &fds, nullptr, nullptr, &tv) <= 0)
-            continue;
-
-        int client = ::accept(listen_fd, nullptr, nullptr);
-        if (client < 0)
-            continue;
-
-        // Reap again before testing the cap, so a burst of short-lived connections inside one
-        // select() iteration is not counted against the limit after those threads have finished.
-        reap_finished();
-        if (conns.size() >= kMaxControlClients) {
-            // Say why rather than closing cold — a bare close() reaches the client as a TCP
-            // reset, indistinguishable from the service having crashed.
-            static const char kBusy[] = "ERR:too many connections\n";
-            ::send(client, kBusy, sizeof(kBusy) - 1, MSG_NOSIGNAL);
-            std::cerr << "[ControllerService] ⚠️  client limit (" << kMaxControlClients
-                      << ") reached — refusing connection" << std::endl;
-            ::close(client);
-            continue;
-        }
-
-        auto conn = std::make_unique<Conn>();
-        conn->fd = client;
-        Conn* raw = conn.get();
-        conn->th = std::thread([raw, svc]() {
-            handleControlClient(raw->fd, svc);
-            raw->done = true;
-        });
-        conns.push_back(std::move(conn));
-    }
-
-    // Wake anything parked in recv() so shutdown does not wait out the 5 s timeout, then join.
-    for (const auto& c : conns)
-        ::shutdown(c->fd, SHUT_RDWR);
-    for (const auto& c : conns)
-        if (c->th.joinable())
-            c->th.join();
+    fsw::net::serveTcpClients(listen_fd, g_running, {kMaxControlClients, "[ControllerService] ⚠️  "},
+                              [svc](int fd) {
+                                  handleControlClient(fd, svc);
+                              });
 
     ::close(listen_fd);
 }
@@ -289,7 +230,7 @@ int main(int argc, char* argv[]) {
                 }
             }
             if (!f.is_open()) {
-                std::cerr << "❌ No config.toml found. Using defaults." << std::endl;
+                std::cerr << "❌ No config.toml found." << std::endl;
             }
         }
         if (f.is_open()) {
@@ -300,7 +241,11 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    const fsw::config::Config cfg = fsw::config::load(config_path);
+    // Fail fast (STYLE S11): every problem listed, exit 78, before any socket opens. A missing
+    // file is one of them; this used to start the controller on built-in defaults (C2-4).
+    fsw::config::Config cfg;
+    if (const int rc = fsw::config::load_at_startup(config_path, "[controller_service]", cfg))
+        return rc;
 
     // Populate the config-declared [[states]] in THIS process before any name→id resolution below.
     // The controller is a separate process from the sequencer and never called this; without it,
@@ -487,8 +432,9 @@ int main(int argc, char* argv[]) {
     }
 
     // ── Install signal handlers ────────────────────────────────────────
-    std::signal(SIGINT, signalHandler);
-    std::signal(SIGTERM, signalHandler);
+    fsw::service::installStopHandlers(fsw::service::ShutdownNotice::kPrintThenStop,
+                                      "\n[controller_service] Caught signal, shutting down…",
+                                      fsw::service::Sigpipe::kDefault);
 
     // ── Start ──────────────────────────────────────────────────────────
     if (!service.start(loop_hz)) {

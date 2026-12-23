@@ -45,11 +45,14 @@ model User {
   payeeProfile            PayeeProfile?
   createdReimbursements   Reimbursement[]      @relation("ReimbursementCreatedBy")
   approvedReimbursements  Reimbursement[]      @relation("ReimbursementApprovedBy")
+  filedReimbursements     Reimbursement[]      @relation("ReimbursementFiler")
+  callinkConnection       CallinkConnection?
   reimbursementEvents     ReimbursementEvent[] @relation("ReimbursementEventActor")
   apiTokens               ApiToken[]
   oauthCodes              OAuthCode[]
   designReParts           TaskManufacturing[]  @relation("ManufacturingDesignRe")
   manufacturingReParts    TaskManufacturing[]  @relation("ManufacturingMfgRe")
+  pcbStages               TaskPcbStage[]       @relation("PcbStageAssignee")
   createdBomItems         BomItem[]            @relation("BomItemCreatedBy")
   purchasedBomItems       BomItem[]            @relation("BomItemPurchaser")
   createdPurchaseRequests PurchaseRequest[]    @relation("PurchaseRequestCreatedBy")
@@ -58,6 +61,7 @@ model User {
   plannedIncome           PlannedIncome[]      @relation("PlannedIncomeCreatedBy")
   createdBudgetLines      BudgetLine[]         @relation("BudgetLineCreatedBy")
   reimbursementDrafts     ReimbursementDraft[]
+  receiptUploads          ReceiptUpload[]
   outreachTouches         OutreachTouch[]      @relation("OutreachTouchActor")
 }
 
@@ -227,7 +231,7 @@ model EmailQueueItem {
   id        String    @id @default(cuid())
   userId    String
   user      User      @relation(fields: [userId], references: [id])
-  kind      String // "assigned"
+  kind      String // "assigned", or "stage_ready:<stage>" when a PCB stage comes up
   taskId    String?
   taskTitle String
   projectId String?
@@ -289,6 +293,8 @@ model Task {
   activities    Activity[]
   // Present only for a manufacturing task: the part's details.
   manufacturing TaskManufacturing?
+  // Present only for a PCB task: its Altium link and its six stages.
+  pcb           TaskPcb?
   bomItems      BomItem[]
 
   @@index([projectId, status])
@@ -313,6 +319,49 @@ model TaskManufacturing {
   mfgRe      User?    @relation("ManufacturingMfgRe", fields: [mfgReId], references: [id], onDelete: SetNull)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+}
+
+// A board as one task: a task is a PCB task exactly when it has this row, made
+// with all six stages (src/lib/pcb.ts). The stages are a fixed list, not a
+// workflow: each has its own assignees, due date and open/done/skipped, and
+// the task's assignees and due date follow them (src/lib/actions/pcb.ts). The
+// task's status stays the person's to set. Deleted with its task.
+model TaskPcb {
+  taskId    String         @id
+  task      Task           @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  altiumUrl String?
+  stages    TaskPcbStage[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+}
+
+model TaskPcbStage {
+  id        String         @id @default(cuid())
+  taskId    String
+  pcb       TaskPcb        @relation(fields: [taskId], references: [taskId], onDelete: Cascade)
+  stage     PcbStage
+  status    PcbStageStatus @default(open)
+  dueDate   DateTime?
+  assignees User[]         @relation("PcbStageAssignee")
+  updatedAt DateTime       @updatedAt
+
+  @@unique([taskId, stage])
+}
+
+// In board order: the order src/lib/pcb.ts PCB_STAGES walks them in.
+enum PcbStage {
+  components
+  schematic
+  layout
+  review
+  solder
+  bringup
+}
+
+enum PcbStageStatus {
+  open
+  done
+  skipped
 }
 
 // Display-only dependency edges: "task is blocked by blockedByTask". No cascade
@@ -392,7 +441,8 @@ enum ReimbursementSource {
 
 enum ReimbursementStatus {
   pending_approval // waiting for an admin
-  approved // queued for the worker
+  awaiting_send // an admin approved it; it sits here until a PVP sends it to CalLink
+  approved // a PVP sent it: queued for the worker
   submitting // claimed by the worker (leaseUntil), or outcome unknown (needsCheck)
   submitted // on CalLink; its CalLink status is in callinkStatus
   failed // the worker could not file it; an admin can retry
@@ -428,6 +478,12 @@ model Reimbursement {
 
   approvedById String?
   approvedBy   User?   @relation("ReimbursementApprovedBy", fields: [approvedById], references: [id])
+
+  // Whose CalLink account files it: whoever put it in the queue (the member who
+  // filed it, or who pressed Send or Retry). The worker files it only with that
+  // member's connected CalLink session, so it waits while they aren't connected.
+  filerId String?
+  filer   User?   @relation("ReimbursementFiler", fields: [filerId], references: [id], onDelete: SetNull)
 
   // What the money went to, for the Finance tab's spending breakdown. The member
   // picks them on the form; an admin tags imported requests in the detail card.
@@ -525,6 +581,27 @@ model ReceiptFile {
 }
 
 // Receipt bytes, in their own table so no query that lists receipts loads them.
+// A receipt an agent uploads straight to us, for MCP clients that would otherwise
+// have to inline the file as base64. create_receipt_upload mints the row and a
+// one-time key (only its SHA-256 is kept); the agent PUTs the bytes to
+// /api/mcp/uploads/<id>?key=<key> before expiresAt, then names the id in a
+// receipt. Only the user who minted it can use it; it is deleted once a filing or
+// draft has taken a copy, and expired rows are swept when new ones are minted.
+model ReceiptUpload {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyHash    String
+  fileName   String?
+  mimeType   String?
+  data       Bytes?
+  uploadedAt DateTime?
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+
+  @@index([expiresAt])
+}
+
 model ReceiptBlob {
   receiptId String      @id
   receipt   ReceiptFile @relation(fields: [receiptId], references: [id], onDelete: Cascade)
@@ -570,18 +647,29 @@ model PayeeProfile {
 // The worker's last report: whether its CalLink session is alive and when it
 // last scraped. One row, id "callink".
 model WorkerStatus {
-  id               String    @id
-  session          String // ok | expired
-  sessionExpiresAt DateTime? // CalLink logins last a fixed 24 h from sign-in
-  lastSeenAt       DateTime
-  lastScrapeAt     DateTime?
-  note             String?
-  // An admin's "Sign in to CalLink" button: requested → running → waiting_duo → ok | failed.
-  loginState       String?
-  loginRequestedAt DateTime?
-  loginRequestedBy String?
-  loginUpdatedAt   DateTime?
-  loginNote        String?
+  id           String    @id
+  lastSeenAt   DateTime
+  lastScrapeAt DateTime?
+  note         String?
+}
+
+// A member's CalLink, connected from /reimbursements. They give their CalNet ID
+// and passphrase once; STARProject holds the passphrase in memory only until
+// callink-worker takes it (never in the database), the worker signs in and Duo
+// pushes to their phone, and the worker keeps only the cookies. CalLink logins
+// last a fixed 24 h, after which they connect again.
+model CallinkConnection {
+  userId      String    @id
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  calnetId    String // the CalNet ID it signs in as (not secret)
+  // requested -> running -> waiting_duo -> ok | failed; ok becomes expired when CalLink drops it.
+  state       String
+  note        String?
+  duoCode     String? // the number verified Duo Push asks them to type on their phone
+  requestedAt DateTime
+  updatedAt   DateTime
+  expiresAt   DateTime? // when CalLink's 24 h login runs out
+  checkedAt   DateTime? // the worker last confirmed the session against CalLink
 }
 
 // ---- the Finance tab (admins only) -----------------------------------------------

@@ -27,6 +27,8 @@ from .axis import Axis
 from .barrowman_body import body_aero
 from .barrowman_fins import fin_set_aero
 from .fins import (
+    degenerate_fin_note,
+    degenerate_fin_reason,
     detect_fin_faces,
     fin_set_aero_from_faces,
     fins_symmetric,
@@ -221,6 +223,8 @@ class StabilityResult:
     #: Margin against angle of attack with the body lift included, and the critical
     #: angle where it reaches zero (``high_aoa``). None without a mass or a CP.
     high_aoa: "HighAoA | None" = None
+    #: Why detected fin faces were ignored, when they were (``AeroCore.fin_note``).
+    fin_note: str | None = None
 
     @property
     def cp_from_nose(self) -> float:
@@ -250,6 +254,9 @@ class AeroCore:
     #: The fin faces the fin set was read from (given or detected), so a later pass
     #: over the same fins -- the drag geometry's section -- need not detect them again.
     fin_faces: list | None = None
+    #: Set when fin faces were found but rejected as not forming a fin (see
+    #: ``fins.degenerate_fin_reason``); the result then has no fins, and says why.
+    fin_note: str | None = None
 
 
 def aero_core(
@@ -294,6 +301,7 @@ def aero_core(
     fin_count = 0
     fin_cna = 0.0
     fin_pf = None
+    fin_note = None
     if include_fins:
         if fin_faces is None:
             fin_faces = detect_fin_faces(store.iter_faces(), axis, profile.r_max)
@@ -306,14 +314,20 @@ def aero_core(
             fin_aero, fin_pf = fin_set_aero_from_faces(
                 fin_geo, axis, body_radius=profile.r_max, r_ref=profile.r_max, n_fins=n_fins, mach=mach
             )
-            fin_count = fin_pf.n_fins
-            fin_cna = fin_aero.cna
-            contributions.append(CPContribution(cna=fin_aero.cna, cp_axial=fin_aero.cp))
+            reason = degenerate_fin_reason(fin_pf)
+            if reason is not None:
+                fin_pf = None
+                fin_note = degenerate_fin_note(reason)
+            else:
+                fin_count = fin_pf.n_fins
+                fin_cna = fin_aero.cna
+                contributions.append(CPContribution(cna=fin_aero.cna, cp_axial=fin_aero.cp))
 
     cp_axial, cna_total = merge_cp(contributions)
     return AeroCore(
         profile, axis, cp_axial, cna_total, fin_count, fin_cna, fin_pf,
         body_cna=aero.cna, body_cp_axial=aero.cp, fin_faces=fin_faces if include_fins else None,
+        fin_note=fin_note,
     )
 
 
@@ -476,6 +490,7 @@ def compute_stability(
         axis_direction=axis.direction.tolist(),
         fin_symmetric=fins_symmetric(fin_pf.azimuths) if fin_pf is not None else True,
         high_aoa=at_aoa,
+        fin_note=core.fin_note,
     )
 
 

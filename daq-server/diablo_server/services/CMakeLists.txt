@@ -4,24 +4,13 @@
 set(COMMON_INCLUDES
     ${CMAKE_CURRENT_SOURCE_DIR}/../lib/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../transport/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../archive/legacy/utl
 )
 
 find_package(Eigen3 REQUIRED)
 
 # ── Sequencer Service ─────────────────────────────────────────────────────────
 # State machine, actuator commanding, abort, FIRE lifecycle
-add_executable(sequencer_service
-    sequencer/sequencer_main.cpp
-    sequencer/SequencerService.cpp
-    sequencer/StateMachine.cpp
-    sequencer/ActuatorCommander.cpp
-    sequencer/AbortBroadcaster.cpp
-    sequencer/HoldTimer.cpp
-    sequencer/ScriptStates.cpp
-    sequencer/ScriptRunner.cpp
-    sequencer/PressureFeed.cpp
-)
+add_executable(sequencer_service sequencer/sequencer_main.cpp ${SEQUENCER_SOURCES})
 target_include_directories(sequencer_service PRIVATE ${COMMON_INCLUDES})
 target_link_libraries(sequencer_service
     fsw_daq_lib daq_comms_lib daqv2_comms
@@ -44,6 +33,14 @@ target_link_libraries(controller_service
 # ── Calibration Service ───────────────────────────────────────────────────────
 add_executable(calibration_service calibration/calibration_main.cpp)
 target_include_directories(calibration_service PRIVATE ${COMMON_INCLUDES})
+# No floating-point contraction (a*b+c -> fma) in this target. The abort thresholds are ADC codes
+# found by bisecting the streaming conversion (invert_abort_psi_to_adc / select_pt_psi), and
+# whether gcc fused those multiply-adds used to depend on how it inlined unrelated code in this
+# file, so a last-bit change could move a code (D-WP9-FMA). Pinned by
+# test/characterization/calibration/abort_codes.py.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(calibration_service PRIVATE -ffp-contract=off)
+endif()
 target_link_libraries(calibration_service
     fsw_daq_lib daq_comms_lib Eigen3::Eigen Threads::Threads pthread ${RT_LIBRARY}
 )
@@ -81,22 +78,6 @@ target_link_libraries(ota_service fsw_daq_lib Threads::Threads pthread ${RT_LIBR
 # ── T7 Bridge ─────────────────────────────────────────────────────────────────
 # LabJack T7 analog inputs over Ethernet -> Elodin (inputs only). See t7_bridge/CMakeLists.txt.
 add_subdirectory(t7_bridge)
-
-# ── uWebSockets (optional, for future fsw_web_bridge) ────────────────────────
-set(USOCKETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external/uWebSockets")
-if(EXISTS "${USOCKETS_DIR}/uSockets/src")
-    file(GLOB USOCKETS_SOURCES
-        "${USOCKETS_DIR}/uSockets/src/*.c"
-        "${USOCKETS_DIR}/uSockets/src/eventing/*.c"
-        "${USOCKETS_DIR}/uSockets/src/crypto/*.c"
-    )
-    add_library(usockets STATIC ${USOCKETS_SOURCES})
-    target_include_directories(usockets PUBLIC ${USOCKETS_DIR}/uSockets/src)
-    target_compile_definitions(usockets PRIVATE LIBUS_USE_OPENSSL)
-    target_compile_options(usockets PRIVATE -Wno-deprecated-declarations)
-else()
-    message(STATUS "uWebSockets not found, skipping usockets")
-endif()
 
 install(TARGETS
     sequencer_service controller_service calibration_service

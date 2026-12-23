@@ -1,0 +1,7 @@
+EXCEPTION [Config] fixtures/bad/fire_flow_bad.toml refused: line 29: [[states]] #4 id = 300 is out of range (0 to 255); line 38: [[states]] #6 name "Idle" is already the name of [[states]] #1; state names must be unique
+
+=== captured stdout
+
+=== captured stderr
+
+=== exit 1

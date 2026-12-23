@@ -32,18 +32,14 @@
 #include "elodin/DatabaseConfig.hpp"
 #include "elodin/ElodinClient.hpp"
 #include "net/DaqInterface.hpp"
+#include "service/StopSignals.hpp"
 
 namespace {
-std::atomic<bool> g_running{true};
+auto& g_running = fsw::service::running();
 std::atomic<uint8_t> g_engine_state{0};
 
 // How long read_packet() waits before yielding so the loop can re-check g_running.
 constexpr int kElodinRecvTimeoutMs = 3000;
-
-void signalHandler(int /*sig*/) {
-    std::cout << "\n[HeartbeatService] Shutting down..." << std::endl;
-    g_running = false;
-}
 
 constexpr uint8_t SERVER_HEARTBEAT_TYPE = 2;
 constexpr uint8_t DIABLO_VERSION = 0;
@@ -214,7 +210,10 @@ int main(int argc, char* argv[]) {
 
     // Precedence: defaults < config file < CLI flags. (broadcast_ip/port fall back to
     // [server_heartbeat] inside the parser.)
-    const fsw::config::Config cfg = fsw::config::load(config_path);
+    // Fail fast (STYLE S11): every problem listed, exit 78, before any socket opens.
+    fsw::config::Config cfg;
+    if (const int rc = fsw::config::load_at_startup(config_path, "[HeartbeatService]", cfg))
+        return rc;
     std::string elodin_host = cli_elodin_host.value_or(cfg.heartbeat_service.elodin_host);
     uint16_t elodin_port = cli_elodin_port ? static_cast<uint16_t>(*cli_elodin_port)
                                            : cfg.heartbeat_service.elodin_port;
@@ -225,8 +224,9 @@ int main(int argc, char* argv[]) {
     uint16_t broadcast_port = cli_broadcast_port ? static_cast<uint16_t>(*cli_broadcast_port)
                                                  : cfg.heartbeat_service.broadcast_port;
 
-    signal(SIGINT, signalHandler);
-    signal(SIGTERM, signalHandler);
+    fsw::service::installStopHandlers(fsw::service::ShutdownNotice::kPrintThenStop,
+                                      "\n[HeartbeatService] Shutting down...",
+                                      fsw::service::Sigpipe::kDefault);
 
     // UDP broadcast socket
     int sock = socket(AF_INET, SOCK_DGRAM, 0);
@@ -249,6 +249,8 @@ int main(int argc, char* argv[]) {
             close(sock);
             return 1;
         }
+        // Kept: D-BIND (D17) — observation/startup: S14, bindToDaqInterface's bool dropped; loud
+        // half: its own cerr line (DaqInterface.cpp:198, 202)
         fsw::net::bindToDaqInterface(sock, nic.address, "HeartbeatService");
     }
 
@@ -261,6 +263,17 @@ int main(int argc, char* argv[]) {
         close(sock);
         return 1;
     }
+
+    // Loopback copy of each heartbeat for the backend, which raises an operator alert when they
+    // stop (C6-3). Its own unbound socket: the broadcast one may be pinned to the board NIC.
+    // Best effort — a failure here never touches the boards' heartbeat.
+    const uint16_t monitor_port = cfg.server_heartbeat.monitor_port;
+    int monitor_sock = monitor_port != 0 ? socket(AF_INET, SOCK_DGRAM, 0) : -1;
+    struct sockaddr_in monitor_dest;
+    memset(&monitor_dest, 0, sizeof(monitor_dest));
+    monitor_dest.sin_family = AF_INET;
+    monitor_dest.sin_port = htons(monitor_port);
+    monitor_dest.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     std::cout << "[HeartbeatService] Started — interval=" << interval_ms
               << "ms broadcast=" << broadcast_ip << ":" << broadcast_port << std::endl;
@@ -278,8 +291,12 @@ int main(int argc, char* argv[]) {
         auto pkt = buildHeartbeatPacket(engine_state);
         ssize_t sent = sendto(sock, pkt.data(), pkt.size(), 0,
                               reinterpret_cast<struct sockaddr*>(&dest), sizeof(dest));
-        if (sent == static_cast<ssize_t>(pkt.size()))
+        if (sent == static_cast<ssize_t>(pkt.size())) {
             count++;
+            if (monitor_sock >= 0)
+                sendto(monitor_sock, pkt.data(), pkt.size(), 0,
+                       reinterpret_cast<struct sockaddr*>(&monitor_dest), sizeof(monitor_dest));
+        }
 
         auto now = std::chrono::steady_clock::now();
         if (std::chrono::duration<double>(now - last_log).count() >= 10.0) {
@@ -293,6 +310,8 @@ int main(int argc, char* argv[]) {
     }
 
     close(sock);
+    if (monitor_sock >= 0)
+        close(monitor_sock);
     elodin_thread.join();
     std::cout << "[HeartbeatService] Stopped." << std::endl;
     return 0;

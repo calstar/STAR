@@ -1,0 +1,7 @@
+EXCEPTION [Config] fixtures/bad/duplicate_key.toml refused: line 3: not valid TOML: Error while parsing key-value pair: cannot redefine existing integer 'sensor_port'
+
+=== captured stdout
+
+=== captured stderr
+
+=== exit 1

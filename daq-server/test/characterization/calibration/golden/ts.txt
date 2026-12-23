@@ -1,0 +1,1316 @@
+
+== calibration-handler.ts ==
+elodin capture_reference ok = ["publish [46,0] c054b1ed301e62180100350800807a43","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin capture_reference no ref = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"capture_reference requires sensorId and a numeric referencePressure (PSI)\"}}"]
+elodin capture_reference bad ref = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"capture_reference requires sensorId and a numeric referencePressure (PSI)\"}}"]
+elodin capture_reference not active = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 9 on Board 21 is not a valid PT/LC channel\"}}"]
+elodin capture_reference uid form = ["publish [46,0] c054b1ed301e6218010069100000803f","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin capture_cubic_point = ["publish [46,0] c054b1ed301e621803009b0800409c44","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin capture_cubic_point bad = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"capture_cubic_point requires sensorId and a numeric referencePressure (PSI)\"}}"]
+elodin clear_cubic_channel = ["publish [46,0] c054b1ed301e62180400370800000000","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin clear_cubic_channel none = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"clear_cubic_channel requires sensorId and boardId\"}}"]
+elodin tare_lc one = ["publish [46,0] c054b1ed301e62180800691000000000","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin tare_lc all = ["publish [46,0] c054b1ed301e62180800000000000000","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin clear_tare_lc one = ["publish [46,0] c054b1ed301e621808006e100000803f","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin clear_tare_lc all zero = ["publish [46,0] c054b1ed301e6218080000000000803f","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin tare_lc unknown = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Unknown channel for tare_lc: CH5 on board 42\"}}"]
+elodin tare_lc t7 = ["publish [46,0] c054b1ed301e62180800a81f00000000","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin capture_point = ["publish [46,0] c054b1ed301e62180500aa1f000050c0","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin capture_point big ref = ["publish [46,0] c054b1ed301e6218050035080000807f","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin capture_point not active = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 2 on Board 81 is not a valid PT/LC channel\"}}"]
+elodin new_calibration = ["publish [46,0] c054b1ed301e621806006a1000000000","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin new_calibration none = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"new_calibration requires sensorId and boardId\"}}"]
+elodin enable_phase2 = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin disable_phase2 = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin reset_channel = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"reset_channel is not supported from the GUI; edit adjustments on disk or restart calibration_service.\"}}","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin zero_all = ["publish [46,0] c054b1ed301e62180000000000000000","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin save_coefficients = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin clear_calibration = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+  host after clear_calibration = {"raw":{"<Map>":[[2101,5]]}}
+elodin unknown = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+elodin null payload = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+no-elodin capture_reference ok = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — start calibration_service and DB; cannot forward capture_reference.\"}}"]
+no-elodin capture_reference no ref = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"capture_reference requires sensorId and a numeric referencePressure (PSI)\"}}"]
+no-elodin capture_reference bad ref = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"capture_reference requires sensorId and a numeric referencePressure (PSI)\"}}"]
+no-elodin capture_reference not active = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 9 on Board 21 is not a valid PT/LC channel\"}}"]
+no-elodin capture_reference uid form = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — start calibration_service and DB; cannot forward capture_reference.\"}}"]
+no-elodin capture_cubic_point = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — start calibration_service and DB; cannot forward capture_cubic_point.\"}}"]
+no-elodin capture_cubic_point bad = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"capture_cubic_point requires sensorId and a numeric referencePressure (PSI)\"}}"]
+no-elodin clear_cubic_channel = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — cannot forward clear_cubic_channel.\"}}"]
+no-elodin clear_cubic_channel none = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"clear_cubic_channel requires sensorId and boardId\"}}"]
+no-elodin tare_lc one = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — cannot forward tare_lc.\"}}"]
+no-elodin tare_lc all = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — cannot forward tare_lc.\"}}"]
+no-elodin clear_tare_lc one = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — cannot forward clear_tare_lc.\"}}"]
+no-elodin clear_tare_lc all zero = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — cannot forward clear_tare_lc.\"}}"]
+no-elodin tare_lc unknown = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Unknown channel for tare_lc: CH5 on board 42\"}}"]
+no-elodin tare_lc t7 = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — cannot forward tare_lc.\"}}"]
+no-elodin capture_point = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — start calibration_service and DB; cannot forward capture_point.\"}}"]
+no-elodin capture_point big ref = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — start calibration_service and DB; cannot forward capture_point.\"}}"]
+no-elodin capture_point not active = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 2 on Board 81 is not a valid PT/LC channel\"}}"]
+no-elodin new_calibration = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Elodin not connected — cannot forward new_calibration.\"}}"]
+no-elodin new_calibration none = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"new_calibration requires sensorId and boardId\"}}"]
+no-elodin enable_phase2 = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+no-elodin disable_phase2 = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+no-elodin reset_channel = ["send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"reset_channel is not supported from the GUI; edit adjustments on disk or restart calibration_service.\"}}","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+no-elodin zero_all = ["broadcast {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"ZERO ALL failed: Elodin not connected. Start calibration_service and the database.\"}}","broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+no-elodin save_coefficients = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+no-elodin clear_calibration = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+  host after clear_calibration = {"raw":{"<Map>":[[2101,5]]}}
+no-elodin unknown = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+no-elodin null payload = ["broadcast {\"type\":\"calibration_status\",\"timestamp\":1757000000123,\"payload\":{\"channels\":[],\"phase2Enabled\":true,\"timestamp\":1757000000123,\"message\":\"Robust calibration runs in calibration_service (FSW); GUI displays Elodin streams.\"}}"]
+publishCalibrationReload + publishClearAllTares = ["publish [46,0] c054b1ed301e62180700000000000000","publish [46,0] c054b1ed301e6218080000000000803f"]
+publish without elodin = []
+fallback board maps sensor 1 = "publish [46,0] c054b1ed301e6218050035080000803f"
+fallback board maps sensor 3 = "send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 3 on Board 21 is not a valid PT/LC channel\"}}"
+fallback board maps sensor 4 = "send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 4 on Board 21 is not a valid PT/LC channel\"}}"
+fallback board maps sensor 7 = "send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 7 on Board 21 is not a valid PT/LC channel\"}}"
+fallback board maps sensor 10 = "send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 10 on Board 21 is not a valid PT/LC channel\"}}"
+fallback board maps sensor 11 = "send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 11 on Board 21 is not a valid PT/LC channel\"}}"
+fallback channel map sensor 1 = "send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 1 on Board 1 is not a valid PT/LC channel\"}}"
+fallback channel map sensor 3 = "publish [46,0] c054b1ed301e6218050067000000803f"
+fallback channel map sensor 4 = "send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 4 on Board 1 is not a valid PT/LC channel\"}}"
+fallback channel map sensor 7 = "publish [46,0] c054b1ed301e621805006b000000803f"
+fallback channel map sensor 10 = "send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 10 on Board 1 is not a valid PT/LC channel\"}}"
+fallback channel map sensor 11 = "send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 11 on Board 1 is not a valid PT/LC channel\"}}"
+fallback nothing sensor 1 = "publish [46,0] c054b1ed301e6218050065000000803f"
+fallback nothing sensor 3 = "publish [46,0] c054b1ed301e6218050067000000803f"
+fallback nothing sensor 4 = "publish [46,0] c054b1ed301e6218050068000000803f"
+fallback nothing sensor 7 = "publish [46,0] c054b1ed301e621805006b000000803f"
+fallback nothing sensor 10 = "publish [46,0] c054b1ed301e621805006e000000803f"
+fallback nothing sensor 11 = "send {\"type\":\"error\",\"timestamp\":1757000000123,\"payload\":{\"message\":\"Channel 11 on Board 1 is not a valid PT/LC channel\"}}"
+unreadable config, channel 105 = "publish [46,0] c054b1ed301e6218050069000000803f"
+
+== lc-tare.ts ==
+tarePath = "<TMP>/calibrations/lc_tare.json"
+COMPONENT_TARED = "force_kg_tared"
+absent: map = {"<Map>":[]}
+absent: expand = [{"entity":"LC2_Cal.CH1","component":"force_kg","value":30.5,"timestamp":1},{"entity":"LC2_Cal.CH1","component":"raw_adc","value":123,"timestamp":1},{"entity":"LC2_Cal.CH6","component":"force_kg","value":-2,"timestamp":2},{"entity":"T71_Cal.AIN4","component":"force_kg","value":125,"timestamp":3},{"entity":"LC9_Cal.CH9","component":"force_kg","value":7,"timestamp":4},{"entity":"LC2_Cal.CH1","component":"force_kg","value":"<NaN>","timestamp":5},{"entity":"LC2_Cal.CH1","component":"force_kg_tared","value":30.5,"timestamp":1},{"entity":"LC2_Cal.CH6","component":"force_kg_tared","value":-2,"timestamp":2},{"entity":"T71_Cal.AIN4","component":"force_kg_tared","value":125,"timestamp":3},{"entity":"LC9_Cal.CH9","component":"force_kg_tared","value":7,"timestamp":4}]
+fixture: map = {"<Map>":[["LC2_Cal.CH1",{"uid":4201,"offsetKg":17.5,"adcAtTare":1100000,"setAtMs":1757000020000}],["LC2_Cal.CH6",{"uid":4206,"offsetKg":0,"adcAtTare":4000000,"setAtMs":1757000021000}],["T71_Cal.AIN4",{"uid":8104,"offsetKg":1.25,"adcAtTare":2500,"setAtMs":1757000022000}]]}
+fixture: offsets = [17.5,0,1.25,0,0]
+fixture: expand = [{"entity":"LC2_Cal.CH1","component":"force_kg","value":30.5,"timestamp":1},{"entity":"LC2_Cal.CH1","component":"raw_adc","value":123,"timestamp":1},{"entity":"LC2_Cal.CH6","component":"force_kg","value":-2,"timestamp":2},{"entity":"T71_Cal.AIN4","component":"force_kg","value":125,"timestamp":3},{"entity":"LC9_Cal.CH9","component":"force_kg","value":7,"timestamp":4},{"entity":"LC2_Cal.CH1","component":"force_kg","value":"<NaN>","timestamp":5},{"entity":"LC2_Cal.CH1","component":"force_kg_tared","value":13,"timestamp":1},{"entity":"LC2_Cal.CH6","component":"force_kg_tared","value":-2,"timestamp":2},{"entity":"T71_Cal.AIN4","component":"force_kg_tared","value":123.75,"timestamp":3},{"entity":"LC9_Cal.CH9","component":"force_kg_tared","value":7,"timestamp":4}]
+fixture: current = [{"entity":"LC2_Cal.CH1","uid":4201,"offsetKg":17.5,"adcAtTare":1100000,"setAtMs":1757000020000},{"entity":"LC2_Cal.CH6","uid":4206,"offsetKg":0,"adcAtTare":4000000,"setAtMs":1757000021000},{"entity":"T71_Cal.AIN4","uid":8104,"offsetKg":1.25,"adcAtTare":2500,"setAtMs":1757000022000}]
+no force rows: expand returns same array = true
+changed: map = {"<Map>":[["LC2_Cal.CH1",{"uid":4201,"offsetKg":20,"adcAtTare":1100000,"setAtMs":5}],["LC2_Cal.CH6",{"uid":4206,"offsetKg":1,"adcAtTare":4100000,"setAtMs":6}]]}
+torn: map (held) = {"<Map>":[["LC2_Cal.CH1",{"uid":4201,"offsetKg":20,"adcAtTare":1100000,"setAtMs":5}],["LC2_Cal.CH6",{"uid":4206,"offsetKg":1,"adcAtTare":4100000,"setAtMs":6}]]}
+no tares array: map (held) = {"<Map>":[["LC2_Cal.CH1",{"uid":4201,"offsetKg":20,"adcAtTare":1100000,"setAtMs":5}],["LC2_Cal.CH6",{"uid":4206,"offsetKg":1,"adcAtTare":4100000,"setAtMs":6}]]}
+removed: map = {"<Map>":[]}
+rewritten: map = {"<Map>":[["LC2_Cal.CH1",{"uid":4201,"offsetKg":17.5,"adcAtTare":1100000,"setAtMs":1757000020000}],["LC2_Cal.CH6",{"uid":4206,"offsetKg":0,"adcAtTare":4000000,"setAtMs":1757000021000}],["T71_Cal.AIN4",{"uid":8104,"offsetKg":1.25,"adcAtTare":2500,"setAtMs":1757000022000}]]}
+clearTareFile: exists = false
+after clearTareFile: map = {"<Map>":[]}
+--- run lc_tare.jsonl ---
+{"entity":"LC2_Cal.CH1","uid":4201,"event":"set","offsetKg":17.5,"adcAtTare":1100000,"setAtMs":1757000020000,"appliedAtMs":1757000000123}
+{"entity":"LC2_Cal.CH6","uid":4206,"event":"set","offsetKg":0,"adcAtTare":4000000,"setAtMs":1757000021000,"appliedAtMs":1757000000123}
+{"entity":"T71_Cal.AIN4","uid":8104,"event":"set","offsetKg":1.25,"adcAtTare":2500,"setAtMs":1757000022000,"appliedAtMs":1757000000123}
+{"entity":"LC2_Cal.CH1","uid":4201,"event":"recal","offsetKg":20,"adcAtTare":1100000,"setAtMs":5,"appliedAtMs":1757000000123}
+{"entity":"LC2_Cal.CH6","uid":4206,"event":"set","offsetKg":1,"adcAtTare":4100000,"setAtMs":6,"appliedAtMs":1757000000123}
+{"entity":"T71_Cal.AIN4","uid":8104,"event":"clear","offsetKg":0,"adcAtTare":2500,"setAtMs":1757000022000,"appliedAtMs":1757000000123}
+{"entity":"LC2_Cal.CH1","uid":4201,"event":"clear","offsetKg":0,"adcAtTare":1100000,"setAtMs":5,"appliedAtMs":1757000000123}
+{"entity":"LC2_Cal.CH6","uid":4206,"event":"clear","offsetKg":0,"adcAtTare":4100000,"setAtMs":6,"appliedAtMs":1757000000123}
+{"entity":"LC2_Cal.CH1","uid":4201,"event":"set","offsetKg":17.5,"adcAtTare":1100000,"setAtMs":1757000020000,"appliedAtMs":1757000000123}
+{"entity":"LC2_Cal.CH6","uid":4206,"event":"set","offsetKg":0,"adcAtTare":4000000,"setAtMs":1757000021000,"appliedAtMs":1757000000123}
+{"entity":"T71_Cal.AIN4","uid":8104,"event":"set","offsetKg":1.25,"adcAtTare":2500,"setAtMs":1757000022000,"appliedAtMs":1757000000123}
+
+--- end run lc_tare.jsonl ---
+no run dir: map = {"<Map>":[["LC2_Cal.CH1",{"uid":4201,"offsetKg":17.5,"adcAtTare":1100000,"setAtMs":1757000020000}],["LC2_Cal.CH6",{"uid":4206,"offsetKg":0,"adcAtTare":4000000,"setAtMs":1757000021000}],["T71_Cal.AIN4",{"uid":8104,"offsetKg":1.25,"adcAtTare":2500,"setAtMs":1757000022000}]]}
+no run dir: jsonl unchanged lines = 12
+
+== ball-valve-cal.ts ==
+constants = [496,2482,100,1000,3]
+ballValveCalPath = "<TMP>/calibrations/ball_valve_endpoints.json"
+percentOpen ideal = [0,0,0,1.2084592145015105,25.377643504531722,27.895266868076536,50,75.73011077542799,95.87109768378652,100,100,0,"<NaN>","<NaN>"]
+percentOpen closed only = [0,0,0,0,21.253985122210413,23.910733262486715,47.23698193411265,74.38894792773645,95.64293304994686,100,100,0,"<NaN>","<NaN>"]
+percentOpen open only = [0,0,0,1.5957446808510638,33.51063829787234,36.83510638297872,66.02393617021278,100,100,100,100,0,"<NaN>","<NaN>"]
+percentOpen both = [0,0,0,0,25.53191489361702,28.191489361702125,51.54255319148936,78.72340425531915,100,100,100,0,"<NaN>","<NaN>"]
+percentOpen reversed = [100,100,100,100,74.46808510638297,71.80851063829788,48.45744680851064,21.27659574468085,0,0,0,100,"<NaN>","<NaN>"]
+percentOpen narrow = ["<NaN>","<NaN>","<NaN>","<NaN>","<NaN>","<NaN>","<NaN>","<NaN>","<NaN>","<NaN>","<NaN>","<NaN>","<NaN>","<NaN>"]
+percentOpen exact span = [0,0,0,0,0,50,100,100,100,100,100,0,"<NaN>","<NaN>"]
+parseEndpointsFile = {"<Map>":[["BV1_Cal.CH1",{"closedCounts":500,"closedAtMs":1,"openCounts":2470,"openAtMs":2}],["BV1_Cal.CH2",{"openCounts":2400,"openAtMs":"<undefined>"}],["BV2_Cal.CH10",{"closedCounts":480.5,"closedAtMs":"n"}]]}
+parseEndpointsFile(garbage) THREW = "SyntaxError"
+parseEndpointsFile(empty obj) = {"<Map>":[]}
+apply, no endpoints = [{"entity":"BV1_Cal.CH1","component":"position_pct","value":6.5,"timestamp":1},{"entity":"BV1_Cal.CH1","component":"raw_adc","value":600,"timestamp":1},{"entity":"BV1_Cal.CH1","component":"cal_status","value":1,"timestamp":1}]
+capture closed, one sample = {"ok":false,"error":"No live position from this valve in the last second. Is a session running?"}
+capture closed = {"ok":true,"endpoints":{"closedCounts":602,"closedAtMs":1757000000500}}
+capture open too close = {"ok":false,"error":"This reads 621 counts, within 100 of the stored fully closed reading (602). Is the valve actually open?"}
+capture open = {"ok":true,"endpoints":{"closedCounts":602,"closedAtMs":1757000000500,"openCounts":2391,"openAtMs":1757000002100}}
+apply with endpoints = [{"entity":"BV1_Cal.CH1","component":"position_pct","value":50.19564002235886,"timestamp":1},{"entity":"BV1_Cal.CH1","component":"raw_adc","value":1500,"timestamp":1},{"entity":"BV1_Cal.CH1","component":"cal_status","value":1,"timestamp":1}]
+apply no signal = [{"entity":"BV1_Cal.CH1","component":"position_pct","value":0,"timestamp":1},{"entity":"BV1_Cal.CH1","component":"raw_adc","value":10,"timestamp":1},{"entity":"BV1_Cal.CH1","component":"cal_status","value":2,"timestamp":1}]
+capture while no signal in window = {"ok":false,"error":"The position loop reads below 2 mA (no signal). Check the valve power and feedback wiring."}
+apply other entity, raw missing = [{"entity":"BV1_Cal.CH2","component":"position_pct","value":3,"timestamp":1}]
+apply non-BV = [{"entity":"PT1_Cal.CH1","component":"position_pct","value":50,"timestamp":1},{"entity":"PT1_Cal.CH1","component":"raw_adc","value":1500,"timestamp":1},{"entity":"PT1_Cal.CH1","component":"cal_status","value":1,"timestamp":1}]
+capture bad entity = {"ok":false,"error":"PT1_Cal.CH1 is not a ball valve channel"}
+snapshot = [{"entity":"BV1_Cal.CH1","endpoints":{"closedCounts":602,"closedAtMs":1757000000500,"openCounts":2391,"openAtMs":1757000002100},"liveCounts":2094,"noSignal":true}]
+snapshot later (window empty) = [{"entity":"BV1_Cal.CH1","endpoints":{"closedCounts":602,"closedAtMs":1757000000500,"openCounts":2391,"openAtMs":1757000002100},"liveCounts":null,"noSignal":false}]
+--- ball_valve_endpoints.json ---
+{
+  "valves": {
+    "BV1_Cal.CH1": {
+      "closed_counts": 602,
+      "closed_at_ms": 1757000000500,
+      "open_counts": 2391,
+      "open_at_ms": 1757000002100
+    }
+  }
+}
+
+--- end ball_valve_endpoints.json ---
+--- ball_valve_endpoints.json after clear ---
+{
+  "valves": {}
+}
+
+--- end ball_valve_endpoints.json after clear ---
+loadEndpoints = {"<Map>":[]}
+
+== routes/calibration-profiles.ts ==
+assertValidProfileName("default")
+assertValidProfileName("restored-sep05")
+assertValidProfileName("a")
+assertValidProfileName("A_b-9")
+assertValidProfileName("-x") THREW = "Invalid profile name \"-x\" (use letters, digits, _ or -, max 64 chars)"
+assertValidProfileName("_x") THREW = "Invalid profile name \"_x\" (use letters, digits, _ or -, max 64 chars)"
+assertValidProfileName("") THREW = "Invalid profile name \"\" (use letters, digits, _ or -, max 64 chars)"
+assertValidProfileName("has space") THREW = "Invalid profile name \"has space\" (use letters, digits, _ or -, max 64 chars)"
+assertValidProfileName("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
+assertValidProfileName("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx") THREW = "Invalid profile name \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" (use letters, digits, _ or -, max 64 chars)"
+assertValidProfileName("../etc") THREW = "Invalid profile name \"../etc\" (use letters, digits, _ or -, max 64 chars)"
+assertValidProfileName("é") THREW = "Invalid profile name \"é\" (use letters, digits, _ or -, max 64 chars)"
+paths = ["<TMP>/calibrations/cubic_calibration.json","<TMP>/calibrations/lc_tare.json","<TMP>/calibrations/profiles","<TMP>/calibrations/ball_valve_endpoints.json"]
+list (no profiles dir) = {"profiles":[],"active":""}
+save with no live store THREW = "No live calibration to save (capture some points first)"
+newBlankCalibration() with nothing on disk
+--- live after blank-from-nothing ---
+{
+  "cubic_state": {}
+}
+--- end live after blank-from-nothing ---
+newBlankCalibration() from default
+--- live after blank-from-default ---
+{
+  "calibration_adc_norm_min": {},
+  "calibration_adc_norm_scale": {},
+  "calibration_poly_coeffs": {},
+  "calibration_polynomials": {},
+  "cubic_state": {
+    "2101": {
+      "active_model": "cubic",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 1,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 1,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Fuel Upstream",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2102": {
+      "active_model": "physics",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 2,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 2,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "GSE Low",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2103": {
+      "active_model": "cubic",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 3,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 3,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Fuel Downstream",
+      "status": "uncalibrated",
+      "updatedAt": 1788577382.258884,
+      "fitCurve": []
+    },
+    "2104": {
+      "active_model": "cubic",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 4,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 4,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Chamber Mid PT 1",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2105": {
+      "active_model": "robust",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 5,
+      "degree": 0,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 5,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Ox Upstream",
+      "status": "uncalibrated",
+      "updatedAt": 1788577373.470213
+    },
+    "2106": {
+      "active_model": "cubic",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 6,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 6,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "GN2 Regulated",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2107": {
+      "active_model": "cubic",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 7,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 7,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Ox Downstream",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2108": {
+      "active_model": "cubic",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 8,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 8,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Chamber Mid PT 2",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2109": {
+      "active_model": "cubic",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 9,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 9,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Chamber Throat PT 1",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2110": {
+      "active_model": "cubic",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 10,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 10,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Chamber Throat PT 2",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2201": {
+      "active_model": "physics",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 1,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 11,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "GSE High",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2202": {
+      "active_model": "physics",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 2,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 12,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Excitation V",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2203": {
+      "active_model": "physics",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 3,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 13,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "GSE Mid",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "2204": {
+      "active_model": "physics",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 4,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 14,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "GN2 High",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    },
+    "6001": {
+      "active_model": "cubic",
+      "adcNormMin": 0,
+      "adcNormScale": 1,
+      "boardId": 60,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 1,
+      "degree": 0,
+      "last_error": 0,
+      "logicalCh": 91,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 0,
+      "fitCurve": []
+    }
+  },
+  "framework": "cubic",
+  "generated_unix": 1788577385.861982,
+  "sensor_type": "PT",
+  "unit": "PSI"
+}
+--- end live after blank-from-default ---
+list = {"profiles":[{"name":"default","active":false},{"name":"restored-sep05","active":false}],"active":""}
+load restored-sep05
+live == restored-sep05 = true
+list after load = {"profiles":[{"name":"default","active":false},{"name":"restored-sep05","active":true}],"active":"restored-sep05"}
+load missing THREW = "Calibration profile \"missing\" not found"
+load invalid name THREW = "Invalid profile name \"../x\" (use letters, digits, _ or -, max 64 chars)"
+save as mine
+list after save = {"profiles":[{"name":"default","active":false},{"name":"mine","active":true},{"name":"restored-sep05","active":false}],"active":"mine"}
+newBlankCalibration("blank1") from live restored-sep05
+--- profiles/blank1.json ---
+{
+  "calibration_adc_norm_min": {},
+  "calibration_adc_norm_scale": {},
+  "calibration_poly_coeffs": {},
+  "calibration_polynomials": {},
+  "cubic_state": {
+    "2101": {
+      "active_model": "physics",
+      "adcNormMin": 214829164.8828125,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 1,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 1,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Fuel Fill Vent",
+      "status": "uncalibrated",
+      "updatedAt": 1788657554.9556522
+    },
+    "2102": {
+      "active_model": "physics",
+      "adcNormMin": 706461387.6302084,
+      "adcNormScale": 860068972.046875,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 2,
+      "degree": 3,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 2,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Fuel Upstream",
+      "status": "uncalibrated",
+      "updatedAt": 1788657554.983277
+    },
+    "2103": {
+      "active_model": "physics",
+      "adcNormMin": 618715876.7756697,
+      "adcNormScale": 870437145.7734375,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 3,
+      "degree": 3,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 3,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Dome CTRL",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.01101
+    },
+    "2104": {
+      "active_model": "physics",
+      "adcNormMin": 204089748.8828125,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 4,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 4,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Low Press",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.0379975
+    },
+    "2105": {
+      "active_model": "cubic",
+      "adcNormMin": 207457781.84375,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 5,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 5,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.0661223
+    },
+    "2106": {
+      "active_model": "cubic",
+      "adcNormMin": 212169061.5,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 6,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 6,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.0940077
+    },
+    "2107": {
+      "active_model": "cubic",
+      "adcNormMin": 219537716.0546875,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 7,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 7,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.121902
+    },
+    "2108": {
+      "active_model": "cubic",
+      "adcNormMin": 223005910.2734375,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 8,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 8,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.1496136
+    },
+    "2109": {
+      "active_model": "cubic",
+      "adcNormMin": 229158422.453125,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 9,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 9,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.1770077
+    },
+    "2110": {
+      "active_model": "cubic",
+      "adcNormMin": 251027659.671875,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 10,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 10,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.2055533
+    },
+    "2201": {
+      "active_model": "physics",
+      "adcNormMin": 489696551.1629464,
+      "adcNormScale": 166212264.78125,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 1,
+      "degree": 3,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 11,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "GN2 High",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.2326682
+    },
+    "2202": {
+      "active_model": "physics",
+      "adcNormMin": 1579726099.15625,
+      "adcNormScale": 1,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 2,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 12,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Excitation V",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.2598808
+    },
+    "2203": {
+      "active_model": "physics",
+      "adcNormMin": 498706788.21875,
+      "adcNormScale": 165743768.2734375,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 3,
+      "degree": 3,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 13,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Dome Mid",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.2838912
+    },
+    "2204": {
+      "active_model": "physics",
+      "adcNormMin": 491031395.08928573,
+      "adcNormScale": 166056566.3984375,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 4,
+      "degree": 3,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 14,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "High Press",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.3100572
+    }
+  },
+  "framework": "cubic",
+  "generated_unix": 1788657555.3180325,
+  "sensor_type": "PT",
+  "unit": "PSI"
+}
+--- end profiles/blank1.json ---
+live == blank1 = true
+newBlankCalibration("bad name") THREW = "Invalid profile name \"bad name\" (use letters, digits, _ or -, max 64 chars)"
+list after blank1 = {"profiles":[{"name":"blank1","active":true},{"name":"default","active":false},{"name":"mine","active":false},{"name":"restored-sep05","active":false}],"active":"blank1"}
+create copy2 from default
+create blank3
+create existing THREW = "Calibration profile \"copy2\" already exists"
+create from missing THREW = "Calibration profile \"nope\" not found"
+copy2 == default = true
+--- profiles/blank3.json ---
+{
+  "calibration_adc_norm_min": {},
+  "calibration_adc_norm_scale": {},
+  "calibration_poly_coeffs": {},
+  "calibration_polynomials": {},
+  "cubic_state": {
+    "2101": {
+      "active_model": "physics",
+      "adcNormMin": 214829164.8828125,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 1,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 1,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Fuel Fill Vent",
+      "status": "uncalibrated",
+      "updatedAt": 1788657554.9556522
+    },
+    "2102": {
+      "active_model": "physics",
+      "adcNormMin": 706461387.6302084,
+      "adcNormScale": 860068972.046875,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 2,
+      "degree": 3,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 2,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Fuel Upstream",
+      "status": "uncalibrated",
+      "updatedAt": 1788657554.983277
+    },
+    "2103": {
+      "active_model": "physics",
+      "adcNormMin": 618715876.7756697,
+      "adcNormScale": 870437145.7734375,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 3,
+      "degree": 3,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 3,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Dome CTRL",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.01101
+    },
+    "2104": {
+      "active_model": "physics",
+      "adcNormMin": 204089748.8828125,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 4,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 4,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Low Press",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.0379975
+    },
+    "2105": {
+      "active_model": "cubic",
+      "adcNormMin": 207457781.84375,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 5,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 5,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.0661223
+    },
+    "2106": {
+      "active_model": "cubic",
+      "adcNormMin": 212169061.5,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 6,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 6,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.0940077
+    },
+    "2107": {
+      "active_model": "cubic",
+      "adcNormMin": 219537716.0546875,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 7,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 7,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.121902
+    },
+    "2108": {
+      "active_model": "cubic",
+      "adcNormMin": 223005910.2734375,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 8,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 8,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.1496136
+    },
+    "2109": {
+      "active_model": "cubic",
+      "adcNormMin": 229158422.453125,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 9,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 9,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.1770077
+    },
+    "2110": {
+      "active_model": "cubic",
+      "adcNormMin": 251027659.671875,
+      "adcNormScale": 1,
+      "boardId": 21,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 10,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 10,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.2055533
+    },
+    "2201": {
+      "active_model": "physics",
+      "adcNormMin": 489696551.1629464,
+      "adcNormScale": 166212264.78125,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 1,
+      "degree": 3,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 11,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "GN2 High",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.2326682
+    },
+    "2202": {
+      "active_model": "physics",
+      "adcNormMin": 1579726099.15625,
+      "adcNormScale": 1,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 2,
+      "degree": 1,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 12,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Excitation V",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.2598808
+    },
+    "2203": {
+      "active_model": "physics",
+      "adcNormMin": 498706788.21875,
+      "adcNormScale": 165743768.2734375,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 3,
+      "degree": 3,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 13,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "Dome Mid",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.2838912
+    },
+    "2204": {
+      "active_model": "physics",
+      "adcNormMin": 491031395.08928573,
+      "adcNormScale": 166056566.3984375,
+      "boardId": 22,
+      "coeffs": {
+        "A": 0,
+        "B": 0,
+        "C": 0,
+        "D": 0
+      },
+      "connector": 4,
+      "degree": 3,
+      "fitCurve": [],
+      "last_error": 0,
+      "logicalCh": 14,
+      "numPoints": 0,
+      "points": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "role": "High Press",
+      "status": "uncalibrated",
+      "updatedAt": 1788657555.3100572
+    }
+  },
+  "framework": "cubic",
+  "generated_unix": 1788657555.3180325,
+  "sensor_type": "PT",
+  "unit": "PSI"
+}
+--- end profiles/blank3.json ---
+create blank5 from a torn live store
+--- profiles/blank5.json ---
+{
+  "cubic_state": {}
+}
+--- end profiles/blank5.json ---
+create blank6 from an odd store
+--- profiles/blank6.json ---
+{
+  "cubic_state": {
+    "1": null,
+    "2": {
+      "coeffs": {
+        "A": 0,
+        "Z": 0
+      },
+      "points": [],
+      "extra": true,
+      "numPoints": 0,
+      "fitCurve": [],
+      "polyCoeffs": [],
+      "rmse": 0,
+      "last_error": 0,
+      "status": "uncalibrated"
+    }
+  },
+  "lc_calibration_polynomials": {},
+  "other": 5
+}
+--- end profiles/blank6.json ---
+remove blank3
+remove missing
+remove invalid THREW = "Invalid profile name \"../x\" (use letters, digits, _ or -, max 64 chars)"
+newBlankCalibration() clears active
+list final = {"profiles":[{"name":"blank1","active":false},{"name":"blank5","active":false},{"name":"blank6","active":false},{"name":"copy2","active":false},{"name":"default","active":false},{"name":"mine","active":false},{"name":"restored-sep05","active":false}],"active":""}
+files = ["ball_valve_endpoints.json","cubic_calibration.default.json","cubic_calibration.json","profiles/.active","profiles/bad name.json","profiles/blank1.json","profiles/blank5.json","profiles/blank6.json","profiles/copy2.json","profiles/default.json","profiles/mine.json","profiles/notes.txt","profiles/restored-sep05.json"]
+--- profiles/.active ---
+
+--- end profiles/.active ---

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "control/StateMachine.hpp"
+#include "control/ValvePlan.hpp"
 #include "elodin/ElodinClient.hpp"
 
 namespace sequencer {
@@ -86,8 +87,19 @@ public:
      * the CSV's per-actuator delays as a staged schedule; on the 1 Hz republish it sends the
      * settled (final) positions with no delay. Without that split the republish would re-arm every
      * pending delay once a second and the schedule would never finish.
+     *
+     * @param plan optional per-run override of the two CSVs — a valve held shut, or opened on its
+     *        own delay instead of the column's. Null (and empty) is the CSVs alone, byte for byte
+     *        what this did before plans existed.
+     *
+     *        Only read on a transition, and then REMEMBERED for as long as the state is current
+     *        (see active_plan_). The remembering is not an optimisation: the 1 Hz republish sends
+     *        the settled positions again, and a republish that resolved them from the column alone
+     *        opened a valve the plan was holding shut one second into the run — the entry commanded
+     *        it closed, correctly, and the first republish then opened it. A plan has to be a
+     *        property of the state's occupancy, not of the instant it was entered.
      */
-    void applyForState(State state, bool is_transition = false);
+    void applyForState(State state, bool is_transition = false, const ValvePlan* plan = nullptr);
 
     /**
      * Start the 1 Hz continuous re-send loop for the given state.
@@ -157,6 +169,20 @@ public:
     /** Drop every script position. Called on any transition, beside clearAllManualOverrides. */
     void clearScriptPositions();
 
+    /**
+     * Abandon every delayed stage still waiting to fire, and forget which roles were waiting.
+     *
+     * Called on abort entry. An abort applies its column with is_transition=false, which does not
+     * bump the stage generation, so without this a delayed stage armed by the state being left
+     * still landed after the abort's batch and moved a valve the way the pre-abort state wanted.
+     * Clearing pending_roles_ matters as much: a role still waiting on its delay was skipped by
+     * the abort's batch and by its republish, so the abort never commanded it at all.
+     *
+     * When this returns, no stage of an earlier schedule is mid-send and none can start: a stage
+     * checks the generation and sends under stage_emit_mutex_, which this takes to bump it.
+     */
+    void cancelPendingStages();
+
     /** Set the Elodin client for publishing commanded state [0x32, ch] to the DB. */
     /**
      * Which state hands PWM actuators to controller_service. During it this commander stops
@@ -183,6 +209,18 @@ private:
     std::map<std::string, ActuatorRole> roles_;
     /** state -> actuator -> delay in seconds, from state_machine_actuator_delays.csv. */
     std::map<std::string, std::map<std::string, double>> state_actuator_delays_;
+
+    /**
+     * The plan the CURRENT state was entered with, and which state that was.
+     *
+     * Keyed by state so it cannot leak: an abort entry does not come through the transition path
+     * that clears this, and a plan silently applying to the abort state's column would be a valve
+     * held shut during an abort. Entering any other state makes it inert, and the next transition
+     * into this one (with or without a plan of its own) replaces it.
+     */
+    std::mutex plan_mutex_;
+    ValvePlan active_plan_;
+    State active_plan_state_{State::UNKNOWN};
     /** Bumped on every transition so an in-flight delayed stage from the previous state aborts
      *  instead of landing after we have already moved on. */
     State fire_state_{State::FIRE};
@@ -193,6 +231,10 @@ private:
      *  and any delay longer than the republish period could never be observed. */
     std::set<std::string> pending_roles_;
     std::mutex pending_roles_mutex_;
+    /** Held by a delayed stage across its generation check and its send, and by
+     *  cancelPendingStages() while it bumps the generation, so a cancel cannot slip between a
+     *  stage's check and its send. Never held by anything else. */
+    std::mutex stage_emit_mutex_;
     // CSV: state_name → { actuator_name → logical_pos (0 or 1) }
     std::map<std::string, std::map<std::string, int>> state_actuators_;
 

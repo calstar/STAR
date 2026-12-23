@@ -28,9 +28,9 @@ vi.mock('../routes/calibration-profiles.js', () => ({
 const { expandWithTare, loadTareMap, tareOffsetKg, clearTareFile, resetTareState, setRunDir, currentTares } =
   await import('../lc-tare.js');
 
-function writeTares(entries: Array<{ entity: string; uid?: number; adc?: number; kg: number }>): void {
+function writeTares(entries: Array<{ entity: string; uid?: unknown; adc?: number; kg: number }>): void {
   const tares = entries.map((e) => ({
-    uid: e.uid ?? 4201,
+    uid: 'uid' in e ? e.uid : 4201,
     entity: e.entity,
     adc_at_tare: e.adc ?? 1000,
     offset_kg: e.kg,
@@ -193,10 +193,18 @@ describe('live stream and reconnect backfill agree', () => {
     // A wiring assertion, deliberately narrow: it checks the one line that decides which side of
     // history.record() the subtraction lands on. Moving the tare into the drain means deleting
     // this wrapper, and this test is what notices.
-    const src = fs.readFileSync(path.join(__dirname, '..', 'server.ts'), 'utf8');
+    // The parse site lives in server/ingest.ts (WP6 1.14).
+    const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'ingest.ts'), 'utf8');
     expect(src).toContain('expandWithTare(parseElodinPacket(');
 
-    const drain = src.slice(src.indexOf('cs.outbox.drain()'), src.indexOf('cs.pacer.noteFlush'));
+    // The drain loop lives in server/ws-clients.ts (WP6 1.3). Both anchors must be found, or
+    // the slice is empty and the two assertions below pass on nothing.
+    const wsClients = fs.readFileSync(path.join(__dirname, '..', 'server', 'ws-clients.ts'), 'utf8');
+    const drainStart = wsClients.indexOf('cs.outbox.drain()');
+    const drainEnd = wsClients.indexOf('cs.pacer.noteFlush');
+    expect(drainStart).toBeGreaterThan(-1);
+    expect(drainEnd).toBeGreaterThan(-1);
+    const drain = wsClients.slice(drainStart, drainEnd);
     expect(drain).not.toContain('force_kg_tared');
     expect(drain).not.toContain('tareOffset');
   });
@@ -281,5 +289,24 @@ describe('the run record', () => {
     expect(() => loadTareMap()).not.toThrow();
     expect(tareOffsetKg('LC2_Cal.CH1')).toBe(20);
     expect(fs.readdirSync(TMP).filter((f) => f.endsWith('.jsonl'))).toEqual([]);
+  });
+});
+
+// C3-4: LcTareStore::load (C++) skips a record whose uid is 0 or missing; the TS reader used to
+// apply it anyway (uid coerced to 0), so the GUI showed a tare the service did not hold.
+describe('a tare record without a valid uid', () => {
+  it('is skipped, as the C++ loader skips it; valid neighbours still load', () => {
+    writeTares([
+      { entity: 'LC2_Cal.CH1', uid: 4201, kg: 20 },
+      { entity: 'LC2_Cal.CH2', uid: 0, kg: 5 },
+      { entity: 'LC2_Cal.CH3', uid: undefined, kg: 5 },
+      { entity: 'LC2_Cal.CH4', uid: 'x', kg: 5 },
+      { entity: 'LC2_Cal.CH5', uid: -4205, kg: 5 },
+      { entity: 'LC2_Cal.CH6', uid: 70000, kg: 5 },
+    ]);
+    expect([...loadTareMap().keys()]).toEqual(['LC2_Cal.CH1']);
+    expect(tareOffsetKg('LC2_Cal.CH1')).toBe(20);
+    expect(tareOffsetKg('LC2_Cal.CH2')).toBe(0);
+    expect(tareOffsetKg('LC2_Cal.CH4')).toBe(0);
   });
 });

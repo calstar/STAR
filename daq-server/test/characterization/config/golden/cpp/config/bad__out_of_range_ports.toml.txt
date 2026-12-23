@@ -1,0 +1,35 @@
+input fixtures/bad/out_of_range_ports.toml readable=true bytes=362
+
+=== config::load
+EXCEPTION std::invalid_argument: [Config] fixtures/bad/out_of_range_ports.toml refused: line 2: [network].sensor_port = 70000 is out of range (1 to 65535); line 3: [network].actuator_cmd_port = -1 is out of range (1 to 65535); line 6: [database].port = 65536 is out of range (1 to 65535); line 15: [logs].backend_udp_port = -8092 is out of range (1 to 65535); line 22: [boards.pt_board].send_port = -5 is out of range (1 to 65535); line 21: [boards.pt_board].listen_port = 65537 is out of range (1 to 65535); line 23: [boards.pt_board].active_connectors[0] = 0 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[1] = 256 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[2] = -1 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[3] = 300 is out of range (1 to 255); line 9: [controller_service].port = 0 is out of range (1 to 65535); line 12: [actuator_service].port = 99999 is out of range (1 to 65535)
+
+=== config::load_from_string
+EXCEPTION std::invalid_argument: [Config] config text refused: line 2: [network].sensor_port = 70000 is out of range (1 to 65535); line 3: [network].actuator_cmd_port = -1 is out of range (1 to 65535); line 6: [database].port = 65536 is out of range (1 to 65535); line 15: [logs].backend_udp_port = -8092 is out of range (1 to 65535); line 22: [boards.pt_board].send_port = -5 is out of range (1 to 65535); line 21: [boards.pt_board].listen_port = 65537 is out of range (1 to 65535); line 23: [boards.pt_board].active_connectors[0] = 0 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[1] = 256 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[2] = -1 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[3] = 300 is out of range (1 to 255); line 9: [controller_service].port = 0 is out of range (1 to 65535); line 12: [actuator_service].port = 99999 is out of range (1 to 65535)
+
+=== StateMachine
+EXCEPTION std::invalid_argument: [Config] config text refused: line 2: [network].sensor_port = 70000 is out of range (1 to 65535); line 3: [network].actuator_cmd_port = -1 is out of range (1 to 65535); line 6: [database].port = 65536 is out of range (1 to 65535); line 15: [logs].backend_udp_port = -8092 is out of range (1 to 65535); line 22: [boards.pt_board].send_port = -5 is out of range (1 to 65535); line 21: [boards.pt_board].listen_port = 65537 is out of range (1 to 65535); line 23: [boards.pt_board].active_connectors[0] = 0 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[1] = 256 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[2] = -1 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[3] = 300 is out of range (1 to 255); line 9: [controller_service].port = 0 is out of range (1 to 65535); line 12: [actuator_service].port = 99999 is out of range (1 to 65535)
+
+=== ActuatorCommander
+EXCEPTION std::invalid_argument: [Config] config text refused: line 2: [network].sensor_port = 70000 is out of range (1 to 65535); line 3: [network].actuator_cmd_port = -1 is out of range (1 to 65535); line 6: [database].port = 65536 is out of range (1 to 65535); line 15: [logs].backend_udp_port = -8092 is out of range (1 to 65535); line 22: [boards.pt_board].send_port = -5 is out of range (1 to 65535); line 21: [boards.pt_board].listen_port = 65537 is out of range (1 to 65535); line 23: [boards.pt_board].active_connectors[0] = 0 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[1] = 256 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[2] = -1 is out of range (1 to 255); line 23: [boards.pt_board].active_connectors[3] = 300 is out of range (1 to 255); line 9: [controller_service].port = 0 is out of range (1 to 65535); line 12: [actuator_service].port = 99999 is out of range (1 to 65535)
+
+=== load_dynamic_states
+
+=== hold_rule_inputs
+fire_state = 255 "Unknown"
+fire_expiry = 255 "Unknown"
+fire isAllowed(state, expiry) = false
+parseHoldMs("1500") = true 1500
+parseHoldMs(" 250 ") = true 250
+parseHoldMs("0") = false 0
+parseHoldMs("1e3") = false 0
+parseHoldMs("-5") = false 0
+parseHoldMs("3600000") = true 3600000
+parseHoldMs("3600001") = false 0
+parseHoldMs("") = false 0
+parseHoldMs("12x") = false 0
+
+=== captured stdout
+
+=== captured stderr
+
+=== exit 1

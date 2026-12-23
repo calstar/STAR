@@ -3,9 +3,13 @@
  *
  * Listens on TCP (default port 9998) for newline-terminated text commands:
  *
- *   TRANSITION:<state_name>[:<ms>]   — request state transition; the optional duration
+ *   TRANSITION:<state_name>[:<ms>][:VALVES=<role>=<ms|shut>,...]
+ *                                    — request state transition; the optional duration
  *                                      overrides the hold of a state configured to accept
- *                                      one (never the burn state — that is refused)
+ *                                      one (never the burn state — that is refused), and the
+ *                                      optional VALVES plan retimes or holds shut individual
+ *                                      valves for that one entry (same gate as the duration:
+ *                                      a gui-settable hold state only). See ValvePlan.hpp.
  *   ACTUATOR:<role_name>:<0|1>       — manual actuator command (debug mode only)
  *   DEBUG_MODE:<0|1>                 — toggle debug mode
  *   EXTEND_FIRE                      — extend FIRE window
@@ -39,11 +43,15 @@
 #include <thread>
 #include <vector>
 
+#include "config/Config.hpp"
 #include "control/HoldParse.hpp"
 #include "control/SequencerService.hpp"
+#include "control/ValvePlan.hpp"
+#include "net/TcpCommandServer.hpp"
+#include "service/StopSignals.hpp"
 
 namespace {
-std::atomic<bool> g_running{true};
+auto& g_running = fsw::service::running();
 
 // Concurrent TCP clients accepted. The backend is the real client and holds one connection at a
 // time, so this is a guard against runaway thread creation, not a capacity target — set well
@@ -51,11 +59,6 @@ std::atomic<bool> g_running{true};
 constexpr size_t kMaxClients = 64;
 // Longest command accepted before the connection is dropped, matching the old per-client cap.
 constexpr size_t kMaxLineBytes = 512;
-
-void signalHandler(int /*sig*/) {
-    std::cout << "\n[Sequencer] Shutting down..." << std::endl;
-    g_running = false;
-}
 
 std::string trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n");
@@ -81,9 +84,26 @@ void handleCommandLine(int client_fd, const std::string& raw, sequencer::Sequenc
 
     // ── TRANSITION:<state_name> ──────────────────────────────────────────
     if (cmd.compare(0, 11, "TRANSITION:") == 0) {
-        const std::string rest = trim(cmd.substr(11));
+        std::string rest = trim(cmd.substr(11));
         std::string state_name = rest;
         uint32_t hold_ms = 0;
+        sequencer::ValvePlan plan;
+
+        // Optional trailing :VALVES=<plan>, stripped BEFORE the duration is parsed so the
+        // duration's "split on the last colon" sees the same string it always did. Keyed on a
+        // literal marker rather than on position: a state name would have to contain ":VALVES="
+        // to be mistaken for one, and such a name misparses into an unknown state that is refused
+        // rather than into an unintended actuation — the direction to fail in.
+        const size_t vmark = rest.rfind(":VALVES=");
+        if (vmark != std::string::npos) {
+            std::string why;
+            if (!sequencer::parseValvePlan(trim(rest.substr(vmark + 8)), plan, &why)) {
+                sendReply("ERR:" + why + "\n");
+                return;
+            }
+            rest = trim(rest.substr(0, vmark));
+            state_name = rest;
+        }
 
         // Optional trailing :<ms>. Split on the LAST colon like the ACTUATOR branch below, because
         // state names contain spaces and may not be assumed colon-free either — and only accept the
@@ -107,9 +127,16 @@ void handleCommandLine(int client_fd, const std::string& raw, sequencer::Sequenc
         }
 
         std::string why;
+        // An empty plan takes the plan-free overload, so a frame with no VALVES field reaches the
+        // service by exactly the path it did before plans existed. Evaluated lazily, AFTER the
+        // empty-name check — a transition must not be attempted for a command already known bad.
+        auto accepted = [&]() {
+            return plan.empty() ? svc.transitionTo(state_name, hold_ms, &why)
+                                : svc.transitionTo(state_name, hold_ms, plan, &why);
+        };
         if (state_name.empty()) {
             sendReply("ERR:empty state name\n");
-        } else if (svc.transitionTo(state_name, hold_ms, &why)) {
+        } else if (accepted()) {
             // Echo the window actually used so the client displays the sequencer's number rather
             // than assuming its own was honoured.
             sendReply(hold_ms ? "OK:" + std::to_string(hold_ms) + "\n" : std::string("OK\n"));
@@ -238,14 +265,20 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    signal(SIGINT, signalHandler);
-    signal(SIGTERM, signalHandler);
-    signal(SIGPIPE, SIG_IGN);  // don't crash on broken TCP connections
+    fsw::service::installStopHandlers(
+        fsw::service::ShutdownNotice::kPrintThenStop, "\n[Sequencer] Shutting down...",
+        fsw::service::Sigpipe::kIgnore);  // don't crash on broken TCP connections
 
     sequencer::SequencerService svc;
-    if (!svc.init(config_path)) {
-        std::cerr << "[Sequencer] Initialization failed" << std::endl;
-        return 1;
+    try {
+        // init() reads and checks the whole config before it starts a thread or opens a socket,
+        // so a refused config leaves nothing running behind this return (STYLE S11).
+        if (!svc.init(config_path)) {
+            std::cerr << "[Sequencer] Initialization failed" << std::endl;
+            return 1;
+        }
+    } catch (const fsw::config::ConfigError& e) {
+        return fsw::config::report_refused(e, "[Sequencer]");
     }
 
     // TCP listen socket
@@ -261,7 +294,9 @@ int main(int argc, char* argv[]) {
     {
         struct sockaddr_in addr{};
         addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = INADDR_ANY;
+        // Loopback only (SEC-4): the backend is the one client and dials 127.0.0.1. Nothing off
+        // the host may send TRANSITION/ACTUATOR lines; the operator gate lives in the backend.
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         addr.sin_port = htons(listen_port);
         if (bind(listen_fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
             std::cerr << "[Sequencer] bind() failed on port " << listen_port << std::endl;
@@ -279,74 +314,9 @@ int main(int argc, char* argv[]) {
     std::cout << "[Sequencer] Commands: TRANSITION:<state>[:<ms>] | ACTUATOR:<name>:<0|1> "
               << "| DEBUG_MODE:<0|1> | EXTEND_FIRE" << std::endl;
 
-    // Connections are tracked rather than detached, so every thread is joined before `svc` — a
-    // stack object these threads hold a reference to — goes out of scope at the end of main().
-    struct Conn {
-        std::thread th;
-        int fd{-1};
-        std::atomic<bool> done{false};
-    };
-    std::vector<std::unique_ptr<Conn>> conns;
-
-    auto reap_finished = [&conns]() {
-        for (auto it = conns.begin(); it != conns.end();) {
-            if ((*it)->done.load()) {
-                if ((*it)->th.joinable())
-                    (*it)->th.join();
-                it = conns.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    };
-
-    while (g_running) {
-        reap_finished();
-
-        // select() with 10 ms timeout — keeps g_running check while staying low-latency
-        fd_set rd;
-        FD_ZERO(&rd);
-        FD_SET(listen_fd, &rd);
-        struct timeval tv{.tv_sec = 0, .tv_usec = 10000};
-        if (select(listen_fd + 1, &rd, nullptr, nullptr, &tv) <= 0)
-            continue;
-
-        int client_fd = accept(listen_fd, nullptr, nullptr);
-        if (client_fd < 0)
-            continue;
-
-        // Reap again before testing the cap: a burst of short-lived connections arriving inside
-        // one select() iteration would otherwise be counted against the limit even though those
-        // threads have already finished.
-        reap_finished();
-        if (conns.size() >= kMaxClients) {
-            // Say why, rather than closing cold — a bare close() reaches the client as a TCP
-            // reset, which is indistinguishable from the service having crashed.
-            static const char kBusy[] = "ERR:too many connections\n";
-            send(client_fd, kBusy, sizeof(kBusy) - 1, MSG_NOSIGNAL);
-            std::cerr << "[Sequencer] client limit (" << kMaxClients
-                      << ") reached — refusing connection" << std::endl;
-            close(client_fd);
-            continue;
-        }
-
-        auto conn = std::make_unique<Conn>();
-        conn->fd = client_fd;
-        Conn* raw = conn.get();
-        conn->th = std::thread([raw, &svc]() {
-            handleClient(raw->fd, svc);
-            raw->done = true;
-        });
-        conns.push_back(std::move(conn));
-    }
-
-    // Wake any thread parked in recv() so shutdown does not wait out its 5 s timeout, then join
-    // them all. Joining before returning is what keeps `svc` alive until nothing references it.
-    for (const auto& c : conns)
-        shutdown(c->fd, SHUT_RDWR);
-    for (const auto& c : conns)
-        if (c->th.joinable())
-            c->th.join();
+    fsw::net::serveTcpClients(listen_fd, g_running, {kMaxClients, "[Sequencer] "}, [&svc](int fd) {
+        handleClient(fd, svc);
+    });
 
     close(listen_fd);
     std::cout << "[Sequencer] Stopped." << std::endl;

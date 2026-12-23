@@ -1,0 +1,8 @@
+EXCEPTION [Config] fixtures/bad/actuator_roles_bad.toml refused: line 25: [actuator_roles]."Not An Array" must be ["NC" or "NO", channel, board_id] with an optional controller role, got a string; line 15: [actuator_roles]."Too Short" must be ["NC" or "NO", channel, board_id] with an optional controller role, got an array of 2; line 24: [actuator_roles]."Wrong Types"[0] (NC/NO) must be a string, got an integer; line 24: [actuator_roles]."Wrong Types"[1] (channel) must be an integer, got a string
+
+=== captured stdout
+
+=== captured stderr
+[Config] WARNING: actuator role 'Ball NO' is on ball valve board 71 and is marked NO; ball valves have no NO/NC, treating it as pass-through (1 = open).
+
+=== exit 1

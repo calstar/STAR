@@ -18,6 +18,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 // These packets are byte-packed: a u32 lands at offset 2, and the actuator entries step by 7, so
@@ -31,25 +32,27 @@ static inline void store_u32(uint8_t* dst, uint32_t v) {
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "DiabloPacketUtils.h"
+#include "calibration/ValveCommandCurrent.hpp"
 #include "config/Config.hpp"
+#include "daq-protocol.h"
 #include "config/SensorTables.hpp"
 #include "net/DaqInterface.hpp"
+#include "service/StopSignals.hpp"
 
 namespace {
-std::atomic<bool> g_running{true};
-
-void signalHandler(int /*sig*/) {
-    std::cout << "\n[ConfigBroadcast] Shutting down..." << std::endl;
-    g_running = false;
-}
+auto& g_running = fsw::service::running();
 
 constexpr uint8_t SENSOR_CONFIG = 5;
 constexpr uint8_t ACTUATOR_CONFIG = 6;
+constexpr uint8_t VALVE_CURRENT_CONFIG = 16;
+constexpr uint8_t VALVE_TEST_CURRENT = 17;
 constexpr uint16_t DEFAULT_LISTEN_PORT = 5005;
 
 std::string trim(const std::string& s) {
@@ -58,16 +61,42 @@ std::string trim(const std::string& s) {
     return (a == std::string::npos) ? "" : s.substr(a, b - a + 1);
 }
 
-uint32_t ipToU32Le(const std::string& ip) {
-    int a = 0, b = 0, c = 0, d = 0;
-    if (sscanf(ip.c_str(), "%d.%d.%d.%d", &a, &b, &c, &d) != 4)
-        return 0;
-    return (static_cast<uint32_t>(a) << 24) | (static_cast<uint32_t>(b) << 16) |
-           (static_cast<uint32_t>(c) << 8) | static_cast<uint32_t>(d);
+// An address that does not parse is an error the caller reports, never 0.0.0.0 on the wire
+// (C1-8): sscanf("%d.%d.%d.%d") used to turn "not-an-ip" into 0 and "1.2.3.999" into garbage.
+std::optional<uint32_t> ipToU32Le(const std::string& ip) {
+    in_addr a{};
+    if (inet_pton(AF_INET, ip.c_str(), &a) != 1)
+        return std::nullopt;
+    return ntohl(a.s_addr);
 }
 
-uint32_t ipToU32Be(const std::string& ip) {
+std::optional<uint32_t> ipToU32Be(const std::string& ip) {
     return ipToU32Le(ip);
+}
+
+// Log a line once while it keeps recurring, and again only after it has stopped and come back:
+// buildPackets runs every cycle.
+void logOnce(std::string& last, const std::string& line, bool is_error) {
+    if (line == last)
+        return;
+    last = line;
+    if (line.empty())
+        return;
+    (is_error ? std::cerr : std::cout) << line << std::endl;
+}
+
+// [state_machine].actuator_csv, as configured (C2-7). A relative path is tried from the cwd and
+// then from ../ and ../../ (a run from build/ or build/bin/), the way the sequencer resolves it,
+// so both services read one file. Returns the path that opened, or the configured one.
+std::string resolveActuatorCsv(const std::string& configured) {
+    if (configured.empty() || configured[0] == '/')
+        return configured;
+    for (const char* pfx : {"", "../", "../../"}) {
+        const std::string candidate = std::string(pfx) + configured;
+        if (std::ifstream(candidate).good())
+            return candidate;
+    }
+    return configured;
 }
 
 struct BoardInfo {
@@ -165,6 +194,60 @@ std::map<uint16_t, std::pair<double, uint32_t>> readAbortThresholds() {
     return out;
 }
 
+// Each ball valve's closed/open command current, set on the Calibration page and written by the
+// backend (backend/src/ball-valve-current.ts). Read every cycle like abort_thresholds.txt, so a
+// change reaches the board within one interval. DAQ_CALIBRATIONS_DIR wins, as in the backend; a
+// missing file is every valve at 4 / 20 mA. Problems are logged once while they persist.
+// The first of DAQ_CALIBRATIONS_DIR and the usual relative calibrations dirs holding `name`.
+std::string findCalibrationFile(const std::string& name) {
+    std::vector<std::string> dirs;
+    if (const char* dir = std::getenv("DAQ_CALIBRATIONS_DIR"))
+        dirs.push_back(dir);
+    for (const char* d : {"scripts/calibration/calibrations", "../scripts/calibration/calibrations",
+                          "../../scripts/calibration/calibrations"})
+        dirs.push_back(d);
+    for (const auto& d : dirs) {
+        const std::string p = d + "/" + name;
+        if (std::ifstream(p).is_open())
+            return p;
+    }
+    return "";
+}
+
+// Log each distinct warning once while it persists.
+void logOnce(std::set<std::string>& last, const std::vector<std::string>& warnings) {
+    const std::set<std::string> now(warnings.begin(), warnings.end());
+    for (const auto& w : now)
+        if (!last.count(w))
+            std::cerr << "⚠️  " << w << std::endl;
+    last = now;
+}
+
+std::map<std::string, fsw::calibration::valve_current::Currents> readValveCurrents() {
+    static std::set<std::string> s_last;
+    std::vector<std::string> warnings;
+    const std::string path = findCalibrationFile("ball_valve_currents.json");
+    auto out = path.empty() ? std::map<std::string, fsw::calibration::valve_current::Currents>{}
+                            : fsw::calibration::valve_current::load_file(path, &warnings);
+    logOnce(s_last, warnings);
+    return out;
+}
+
+// Trial currents still running (the Calibration page's "Drive"), entity -> mA. Expiry is epoch
+// ms, written by the backend's Date.now().
+std::map<std::string, double> readValveTrials() {
+    static std::set<std::string> s_last;
+    std::vector<std::string> warnings;
+    const std::string path = findCalibrationFile("ball_valve_trials.json");
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    auto out = path.empty() ? std::map<std::string, double>{}
+                            : fsw::calibration::valve_current::load_trials_file(path, now, &warnings);
+    logOnce(s_last, warnings);
+    return out;
+}
+
 // Read config.toml fresh and build the full SENSOR_CONFIG/ACTUATOR_CONFIG packet set.
 // Called every broadcast cycle so board edits (roles, active_connectors, voltage_reference,
 // abort thresholds, enable flags) go live without restarting the service or a session.
@@ -183,7 +266,21 @@ std::map<uint16_t, std::pair<double, uint32_t>> readAbortThresholds() {
 // edit, which is a third apply point and worse than either option. See
 // docs/CONFIGURATION_GUIDE.md.
 std::vector<ConfigPacket> buildPackets(const std::string& config_path) {
-    const fsw::config::Config cfg = fsw::config::load(config_path);
+    // A re-read that fails is rejected and the last-good set kept (STYLE S11a); a bad id saved
+    // mid-run used to abort the running service (C2-12). main() refuses the same file at startup.
+    static std::string s_last_refusal;
+    fsw::config::Config cfg;
+    try {
+        cfg = fsw::config::load(config_path);
+    } catch (const fsw::config::ConfigError& e) {
+        logOnce(s_last_refusal,
+                std::string("[ConfigBroadcast] config re-read refused, keeping the last good "
+                            "packets: ") +
+                    e.what(),
+                true);
+        return {};
+    }
+    logOnce(s_last_refusal, "", true);
 
     // Map typed boards -> local BoardInfo (expand active_connectors, synthesize ip like the old
     // parser).
@@ -220,20 +317,35 @@ std::vector<ConfigPacket> buildPackets(const std::string& config_path) {
             board_id_to_ip[b.id] = b.ip;
 
     std::map<std::string, int> vent_map, abort_map;
-    std::string csv_path = cfg.state_machine.actuator_csv;
-    const char* csv_fbs[] = {
-        "config/state_machine_actuators.csv",
-        "../config/state_machine_actuators.csv",
-        "../../config/state_machine_actuators.csv",
-    };
-    for (const char* fb : csv_fbs) {
-        std::ifstream t(fb);
-        if (t.is_open()) {
-            csv_path = fb;
-            break;
-        }
+    const std::string csv_path = resolveActuatorCsv(cfg.state_machine.actuator_csv);
+    {
+        static std::string s_last_csv;
+        const bool readable = std::ifstream(csv_path).good();
+        logOnce(s_last_csv,
+                readable ? "[ConfigBroadcast] vent/abort positions from " + csv_path
+                         : "[ConfigBroadcast] ERROR: cannot open [state_machine].actuator_csv " +
+                               csv_path + "; every actuator's vent/abort position will be 0",
+                !readable);
     }
     parseVentAbortFromCsv(csv_path, vent_map, abort_map);
+
+    // Every address that goes into a packet, checked before any packet is built. config::load
+    // has already refused a bad [boards.*].ip; this catches a synthesized one.
+    {
+        static std::string s_last_bad_ip;
+        std::string bad;
+        if (!ipToU32Le(designated_ip))
+            bad = designated_ip;
+        for (const auto& b : boards)
+            if (b.enabled && !ipToU32Le(b.ip))
+                bad = b.ip;
+        logOnce(s_last_bad_ip,
+                bad.empty() ? "" : "[ConfigBroadcast] ERROR: board address \"" + bad +
+                                       "\" is not IPv4; keeping the last good packets",
+                true);
+        if (!bad.empty())
+            return {};
+    }
 
     const std::map<std::string, double>& abort_pts = cfg.abort_pts;
 
@@ -294,8 +406,8 @@ std::vector<ConfigPacket> buildPackets(const std::string& config_path) {
         {
             auto cit = cal_thresholds.find(uid);
             if (cit != cal_thresholds.end() && std::abs(cit->second.first - threshold_psi) < 0.5) {
-                abort_pt_list.push_back(
-                    {ipToU32Le(b.ip), static_cast<uint8_t>(channel), cit->second.second});
+                abort_pt_list.push_back({ipToU32Le(b.ip).value_or(0),
+                                         static_cast<uint8_t>(channel), cit->second.second});
                 continue;
             }
         }
@@ -331,8 +443,8 @@ std::vector<ConfigPacket> buildPackets(const std::string& config_path) {
         // 0.5-4.5 V at 5 V excitation: 10 % of full code at zero, 90 % at full scale.
         double adc =
             std::clamp((0.1 + 0.8 * (threshold_psi / full_scale)) * ADC_MAX, 0.0, ADC_MAX - 1.0);
-        abort_pt_list.push_back(
-            {ipToU32Le(b.ip), static_cast<uint8_t>(channel), static_cast<uint32_t>(llround(adc))});
+        abort_pt_list.push_back({ipToU32Le(b.ip).value_or(0), static_cast<uint8_t>(channel),
+                                 static_cast<uint32_t>(llround(adc))});
     }
     // Log each distinct abort-threshold problem once while it persists, and note recovery — never
     // spam the every-cycle rebuild. Dropping resolved entries lets a re-break warn again.
@@ -354,7 +466,8 @@ std::vector<ConfigPacket> buildPackets(const std::string& config_path) {
             std::string ip = board_id_to_ip.count(bid) ? board_id_to_ip[bid] : designated_ip;
             uint8_t vent = static_cast<uint8_t>(vent_map.count(name) ? vent_map[name] : 0);
             uint8_t abort = static_cast<uint8_t>(abort_map.count(name) ? abort_map[name] : 0);
-            abort_actuators.push_back({ipToU32Le(ip), static_cast<uint8_t>(ch), vent, abort});
+            abort_actuators.push_back(
+                {ipToU32Le(ip).value_or(0), static_cast<uint8_t>(ch), vent, abort});
         }
 
         size_t N = std::min(abort_actuators.size(), size_t(255));
@@ -412,7 +525,7 @@ std::vector<ConfigPacket> buildPackets(const std::string& config_path) {
         buf[off++] = static_cast<uint8_t>(std::min(2, std::max(0, b.voltage_reference)));
         buf[off++] = b.necessary_for_abort ? 1 : 0;
         if (b.necessary_for_abort) {
-            uint32_t ip_be = ipToU32Be(designated_ip);
+            uint32_t ip_be = ipToU32Be(designated_ip).value_or(0);
             buf[off] = (ip_be >> 24) & 0xFF;
             buf[off + 1] = (ip_be >> 16) & 0xFF;
             buf[off + 2] = (ip_be >> 8) & 0xFF;
@@ -423,6 +536,8 @@ std::vector<ConfigPacket> buildPackets(const std::string& config_path) {
         return buf;
     };
 
+    const auto valve_currents = readValveCurrents();
+    const auto valve_trials = readValveTrials();
     std::vector<ConfigPacket> packets;
     for (const auto& b : boards) {
         if (!b.enabled)
@@ -438,6 +553,27 @@ std::vector<ConfigPacket> buildPackets(const std::string& config_path) {
             auto pkt = build_actuator_config(0, b.enable_serial_printing);
             if (!pkt.empty())
                 packets.push_back({ACTUATOR_CONFIG, pkt, b.ip, b.listen_port});
+            // Its closed/open command currents, every valve every cycle (4 / 20 if uncalibrated).
+            const int slot = (b.id % 10 == 0) ? 10 : b.id % 10;
+            const auto entries = fsw::calibration::valve_current::entries_for_board(
+                slot, b.active_connectors, valve_currents);
+            std::vector<uint8_t> cur(MAX_PACKET_SIZE);
+            const size_t n =
+                daq::create_valve_current_config_packet(entries, 0, cur.data(), cur.size());
+            if (n > 0) {
+                cur.resize(n);
+                packets.push_back({VALVE_CURRENT_CONFIG, cur, b.ip, b.listen_port});
+            }
+            // Trial currents: every valve every cycle, 0 where none is running.
+            const auto trial_entries = fsw::calibration::valve_current::trial_entries_for_board(
+                slot, b.active_connectors, valve_trials);
+            std::vector<uint8_t> tr(MAX_PACKET_SIZE);
+            const size_t tn =
+                daq::create_valve_test_current_packet(trial_entries, 0, tr.data(), tr.size());
+            if (tn > 0) {
+                tr.resize(tn);
+                packets.push_back({VALVE_TEST_CURRENT, tr, b.ip, b.listen_port});
+            }
         } else if (b.type == "PT" || b.type == "TC" || b.type == "RTD" || b.type == "LC" ||
                    b.type == "ENCODER") {
             auto pkt = build_sensor_config(b);
@@ -484,19 +620,25 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // Fail fast (STYLE S11): a config this service cannot use is refused here, with every
+    // problem listed, before any socket opens. A missing or empty file is one of them (C2-4).
+    fsw::config::Config startup_cfg;
     if (config_content.empty()) {
         std::cerr << "[ConfigBroadcast] No config loaded" << std::endl;
-        return 1;
+        return fsw::config::report_refused(
+            fsw::config::ConfigError(config_path, {"the file is missing or empty"}),
+            "[ConfigBroadcast]");
     }
+    if (const int rc = fsw::config::load_at_startup(config_path, "[ConfigBroadcast]", startup_cfg))
+        return rc;
 
     // Precedence: defaults < config < CLI (--interval-ms). Config value clamped to >=500 ms.
-    if (interval_ms < 0) {
-        const fsw::config::Config cfg = fsw::config::load(config_path);
-        interval_ms = std::max(500, static_cast<int>(cfg.config_broadcast_interval_ms));
-    }
+    if (interval_ms < 0)
+        interval_ms = std::max(500, static_cast<int>(startup_cfg.config_broadcast_interval_ms));
 
-    signal(SIGINT, signalHandler);
-    signal(SIGTERM, signalHandler);
+    fsw::service::installStopHandlers(fsw::service::ShutdownNotice::kPrintThenStop,
+                                      "\n[ConfigBroadcast] Shutting down...",
+                                      fsw::service::Sigpipe::kDefault);
 
     // Packets (including abort thresholds) are rebuilt from the live config every cycle (below) so
     // board and calibration edits apply with no restart / no session.
@@ -517,12 +659,13 @@ int main(int argc, char* argv[]) {
     // host with several. Resolved from the config as loaded at startup: the send loop re-reads
     // config.toml every cycle for board edits, and a NIC change mid-run is not a board edit.
     {
-        const auto nic =
-            fsw::net::resolveDaqBindAddress(fsw::config::load(config_path), "ConfigBroadcast");
+        const auto nic = fsw::net::resolveDaqBindAddress(startup_cfg, "ConfigBroadcast");
         if (!nic.ok) {
             close(sock);
             return 1;
         }
+        // Kept: D-BIND (D17) — observation/startup: S14, bindToDaqInterface's bool dropped; loud
+        // half: its own cerr line (DaqInterface.cpp:198, 202)
         fsw::net::bindToDaqInterface(sock, nic.address, "ConfigBroadcast");
     }
 
