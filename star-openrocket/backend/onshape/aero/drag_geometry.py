@@ -38,6 +38,11 @@ FINISHES: dict[str, float] = {
     "mirror": 0.0,
 }
 DEFAULT_FINISH = "smooth"
+#: What OpenRocket reads for a component whose .ork element has no ``<finish>``: the
+#: component's own default, "Regular paint" (60 um) -- not the "Smooth paint" a new
+#: component gets from the user's preferences in the editor. An imported .ork's piece
+#: without one is that, or its friction drag reads ~15 % under OpenRocket's.
+ORK_FILE_DEFAULT_FINISH = "normal"
 
 
 @dataclass(frozen=True)
@@ -431,16 +436,32 @@ def apply_ork_hints(geom: DragGeometry, hints: dict | None) -> DragGeometry:
         if mid is None:
             segs.append(sg)
             continue
-        k = FINISHES.get(mid.get("finish") or DEFAULT_FINISH, FINISHES[DEFAULT_FINISH])
+        k = FINISHES.get(mid.get("finish") or ORK_FILE_DEFAULT_FINISH, FINISHES[DEFAULT_FINISH])
         if sg.kind == "tube":
             # A tube segment spans several .ork tubes: weight their finishes by area.
             covered = [p for p in pieces if p["x"] < sg.x_aft and p["x"] + p["length"] > sg.x_fore]
             w = [(min(sg.x_aft, p["x"] + p["length"]) - max(sg.x_fore, p["x"]),
-                  FINISHES.get(p.get("finish") or DEFAULT_FINISH, FINISHES[DEFAULT_FINISH])) for p in covered]
+                  FINISHES.get(p.get("finish") or ORK_FILE_DEFAULT_FINISH, FINISHES[DEFAULT_FINISH])) for p in covered]
             tot = sum(a for a, _ in w)
             segs.append(replace(sg, roughness=sum(a * kk for a, kk in w) / tot if tot > 0 else k))
-        else:
+        elif "sinphi" in mid and mid["length"] > 0:
+            # The piece as the .ork draws it, not as the mesh profile cut it: a tangent
+            # ogive's last few centimetres sit inside the tube tolerance, and the cut
+            # there both shortens the nose and tilts its aft end (sinphi 0.016 against
+            # the ogive's ~0.001), which OpenRocket's supersonic nose drag goes as.
+            segs.append(replace(sg, roughness=k, shape=mid.get("shape"), param=mid.get("param"),
+                                x_fore=mid["x"], x_aft=mid["x"] + mid["length"], sinphi=mid["sinphi"]))
+        else:  # a manifest from before the importer recorded the piece's own slope
             segs.append(replace(sg, roughness=k, shape=mid.get("shape"), param=mid.get("param")))
+    # Keep the airframe contiguous: a tube gives up (or takes back) what a shaped piece
+    # beside it moved.
+    for i in range(len(segs)):
+        if segs[i].kind != "tube":
+            continue
+        fore = segs[i - 1].x_aft if i > 0 else segs[i].x_fore
+        aft = segs[i + 1].x_fore if i + 1 < len(segs) else segs[i].x_aft
+        if fore < aft:
+            segs[i] = replace(segs[i], x_fore=fore, x_aft=aft)
 
     fins = list(geom.fins)
     declared = hints.get("fins", [])
@@ -451,7 +472,7 @@ def apply_ork_hints(geom: DragGeometry, hints: dict | None) -> DragGeometry:
         if fins:
             main = min(declared, key=lambda f: abs(f["rootChord"] - fins[0].root_chord) + 10 * abs(f["count"] - fins[0].count))
             fins[0] = replace(fins[0], section=main["section"], thickness=main["thickness"],
-                              roughness=FINISHES.get(main.get("finish") or DEFAULT_FINISH, fins[0].roughness))
+                              roughness=FINISHES.get(main.get("finish") or ORK_FILE_DEFAULT_FINISH, fins[0].roughness))
         for f in declared:
             if f is main:
                 continue
@@ -460,7 +481,7 @@ def apply_ork_hints(geom: DragGeometry, hints: dict | None) -> DragGeometry:
             fins.append(FinSetDrag(
                 name=f["name"], count=f["count"], area=area, span=span, mac=mac, cos_lead=cos_lead,
                 thickness=f["thickness"], section=f["section"],
-                roughness=FINISHES.get(f.get("finish") or DEFAULT_FINISH, FINISHES[DEFAULT_FINISH]),
+                roughness=FINISHES.get(f.get("finish") or ORK_FILE_DEFAULT_FINISH, FINISHES[DEFAULT_FINISH]),
                 root_chord=f["rootChord"], x_root_lead=f["x"],
             ))
     prot = tuple(

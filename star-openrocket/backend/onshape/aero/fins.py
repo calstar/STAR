@@ -203,12 +203,19 @@ def _edges_over_strips(
 
     def resample(vals: np.ndarray) -> np.ndarray:
         out = np.interp(rho_out, cs, vals)  # np.interp clamps outside [cs0, csN]
-        # Linear-extrapolate the root gap (rho below the cleanest data) using the
-        # slope of the lowest two stations, so a fillet does not set the root.
         if len(cs) >= 2:
+            # Linear-extrapolate the root gap (rho below the cleanest data) using the
+            # slope of the lowest two stations, so a fillet does not set the root.
             slope = (vals[1] - vals[0]) / (cs[1] - cs[0])
             below = rho_out < cs[0]
             out[below] = vals[0] + slope * (rho_out[below] - cs[0])
+            # And the tip gap above the top station the same way: clamped, a swept or
+            # tapered fin's outer 0.5 % read as a constant chord, a kink the .ork's
+            # outline simplification then cut -- OpenRocket's fin area and CNa no
+            # longer the app's.
+            slope = (vals[-1] - vals[-2]) / (cs[-1] - cs[-2])
+            above = rho_out > cs[-1]
+            out[above] = vals[-1] + slope * (rho_out[above] - cs[-1])
         return out
 
     return resample(lead_v), resample(trail_v)

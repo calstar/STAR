@@ -3,12 +3,14 @@
 Positions follow OpenRocket's rules (``RocketComponent.getAxialOffset`` /
 ``AxialMethod``): a stage's airframe pieces stack nose to tail; every other
 component is placed against its parent by ``top`` / ``middle`` / ``bottom`` /
-``after`` / ``absolute``. All positions here are metres aft of the nose tip.
+``after`` / ``absolute`` -- ``after`` being behind the *parent's* aft end
+(``AxialMethod.AFTER``: outer length + offset), not the previous sibling's, which is
+only how the airframe stacks. All positions here are metres aft of the nose tip.
 
 Masses follow OpenRocket's ``MassCalculator``: a component with ``overridemass``
 weighs exactly that, at the CG of its own geometry (or ``overridecg``); one with
-``overridesubcomponentsmass`` weighs that *with everything inside it*, and the
-subtree keeps its own CG. A component without an override is weighed from its
+``overridesubcomponentsmass`` weighs that *with everything inside it*, all at its
+own CG: what is inside it no longer counts. A component without an override is weighed from its
 geometry and material, as OpenRocket does -- shells of revolution, fin plates with
 tabs and fillets, canopies by area, cords by length.
 
@@ -27,6 +29,7 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
+from ..onshape.aero.drag_geometry import sinphi_at_aft
 from . import shapes
 
 #: Largest .ork accepted, compressed and uncompressed. A real rocket is tens of kB;
@@ -290,7 +293,7 @@ class _Walker:
 
     # ---- placement
 
-    def place(self, e: ET.Element, parent_x: float, parent_len: float, prev_end: float, length: float) -> float:
+    def place(self, e: ET.Element, parent_x: float, parent_len: float, length: float) -> float:
         node = e.find("axialoffset")
         if node is not None:
             method, value = node.get("method", "top"), node.text
@@ -302,7 +305,7 @@ class _Walker:
         except ValueError:
             offset = 0.0
         if method == "after":
-            return prev_end + offset
+            return parent_x + parent_len + offset
         if method == "top":
             return parent_x + offset
         if method == "bottom":
@@ -393,6 +396,7 @@ class _Walker:
             if e.tag == "nosecone" and _bool(e, "isflipped"):
                 r_fore, r_aft = r_aft, 0.0
             xs, rs = shapes.profile(shape, param or 0.0, length, r_fore, r_aft, PROFILE_STATIONS, clipped)
+            aft_slope = sinphi_at_aft(xs, rs)
             xs = xs + x0
             r_in = _shell_inner(xs, rs, thickness, filled)
             revs.append(Revolution(xs, rs, r_in, "CONE" if shape == "conical" else "SPUN"))
@@ -416,7 +420,7 @@ class _Walker:
         mass, cg = self.weigh_revolutions(name, revs, material)
         piece = {"name": name, "type": e.tag, "x": x0, "length": length, "finish": _finish(e)}
         if e.tag != "bodytube":
-            piece["shape"], piece["param"] = shape, param
+            piece["shape"], piece["param"], piece["sinphi"] = shape, param, aft_slope
         self.drag["pieces"].append(piece)
         self._airframe.append((x0, x0 + length, inner))
         comp = self.add(e, x0, length, mass, cg, material, revs, depth=0, parent=None)
@@ -440,13 +444,10 @@ class _Walker:
         subs = e.find("subcomponents")
         if subs is None:
             return
-        prev_end = parent.x
         for child in subs:
-            end = self.child(child, parent, inner_radius, prev_end)
-            if end is not None:
-                prev_end = end
+            self.child(child, parent, inner_radius)
 
-    def child(self, e: ET.Element, parent: Component, parent_inner, prev_end: float) -> float | None:
+    def child(self, e: ET.Element, parent: Component, parent_inner) -> float | None:
         tag = e.tag
         name = (e.findtext("name") or tag).strip()
         if tag in UNSUPPORTED:
@@ -461,7 +462,7 @@ class _Walker:
 
         if tag in TUBES or tag in RINGS:
             length = _num(e, "length", 0.0) or 0.0
-            x = self.place(e, parent.x, parent.length, prev_end, length)
+            x = self.place(e, parent.x, parent.length, length)
             here = x + length / 2
             outer_tag = "radius" if tag == "launchlug" else "outerradius"
             r_out = _num(e, outer_tag)
@@ -500,7 +501,7 @@ class _Walker:
 
         if tag in PACKED:
             length = _num(e, "packedlength", 0.0) or 0.0
-            x = self.place(e, parent.x, parent.length, prev_end, length)
+            x = self.place(e, parent.x, parent.length, length)
             radius = _num(e, "packedradius")
             if radius is None:
                 radius = _num(e, "radius")
@@ -514,7 +515,7 @@ class _Walker:
 
         if tag == "railbutton":
             height = _num(e, "totalheight", _num(e, "height", 0.01)) or 0.01
-            x = self.place(e, parent.x, parent.length, prev_end, 0.0)
+            x = self.place(e, parent.x, parent.length, 0.0)
             r = (_num(e, "outerdiameter", 0.01) or 0.01) / 2
             mass = (math.pi * r * r * height * material.density) if material and material.kind == "bulk" else 0.0
             if e.findtext("overridemass") is None:
@@ -588,7 +589,7 @@ class _Walker:
                 return None
             points = np.array(pts)
             length = float(points[:, 0].max())
-        x = self.place(e, parent.x, parent.length, parent.x, length)
+        x = self.place(e, parent.x, parent.length, length)
         # The file stores these angles in degrees (OpenRocket's FinSetSaver).
         cant = _num(e, "cant", 0.0) or 0.0
         if abs(cant) > 1e-9:
@@ -679,8 +680,11 @@ class _Walker:
 
     def apply_subtree_overrides(self) -> None:
         """``overridesubcomponentsmass``: the override is the mass of the component
-        *and everything inside it*. The subtree keeps its own CG, so every member is
-        scaled by the same factor; an empty subtree puts it all on the component."""
+        *and everything inside it*, and OpenRocket puts all of it at the component's
+        own CG (its ``overridecg`` if it has one): the members' masses and CGs drop
+        out. Read off OpenRocket 24.12 itself -- the sample's Upper subtree weighs 2 kg
+        at the tube's middle, not at its contents' combined CG
+        (``test_ork_openrocket.py::test_imported_ork_matches_openrocket``)."""
         by_parent: dict[str | None, list[Component]] = {}
         for c in self.components:
             by_parent.setdefault(c.parent, []).append(c)
@@ -695,31 +699,9 @@ class _Walker:
             e = c._xml  # type: ignore[attr-defined]
             if not (_bool(e, "overridesubcomponentsmass") and c.mass_overridden):
                 continue
-            target = c.mass
-            members = subtree(c)
-            # The component's own computed mass before its override took over.
-            own = self._computed_mass(c)
-            others = members[1:]
-            current = own + sum(m.mass for m in others)
-            if current <= 0:
-                c.mass = target
-                for m in others:
-                    m.mass = 0.0
-                continue
-            scale = target / current
-            c.mass = own * scale
-            for m in others:
-                m.mass *= scale
+            for m in subtree(c)[1:]:
+                m.mass = 0.0
                 m.mass_overridden = True
-
-    def _computed_mass(self, c: Component) -> float:
-        e = c._xml  # type: ignore[attr-defined]
-        if c.tag in PACKED:
-            return self.packed_mass(e, c.name, c.material)
-        revs = [s for s in c.shapes if isinstance(s, Revolution)]
-        if revs:
-            return self.weigh_revolutions(c.name, revs, c.material)[0]
-        return 0.0
 
 
 def parent_xml_children(walker: _Walker, parent: Component):

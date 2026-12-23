@@ -29,9 +29,9 @@ import pytest
 
 from backend.onshape.aero.outer_surface import detect_outer_surface
 from backend.onshape.aero.stability import compute_stability
-from backend.onshape.aero.ork_export import LaunchConditions
+from backend.onshape.aero.ork_export import FIN_POINT_TOLERANCE, LaunchConditions
 from physics.schema import Site
-from test_ork_export import DEVICES, PARTS, PARTS_WITH_INERTIA, PROFILE, _export, rocket
+from test_ork_export import DEVICES, PARTS, PARTS_WITH_INERTIA, PROFILE, _export, _rocket_xml, rocket
 
 TOOL = Path(__file__).resolve().parents[1] / "tools" / "openrocket-golden" / "OrkCheck.java"
 
@@ -82,8 +82,14 @@ def test_openrocket_reads_back_the_apps_cp_and_cg(orkcheck, tmp_path, section):
     got = orkcheck(path)[0]
 
     assert got["loadWarnings"] == 0
-    # The outline survived OpenRocket's validation (a rejected one is its 4-point default).
-    assert got["finArea"] == pytest.approx(app.fin_area, rel=1e-6)
+    # The outline survived OpenRocket's validation (a rejected one is its 4-point
+    # default): OpenRocket's area is the one of the outline written, exactly...
+    (pts,) = [[(float(p.get("x")), float(p.get("y"))) for p in fp] for fp in _rocket_xml(data).iter("finpoints")]
+    written = 0.5 * abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1])))
+    assert got["finArea"] == pytest.approx(written, rel=1e-9)
+    # ...and that outline is the app's planform less the points fin_points drops,
+    # each within FIN_POINT_TOLERANCE of the chord on both edges.
+    assert abs(written - app.fin_area) <= 2 * FIN_POINT_TOLERANCE * app.fin_span
     # OpenRocket computes exactly what the exporter predicts...
     assert got["cp"] == pytest.approx(plan.cp_ork, abs=1e-9)
     assert got["cna"] == pytest.approx(plan.cna_ork, rel=1e-9)

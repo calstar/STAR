@@ -11,9 +11,36 @@ The same XML is opened by OpenRocket itself in ``test_ork_openrocket.py``.
 
 from __future__ import annotations
 
+import uuid
+
 R = 0.05  # body radius
 T = 0.002  # body wall
 NOSE_L, UPPER_L, LOWER_L, TAIL_L = 0.6, 0.8, 1.0, 0.08
+
+#: Each component's <id>, by a short name the tests look it up with. OpenRocket
+#: (``RocketComponent.setID``) reads an id as a UUID and refuses the whole file
+#: otherwise, so these are fixed UUIDs, not the names themselves.
+ID = {
+    name: str(uuid.uuid5(uuid.NAMESPACE_URL, f"star-openrocket/ork_samples/{name}"))
+    for name in (
+        "rocket",
+        "stage",
+        "nose",
+        "noseweight",
+        "upper",
+        "main",
+        "cord",
+        "upperbulk",
+        "lower",
+        "mmt",
+        "ring1",
+        "ring2",
+        "avionics",
+        "tracker",
+        "fins",
+        "tail",
+    )
+}
 
 
 def sample_ork_xml(with_motor: bool = True) -> str:
@@ -41,17 +68,17 @@ def sample_ork_xml(with_motor: bool = True) -> str:
 <openrocket version="1.10" creator="OpenRocket 24.12">
   <rocket>
     <name>Sample</name>
-    <id>rocket</id>
+    <id>{ID['rocket']}</id>
     {config}
     <referencetype>maximum</referencetype>
     <subcomponents>
       <stage>
         <name>Sustainer</name>
-        <id>stage</id>
+        <id>{ID['stage']}</id>
         <subcomponents>
           <nosecone>
             <name>Nose</name>
-            <id>nose</id>
+            <id>{ID['nose']}</id>
             <overridemass>0.8</overridemass>
             <overridesubcomponentsmass>false</overridesubcomponentsmass>
             <finish>smooth</finish>
@@ -68,7 +95,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
             <subcomponents>
               <masscomponent>
                 <name>Nose weight</name>
-                <id>noseweight</id>
+                <id>{ID['noseweight']}</id>
                 <axialoffset method="top">0.1</axialoffset>
                 <packedlength>0.05</packedlength>
                 <packedradius>0.02</packedradius>
@@ -78,7 +105,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
           </nosecone>
           <bodytube>
             <name>Upper</name>
-            <id>upper</id>
+            <id>{ID['upper']}</id>
             <overridemass>2.0</overridemass>
             <overridesubcomponentsmass>true</overridesubcomponentsmass>
             <material type="bulk" density="1250.0">Phenolic</material>
@@ -88,7 +115,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
             <subcomponents>
               <parachute>
                 <name>Main</name>
-                <id>main</id>
+                <id>{ID['main']}</id>
                 <axialoffset method="top">0.1</axialoffset>
                 <packedlength>0.12</packedlength>
                 <packedradius>0.04</packedradius>
@@ -101,7 +128,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
               </parachute>
               <shockcord>
                 <name>Cord</name>
-                <id>cord</id>
+                <id>{ID['cord']}</id>
                 <axialoffset method="after">0.0</axialoffset>
                 <packedlength>0.05</packedlength>
                 <packedradius>0.03</packedradius>
@@ -110,7 +137,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
               </shockcord>
               <bulkhead>
                 <name>Upper bulkhead</name>
-                <id>upperbulk</id>
+                <id>{ID['upperbulk']}</id>
                 <axialoffset method="bottom">0.0</axialoffset>
                 <material type="bulk" density="680.0">Plywood</material>
                 <length>0.01</length>
@@ -120,7 +147,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
           </bodytube>
           <bodytube>
             <name>Lower</name>
-            <id>lower</id>
+            <id>{ID['lower']}</id>
             <material type="bulk" density="1250.0">Phenolic</material>
             <length>{LOWER_L}</length>
             <thickness>{T}</thickness>
@@ -128,7 +155,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
             <subcomponents>
               <innertube>
                 <name>Motor tube</name>
-                <id>mmt</id>
+                <id>{ID['mmt']}</id>
                 <axialoffset method="bottom">0.0</axialoffset>
                 <material type="bulk" density="1250.0">Phenolic</material>
                 <length>0.4</length>
@@ -138,7 +165,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
               </innertube>
               <centeringring>
                 <name>Fwd ring</name>
-                <id>ring1</id>
+                <id>{ID['ring1']}</id>
                 <axialoffset method="top">0.62</axialoffset>
                 <material type="bulk" density="680.0">Plywood</material>
                 <length>0.006</length>
@@ -147,7 +174,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
               </centeringring>
               <centeringring>
                 <name>Aft ring</name>
-                <id>ring2</id>
+                <id>{ID['ring2']}</id>
                 <axialoffset method="bottom">-0.05</axialoffset>
                 <material type="bulk" density="680.0">Plywood</material>
                 <length>0.006</length>
@@ -156,7 +183,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
               </centeringring>
               <masscomponent>
                 <name>Avionics</name>
-                <id>avionics</id>
+                <id>{ID['avionics']}</id>
                 <axialoffset method="middle">-0.2</axialoffset>
                 <packedlength>0.1</packedlength>
                 <packedradius>0.04</packedradius>
@@ -165,7 +192,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
               </masscomponent>
               <masscomponent>
                 <name>Tracker</name>
-                <id>tracker</id>
+                <id>{ID['tracker']}</id>
                 <axialoffset method="absolute">1.5</axialoffset>
                 <packedlength>0.04</packedlength>
                 <packedradius>0.02</packedradius>
@@ -173,7 +200,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
               </masscomponent>
               <trapezoidfinset>
                 <name>Fins</name>
-                <id>fins</id>
+                <id>{ID['fins']}</id>
                 <axialoffset method="bottom">0.0</axialoffset>
                 <material type="bulk" density="680.0">Plywood</material>
                 <fincount>3</fincount>
@@ -192,7 +219,7 @@ def sample_ork_xml(with_motor: bool = True) -> str:
           </bodytube>
           <transition>
             <name>Tail</name>
-            <id>tail</id>
+            <id>{ID['tail']}</id>
             <material type="bulk" density="1250.0">Phenolic</material>
             <length>{TAIL_L}</length>
             <thickness>{T}</thickness>

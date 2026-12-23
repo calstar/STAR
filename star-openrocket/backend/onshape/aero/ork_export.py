@@ -272,6 +272,11 @@ def airframe_segments(
     xs, rs = x[idx], r[idx].copy()
 
     # Snap runs of near-equal radius (length-weighted mean, so the run's volume holds).
+    # The run holding the body's largest radius takes that radius instead: it is the
+    # reference diameter for OpenRocket and the app alike ("maximum"), and a mean
+    # pulled down by a run's first point -- the last of a tangent ogive, within ``tol``
+    # of the tube -- would hand OpenRocket a smaller one.
+    r_max = float(r.max())
     i = 0
     while i < len(rs) - 1:
         j = i
@@ -280,7 +285,10 @@ def airframe_segments(
         if j > i:
             w = np.diff(xs[i : j + 1])
             mid = 0.5 * (rs[i:j] + rs[i + 1 : j + 1])
-            rs[i : j + 1] = float(np.average(mid, weights=w)) if w.sum() > 0 else rs[i]
+            if rs[i : j + 1].max() >= r_max - tol:
+                rs[i : j + 1] = r_max
+            else:
+                rs[i : j + 1] = float(np.average(mid, weights=w)) if w.sum() > 0 else rs[i]
         i = j + 1 if j > i else i + 1
 
     return [
@@ -386,7 +394,7 @@ def _segment_xml(seg: Segment, n: int, children: str, indent: str) -> str:
 FIN_POINT_TOLERANCE = 1e-6
 
 
-def fin_points(core: AeroCore) -> list[tuple[float, float]]:
+def fin_points(core: AeroCore, root_end: float | None = None) -> list[tuple[float, float]]:
     """The freeform outline: root LE at (0, 0), x aft, y outward from the body surface.
 
     Leading edge root->tip, then trailing edge tip->root, through the 48 spanwise
@@ -396,6 +404,11 @@ def fin_points(core: AeroCore) -> list[tuple[float, float]]:
     overlaps between collinear edges as a crossing, and OpenRocket then silently
     swaps the whole outline for its default fin. Dropping them changes no chord,
     because OpenRocket interpolates linearly between the points that remain.
+
+    ``root_end`` is the parent's aft end in the same frame. A root trailing edge past
+    it by no more than the outline tolerance -- the root extrapolation's rounding, on
+    fins flush with the base -- is put on it: OpenRocket snaps it there itself, so
+    predicting from the unsnapped point misses its CNa and fin area.
     """
     pf = core.fin_pf
     y = np.linspace(0.0, pf.span, DIVISIONS)
@@ -412,6 +425,8 @@ def fin_points(core: AeroCore) -> list[tuple[float, float]]:
             out.append(p)
     out[0] = (0.0, 0.0)
     out[-1] = (out[-1][0], 0.0)
+    if root_end is not None and 0.0 < out[-1][0] - root_end <= FIN_POINT_TOLERANCE:
+        out[-1] = (root_end, 0.0)
     return out
 
 
@@ -430,13 +445,13 @@ def _strips(points: list[tuple[float, float]], span: float) -> tuple[np.ndarray,
 
 
 def _finset_xml(
-    core: AeroCore, offset: float, section: FinSection | None, indent: str
+    core: AeroCore, offset: float, root_end: float, section: FinSection | None, indent: str
 ) -> str:
     pf = core.fin_pf
     i2 = indent + "  "
     thickness = section.thickness if section else 0.003
     shape = section.shape if section else "square"
-    pts = "".join(f'{i2}  <point x="{_fmt(x)}" y="{_fmt(y)}"/>\n' for x, y in fin_points(core))
+    pts = "".join(f'{i2}  <point x="{_fmt(x)}" y="{_fmt(y)}"/>\n' for x, y in fin_points(core, root_end))
     return (
         f"{indent}<freeformfinset>\n"
         f"{i2}<name>Fins</name>\n"
@@ -566,7 +581,8 @@ def plan_export(
                 "the app roots them at; OpenRocket will use the local radius, so its fin "
                 "CP and CNa will differ."
             )
-        lead, trail = _strips(fin_points(core), pf.span)
+        root_end = segments[fin_parent].x1 - root_le
+        lead, trail = _strips(fin_points(core, root_end), pf.span)
         lead, trail = lead + root_le, trail + root_le
         fins = fin_set_aero(lead, trail, pf.span, fin_body_radius, pf.n_fins, r_ref, mach)
         contributions.append(CPContribution(cna=fins.cna, cp_axial=fins.cp))
@@ -833,7 +849,7 @@ def write_ork(
     if plan.fin_parent is not None:
         seg = plan.segments[plan.fin_parent]
         offset = float(core.fin_pf.chord_lead[0]) - x_nose - seg.x0
-        children[plan.fin_parent] = _finset_xml(core, offset, section, ind + "    ")
+        children[plan.fin_parent] = _finset_xml(core, offset, seg.length - offset, section, ind + "    ")
     if motor is not None:
         fore = motor.placed.fore_axial - x_nose
         k = _segment_at(plan.segments, motor.placed.aft_axial - x_nose - 1e-9)

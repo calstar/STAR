@@ -23,7 +23,7 @@ from backend.onshape.geometry_store import GeometryStore
 from backend.ork import shapes
 from backend.ork.document import OrkError, parse_ork
 from backend.ork.importer import common_name, import_ork, match_motor, model_id_for
-from ork_samples import LOWER_L, NOSE_L, R, T, TAIL_L, UPPER_L, sample_ork_xml
+from ork_samples import ID, LOWER_L, NOSE_L, R, T, TAIL_L, UPPER_L, sample_ork_xml
 
 DATA = sample_ork_xml().encode()
 
@@ -38,7 +38,7 @@ def doc():
 
 
 def comp(doc, cid):
-    return next(c for c in doc.components if c.id == cid)
+    return next(c for c in doc.components if c.id == ID[cid])
 
 
 # -- OpenRocket's shapes, against their closed forms ---------------------------------
@@ -93,7 +93,8 @@ def test_airframe_stacks_nose_to_tail_and_resolves_bare_auto(doc):
 def test_every_axial_method(doc):
     upper, lower = NOSE_L, NOSE_L + UPPER_L
     assert comp(doc, "main").x == pytest.approx(upper + 0.1)  # top
-    assert comp(doc, "cord").x == pytest.approx(upper + 0.1 + 0.12)  # after the chute
+    # after: behind the parent's aft end, as OpenRocket places it -- not the chute's.
+    assert comp(doc, "cord").x == pytest.approx(upper + UPPER_L)
     assert comp(doc, "upperbulk").x == pytest.approx(upper + UPPER_L - 0.01)  # bottom
     assert comp(doc, "avionics").x == pytest.approx(lower + (LOWER_L - 0.1) / 2 - 0.2)  # middle
     assert comp(doc, "tracker").x == pytest.approx(1.5)  # absolute
@@ -133,24 +134,13 @@ def test_overrides(doc):
     assert avionics.cg == pytest.approx(avionics.x + 0.02)  # overridecg, from its top
 
 
-def test_subtree_override_keeps_the_subtree_cg(doc):
-    """overridesubcomponentsmass: 2.0 kg is the tube *and* its contents, and the
-    contents keep their own CG (each scaled by the same factor)."""
-    upper = NOSE_L
-    chute = math.pi * 1.2**2 / 4 * 0.067 + 8 * 1.0 * 0.0023
-    raw = {
-        "upper": (annulus(R, R - T, UPPER_L, 1250), upper + UPPER_L / 2),
-        "main": (chute, upper + 0.1 + 0.06),
-        "cord": (5.0 * 0.02, upper + 0.22 + 0.025),
-        "upperbulk": (math.pi * (R - T) ** 2 * 0.01 * 680, upper + UPPER_L - 0.005),
-    }
-    total_raw = sum(m for m, _ in raw.values())
-    cg_raw = sum(m * x for m, x in raw.values()) / total_raw
-    members = [comp(doc, k) for k in raw]
-    assert sum(c.mass for c in members) == pytest.approx(2.0, rel=1e-12)
-    assert sum(c.mass * c.cg for c in members) / 2.0 == pytest.approx(cg_raw, abs=1e-9)
-    for c in members:
-        assert c.mass == pytest.approx(raw[c.id][0] * 2.0 / total_raw, rel=1e-9)
+def test_subtree_override_puts_it_all_on_the_component(doc):
+    """overridesubcomponentsmass: 2.0 kg is the tube *and* its contents, all at the
+    tube's own CG -- OpenRocket drops the contents' masses and CGs."""
+    upper = comp(doc, "upper")
+    assert (upper.mass, upper.cg) == (2.0, pytest.approx(NOSE_L + UPPER_L / 2))
+    for k in ("main", "cord", "upperbulk"):
+        assert comp(doc, k).mass == 0.0 and comp(doc, k).mass_overridden
 
 
 def test_motor_mount(doc):
@@ -208,7 +198,7 @@ def test_manifest_totals_are_the_documents(imported, doc):
     assert manifest["totals"]["reconciled"] is True
     assert -manifest["totals"]["centroid"][2] == pytest.approx(doc.cg, abs=1e-12)
     # The nose's own override, and the Upper subtree's (the tube and everything in it,
-    # scaled to it). The avionics has a <mass> -- a mass component's mass, not an override.
+    # on the tube). The avionics has a <mass> -- a mass component's mass, not an override.
     overridden = {p["name"] for p in manifest["parts"] if p["massOverridden"]}
     assert overridden == {"Nose", "Upper", "Main", "Cord", "Upper bulkhead"}
 

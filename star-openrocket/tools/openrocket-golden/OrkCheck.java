@@ -59,8 +59,6 @@ public class OrkCheck {
         OpenRocketCore.initialize();
         GeneralRocketLoader loader = new GeneralRocketLoader(new File(args[0]));
         OpenRocketDocument doc = loader.load();
-        double mach = args.length > 1 ? Double.parseDouble(args[1]) : 0.3;
-
         FlightConfiguration cfg = doc.getRocket().getSelectedConfiguration();
         if (args.length > 1 && args[1].equals("--drag")) {
             for (int i = 2; i < args.length; i++) {
@@ -77,6 +75,8 @@ public class OrkCheck {
             }
             System.exit(0);
         }
+        // Read only now: with --drag, args[1] is the flag, not a Mach number.
+        double mach = args.length > 1 ? Double.parseDouble(args[1]) : 0.3;
         FlightConditions fc = new FlightConditions(cfg);
         fc.setMach(mach);
         fc.setAOA(0);
