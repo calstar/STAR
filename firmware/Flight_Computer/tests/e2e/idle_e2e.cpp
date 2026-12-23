@@ -73,7 +73,7 @@ struct World {
         uint32_t t;
         uint8_t len;
         uint8_t data[32];
-    } ground[4];
+    } ground[8];
     unsigned n_ground = 0, next_ground = 0;
     // what the harness saw
     unsigned sleeps = 0, sleeps_deaf = 0, early_wakes = 0;
@@ -145,7 +145,7 @@ idle_command_t poll_command(void*) {
         return IDLE_CMD_NONE;
     uint8_t c = W->queue[0];
     memmove(W->queue, W->queue + 1, --W->queued);
-    return c == MODE_CMD_ARM ? IDLE_CMD_ARM : IDLE_CMD_DISARM;
+    return c == MODE_CMD_ARM ? IDLE_CMD_ARM : IDLE_CMD_ABORT;
 }
 
 void set_state(flight_state_t to);
@@ -158,9 +158,9 @@ void radio_task() {
         // (no-op in continuous RX).
         (void)W->setup.rearm_rx();
         flight_state_t next = W->state;
-        if (a == ArmAction::Arm || a == ArmAction::Disarm) {
+        if (a == ArmAction::Arm || a == ArmAction::Abort) {
             mode_command_t c =
-                a == ArmAction::Arm ? MODE_CMD_ARM : MODE_CMD_DISARM;
+                a == ArmAction::Arm ? MODE_CMD_ARM : MODE_CMD_ABORT;
             switch (mode_route_command(W->state, c, &next)) {
                 case MODE_TO_IDLE_LOOP:
                     if (W->queued < sizeof W->queue)
@@ -190,16 +190,21 @@ void set_state(flight_state_t to) {
 }
 
 // --- the ground station ---------------------------------------------------
-void ground_arm(World& w, uint32_t t, uint16_t seq) {
+void ground_send(World& w, uint32_t t, FrameType type, uint16_t seq,
+                 uint32_t key = kArmKey) {
     uint8_t p[9];
-    put_u32(p, kArmKey);
+    put_u32(p, key);
     put_u32(p + 4, ~kArmKey);
     p[8] = kTargetId;
     size_t n = 0;
     World::Ground& g = w.ground[w.n_ground++];
-    encode_frame(FrameType::Arm, seq, p, 9, g.data, sizeof g.data, n);
+    encode_frame(type, seq, p, 9, g.data, sizeof g.data, n);
     g.t = t;
     g.len = static_cast<uint8_t>(n);
+}
+void ground_pair(World& w, uint32_t t, FrameType type, uint16_t seq) {
+    ground_send(w, t, type, seq);
+    ground_send(w, t + 500, type, static_cast<uint16_t>(seq + 1));
 }
 
 emmc_status_t no_card(void*, uint32_t* n) {
@@ -243,7 +248,7 @@ void run(World& w, uint32_t until) {
             break;
         }
         if (w.state != FLIGHT_IDLE)
-            break;  // DISARM etc. moved it
+            break;  // an Abort moved it
         uint32_t ms = r.event == IDLE_EVENT_SLEEP ? r.sleep_s * 1000u : 1000u;
         if (w.queued)
             continue;  // board_sleep's wake_now
@@ -273,6 +278,31 @@ void run(World& w, uint32_t until) {
             w.next_ground++;
         }
     }
+}
+
+// Awake (ARMED on): the radio listens all the time, until `until` or Idle.
+void run_awake(World& w, uint32_t until) {
+    while (w.state != FLIGHT_IDLE && w.now < until) {
+        uint32_t t = until;
+        if (w.next_ground < w.n_ground && w.ground[w.next_ground].t < until)
+            t = w.ground[w.next_ground].t;
+        w.board += t - w.now;
+        w.now = t;
+        while (w.next_ground < w.n_ground &&
+               w.ground[w.next_ground].t <= w.now) {
+            w.air.packet_arrives(w.ground[w.next_ground].data,
+                                 w.ground[w.next_ground].len);
+            w.next_ground++;
+        }
+        radio_task();
+    }
+}
+
+// Idle, then armed by a pair at 2 s (sequence numbers 100, 101).
+void run_to_armed(World& w) {
+    world_init(w);
+    ground_pair(w, kBootMs + 2000, FrameType::Arm, 100);
+    run(w, kBootMs + 10000);
 }
 
 // --- checks ---------------------------------------------------------------
@@ -368,8 +398,7 @@ void check_idle_arm_wake() {
     static World w;
     world_init(w);
     // ArmGate needs a second ARM within its confirm window (arm_gate.h).
-    ground_arm(w, kBootMs + 23400, 100);
-    ground_arm(w, kBootMs + 23900, 101);
+    ground_pair(w, kBootMs + 23400, FrameType::Arm, 100);
     run(w, kBootMs + 60000);
     EXPECT(w.state == FLIGHT_ARMED, "state %d, not ARMED", w.state);
     EXPECT(w.armed_at >= kBootMs + 23900 && w.armed_at <= kBootMs + 24000,
@@ -389,6 +418,60 @@ void check_idle_arm_wake() {
         "Arm confirmed at 28.9 s: woke on DIO1 twice, ARMED %u ms later, "
         "sensors + eMMC on, heartbeats stop",
         w.armed_at - (kBootMs + 23900));
+}
+
+void check_abort_before_launch() {
+    static World w;
+    run_to_armed(w);
+    EXPECT(w.state == FLIGHT_ARMED && w.log.recording, "did not arm");
+    ground_pair(w, kBootMs + 5000, FrameType::Abort, 102);
+    run_awake(w, kBootMs + 10000);
+    EXPECT(w.state == FLIGHT_IDLE, "state %d after Abort, not IDLE", w.state);
+    EXPECT(w.now == kBootMs + 5500, "aborted at %u ms, not on the 2nd frame",
+           w.now);
+    EXPECT(!w.log.recording, "the log still records after Abort");
+    EXPECT(w.air.sniffing, "back in Idle but the radio does not sniff");
+    // No power cycle: the same rocket arms again.
+    ground_pair(w, kBootMs + 12000, FrameType::Arm, 104);
+    run(w, kBootMs + 20000);
+    EXPECT(w.state == FLIGHT_ARMED && w.log.recording,
+           "did not arm again after Abort (state %d)", w.state);
+    EXPECT(w.log.arm_index == 2, "session %u, expected the 2nd",
+           (unsigned)w.log.arm_index);
+    note("ARMED -> IDLE on the pair's 2nd frame, log closed, re-armed");
+}
+
+void check_abort_after_launch() {
+    static World w;
+    run_to_armed(w);
+    set_state(flight_state_next(w.state, FLIGHT_EV_LAUNCH_DETECTED));
+    ground_pair(w, kBootMs + 5000, FrameType::Abort, 102);
+    ground_pair(w, kBootMs + 7000, FrameType::Abort, 104);
+    run_awake(w, kBootMs + 10000);
+    EXPECT(w.link.frames_ok() == 6, "%u frames heard, not 6",
+           w.link.frames_ok());
+    EXPECT(w.state == FLIGHT_LAUNCHED, "Abort moved LAUNCHED to %d", w.state);
+    EXPECT(w.log.recording, "Abort stopped the flight's log");
+    note("2 valid Abort pairs heard in LAUNCHED: ignored, still recording");
+}
+
+void check_abort_unkeyed() {
+    static World w;
+    run_to_armed(w);
+    // The wrong key, twice; one good frame alone; the retired bare Un-arm.
+    ground_send(w, kBootMs + 4000, FrameType::Abort, 102, kArmKey ^ 1u);
+    ground_send(w, kBootMs + 4500, FrameType::Abort, 103, kArmKey ^ 1u);
+    ground_send(w, kBootMs + 5000, FrameType::Abort, 104);
+    World::Ground& g = w.ground[w.n_ground++];
+    static const uint8_t kUnArm[7] = {0x01, 0x11, 0x02, 0x01, 0x00, 0x1F, 0x8B};
+    memcpy(g.data, kUnArm, sizeof kUnArm);
+    g.len = sizeof kUnArm;
+    g.t = kBootMs + 5500;
+    run_awake(w, kBootMs + 10000);
+    EXPECT(w.next_ground == 6, "%u packets delivered, not 6", w.next_ground);
+    EXPECT(w.state == FLIGHT_ARMED && w.log.recording,
+           "state %d: a frame without the key pair aborted", w.state);
+    note("wrong key, a lone frame and the old Un-arm: still ARMED");
 }
 
 void check_idle_usb() {
@@ -464,6 +547,13 @@ const Check checks[] = {
     {"idle_arm_wake",
      "Idle: ground Arm wakes on DIO1 -> ARMED, sensors + eMMC start",
      check_idle_arm_wake},
+    {"abort_before_launch",
+     "Abort before launch: log closed, back in IDLE, arms again",
+     check_abort_before_launch},
+    {"abort_after_launch", "Abort after launch is refused: the log goes on",
+     check_abort_after_launch},
+    {"abort_unkeyed", "Abort without its key and its pair is ignored",
+     check_abort_unkeyed},
     {"idle_usb", "Idle on USB: heartbeats never report USB's 5 V as the pack",
      check_idle_usb},
     {"idle_tx_fail",

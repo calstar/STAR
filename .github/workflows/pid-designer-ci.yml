@@ -20,6 +20,11 @@ name: P&ID Designer CI
       - '.github/workflows/pid-designer-ci.yml'
   workflow_dispatch:
 
+# A newer push to the same PR cancels the older run; runs on main always finish.
+concurrency:
+  group: pid-designer-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   frontend:
     name: Frontend (TypeScript build)

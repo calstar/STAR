@@ -5,6 +5,7 @@
  * roll-rotation column, the figure, and the hint line with "Show warnings".
  */
 import { useState } from 'react'
+import { useReadOnly } from '@stardesign-ui'
 import type { Analysis, Conditions, RocketDocument } from '../types'
 import { Check, Combo, Spinner, VSlider } from './swing'
 import { RocketFigure, fitPercent, PX_PER_M_AT_100, type View } from './RocketFigure'
@@ -33,6 +34,7 @@ export function RocketPanel({
   mockMode: boolean
   error: string | null
 }) {
+  const readOnly = useReadOnly()
   const [view, setView] = useState<View>({ zoom: null, cx: null, cy: null })
   const [showCgCp, setShowCgCp] = useState(true)
   const [showWarnings, setShowWarnings] = useState(true)
@@ -53,6 +55,7 @@ export function RocketPanel({
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 0, flex: 'none', height: 58, paddingBottom: 6 }}>
         <Labeled label="View Type:" width={174}>
           <Combo
+            view
             value="side"
             onChange={() => {}}
             style={{ width: 124 }}
@@ -88,7 +91,7 @@ export function RocketPanel({
           </span>
         </Labeled>
         <Labeled label="Stability:" width={130}>
-          <Check label="Show CG/CP" checked={showCgCp} onChange={setShowCgCp} title="Disabling this checkbox hides the CG and CP markings in the rocket view." />
+          <Check view label="Show CG/CP" checked={showCgCp} onChange={setShowCgCp} title="Disabling this checkbox hides the CG and CP markings in the rocket view." />
         </Labeled>
         <div style={{ width: 1, alignSelf: 'stretch', margin: '12px 24px 2px 0', background: '#d0d0d0' }} />
         <Labeled label="Stages:" width={Math.max(120, stages.length * 92)}>
@@ -102,7 +105,7 @@ export function RocketPanel({
                   key={s.id}
                   className="orw-btn"
                   aria-pressed={active}
-                  disabled={!enabled}
+                  disabled={readOnly || !enabled}
                   data-testid={`stage-toggle-${number}`}
                   onClick={() => onToggleStage?.(number)}
                   style={{
@@ -126,6 +129,7 @@ export function RocketPanel({
         </Labeled>
         <Labeled label="Mach:" width={170}>
           <Spinner
+            view
             value={conditions.mach}
             min={0}
             max={5}
@@ -139,6 +143,7 @@ export function RocketPanel({
         </Labeled>
         <Labeled label="Angle of attack:" width={160}>
           <Spinner
+            view
             value={(conditions.aoaDeg * Math.PI) / 180}
             kind="angle"
             min={-Math.PI / 2}
@@ -152,6 +157,7 @@ export function RocketPanel({
         <Labeled label="Flight configuration:" width={228} last>
           <select
             className="orw-field"
+            disabled={readOnly /* the selected configuration is saved in the document */}
             style={{ width: 228 }}
             value={doc.selectedConfig ?? ''}
             onChange={(e) => onSelectConfig(e.target.value)}
@@ -235,7 +241,7 @@ export function RocketPanel({
         )}
         {error && <span className="orw-banner" style={{ color: '#c80000' }}>Analysis failed: {error}</span>}
         <span style={{ flex: 1 }} />
-        <Check label="Show warnings" checked={showWarnings} onChange={setShowWarnings} title="Show/hide geometry warnings in the rocket design view." />
+        <Check view label="Show warnings" checked={showWarnings} onChange={setShowWarnings} title="Show/hide geometry warnings in the rocket design view." />
       </div>
     </div>
   )

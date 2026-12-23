@@ -7,9 +7,9 @@
  * OpenRocket 24.12 at the CAD's Mach (0.3, AoA 0). The rows, the pairing of
  * with-motor against with-motor, and the thresholds are lib/orkCompare.ts.
  *
- * Nothing on this tab edits the design: "Load CAD into OpenRocket" replaces the
- * OpenRocket tab's document (which is not part of the design), and Compute is the
- * CAD tab's own button, gated the same way.
+ * Both buttons need the checkout: "Load CAD into OpenRocket" replaces the
+ * OpenRocket tab's document, which is part of the design, and Compute is the CAD
+ * tab's own button, gated the same way.
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { Analysis, RocketDocument, WorkbenchState } from '@openrocket-web'
@@ -109,8 +109,9 @@ export function OrkVsCadTab(props: OrkVsCadTabProps) {
           subtitle={`The CAD tab's stability (Onshape geometry, mesh Barrowman) against the OpenRocket tab's design (OpenRocket 24.12, ported), both at Mach ${COMPARE_MACH}, α 0°. Δ is ORK − CAD; Δ % is of the CAD value.`}
           right={
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {/* Not an action: it replaces the OpenRocket tab's document, which is
+                  part of the design, so it needs the checkout like any edit. */}
               <Button
-                action
                 variant="primary"
                 onClick={onLoadCadIntoOrk}
                 disabled={!modelId || loadBusy}

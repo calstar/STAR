@@ -10,68 +10,39 @@ namespace sequencer {
 /**
  * A per-run override of what one state's actuator column does to one valve.
  *
- * Why this exists at all: the delays CSV and the positions CSV are config, and config is frozen
- * for the life of a run — the backend deploys the active profile at session start and the pipeline
- * is started against it. Feed-system characterization is the one job that needs to change valve
- * timing between shots: you open both mains, see on the trace that one leads the other by 120 ms,
- * and want to trim it and shoot again. Through the CSVs that is a session stop, a config edit, a
- * redeploy and a session start per trim, and the trace you are comparing against lives in the
- * previous run's directory.
- *
- * So a plan is carried WITH the transition instead of being stored anywhere: it describes one
- * entry into one state, it is never persisted, and the next transition is unaffected by it. The
- * CSVs remain the authority for every state and every valve the plan does not mention — a plan is
- * read as a delta against the column, never as a replacement for it.
- *
- * It is accepted only for a state whose hold rule is `gui_settable`, which the burn state never is
- * (SequencerService::HoldRule). That is the same gate the client-settable hold duration passes,
- * and for the same reason: a client must not be able to retime the valves of a burn.
+ * Feed-system characterization changes valve timing between shots (trim the LOX/fuel lead, or
+ * flow one tank at a time). The delays CSV is config, frozen for a session, so a plan rides on the
+ * TRANSITION command instead and is never stored. Roles the plan does not name follow the CSVs.
+ * SequencerService accepts one only for a gui_settable hold state, which the burn never is.
  */
 struct ValveOverride {
-    /**
-     * Command this role's CLOSED position on entry, whatever its column says.
-     *
-     * This is how "characterize one tank at a time" is expressed: the flow state's column opens
-     * both sides, and a plan that holds one side shut runs the same state with only the other
-     * side flowing. It can only ever move a valve towards shut — there is no override that opens a
-     * valve the column closes, because that would be a client inventing a flow path the
-     * drawing-derived config does not have.
-     */
+    /** Command CLOSED on entry whatever the column says. A plan can only move a valve towards
+     *  shut, never open one the column closes. */
     bool hold_shut = false;
-
-    /**
-     * Milliseconds after state entry before this valve is commanded. 0 means "with the first
-     * stage", which is also how a plan cancels a stagger the CSV declares — an absent entry
-     * inherits the CSV delay, an entry of 0 overrides it to none. Ignored when hold_shut: a valve
-     * being held shut is already in that position and has nothing to wait for.
-     */
+    /** ms after state entry before this valve is commanded. An explicit 0 cancels a CSV stagger
+     *  (an absent role keeps it). Ignored when hold_shut. */
     uint32_t delay_ms = 0;
 };
 
-/** role name -> what this run does with it. Roles absent from the map follow the CSVs exactly. */
+/** role name -> what this run does with it. */
 using ValvePlan = std::map<std::string, ValveOverride>;
 
-/**
- * Ceiling on a plan's delay, independent of the hold.
- *
- * Not the real limit — SequencerService refuses any delay that reaches past the end of the hold,
- * which on a one-second pulse is far smaller than this. This one exists so a garbage frame is
- * rejected at the wire.
- */
+/** The override for `role`, or null when there is no plan or it does not name the role. */
+inline const ValveOverride* findOverride(const ValvePlan* plan, const std::string& role) {
+    if (!plan)
+        return nullptr;
+    const auto it = plan->find(role);
+    return it == plan->end() ? nullptr : &it->second;
+}
+
+/** Wire ceiling only, so a garbage frame is rejected at parse time. The real limit is the hold
+ *  window, enforced by SequencerService. */
 inline constexpr uint32_t kMaxValveDelayMs = 60000;
 
 /**
- * Parse the wire form of a plan: `<role>=<ms|shut>[,<role>=<ms|shut>...]`.
- *
- * Role names contain spaces ("Fuel Main"), so the separators are ',' and '=' and a role carrying
- * either cannot be expressed — such a plan is REFUSED rather than guessed at, here and in the
- * backend that builds the frame. Strict throughout: a half-parsed plan would retime valves in a
- * way nobody asked for, and the fail-safe reading of a malformed one is "do not move anything",
- * which is what a false return gets the caller.
- *
- * @param out written only on success.
- * @param error on a false return, a short phrase for the protocol reply.
- * @return true if the whole string is a usable plan.
+ * Parse `<role>=<ms|shut>[,<role>=<ms|shut>...]`. Role names may contain spaces but not ',' or
+ * '='. Strict: anything malformed is refused (false, `error` set) and `out` is left untouched, so
+ * a bad frame moves nothing.
  */
 inline bool parseValvePlan(const std::string& text, ValvePlan& out, std::string* error = nullptr) {
     auto fail = [&](const std::string& why) {
@@ -110,10 +81,8 @@ inline bool parseValvePlan(const std::string& text, ValvePlan& out, std::string*
         if (value == "shut") {
             ov.hold_shut = true;
         } else {
-            // Strictly digits, exactly like parseHoldMs and for the same reason: atoi("1e3") is 1,
-            // so a lenient parse turns a 1000 ms request into a 1 ms one and the operator weighs a
-            // catch against a window that never happened. Zero IS accepted here, unlike a hold —
-            // it is the override that cancels a configured stagger.
+            // Digits only, like parseHoldMs (atoi("1e3") is 1). Zero is allowed: it cancels a
+            // stagger.
             if (value.empty())
                 return fail("valve \"" + role + "\" has no delay");
             uint64_t v = 0;

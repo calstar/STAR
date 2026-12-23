@@ -14,6 +14,7 @@ import { points } from '../../lib/params'
 import { fmtNumber } from '../../lib/units'
 import { useUnits } from '../../workbench/units'
 import { useEdit } from './fields'
+import { useDisabled, useReadOnly } from '@stardesign-ui'
 
 const PW = 430
 const PH = 300
@@ -36,6 +37,7 @@ export function FreeformShape() {
   const dragging = useRef<number | null>(null)
   const svg = useRef<SVGSVGElement>(null)
 
+  const readOnly = useReadOnly()
   const set = (next: FinPoints) => e.set('finpoints', constrain(next))
 
   const xs = pts.map((p) => p[0])
@@ -64,6 +66,8 @@ export function FreeformShape() {
   for (let v = Math.floor(xmin / step) * step; v <= span + xmin; v += step) grid.push(v)
 
   const startDrag = (i: number) => (ev: React.MouseEvent) => {
+    setSel(i)
+    if (readOnly) return
     ev.preventDefault()
     ev.stopPropagation()
     if (ev.ctrlKey || ev.metaKey) {
@@ -91,6 +95,7 @@ export function FreeformShape() {
   }
 
   const insertAt = (ev: React.MouseEvent) => {
+    if (readOnly) return
     const [wx, wy] = toWorld(ev)
     // nearest segment
     let best = 0
@@ -191,7 +196,7 @@ export function FreeformShape() {
           <button
             type="button"
             className="orw-btn"
-            disabled={sel == null || sel >= pts.length - 1}
+            disabled={readOnly || sel == null || sel >= pts.length - 1}
             onClick={() => {
               if (sel == null) return
               const a = pts[sel]
@@ -207,7 +212,7 @@ export function FreeformShape() {
           <button
             type="button"
             className="orw-btn"
-            disabled={sel == null || sel === 0 || sel === pts.length - 1 || pts.length <= 3}
+            disabled={readOnly || sel == null || sel === 0 || sel === pts.length - 1 || pts.length <= 3}
             onClick={() => {
               if (sel == null) return
               set(pts.filter((_, k) => k !== sel))
@@ -222,8 +227,9 @@ export function FreeformShape() {
   )
 }
 
-function CellInput({ value, onCommit, disabled }: { value: string; onCommit: (v: number) => void; disabled?: boolean }) {
+function CellInput({ value, onCommit, disabled: own }: { value: string; onCommit: (v: number) => void; disabled?: boolean }) {
   const [text, setText] = useState<string | null>(null)
+  const disabled = useDisabled(own)
   return (
     <input
       value={text ?? value}

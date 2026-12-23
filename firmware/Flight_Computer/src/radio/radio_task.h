@@ -8,7 +8,7 @@
  * retrying every 5 s until the chip answers, then listens in continuous RX.
  * DIO1 (PB2, EXTI2) wakes it; it runs Ryan's Link::poll() (frame decode +
  * ARM gate, src/radio/link.h) once per wake, and once a second in case an edge
- * was missed. A confirmed Arm or an Un-arm goes to the command callback.
+ * was missed. A confirmed Arm or Abort goes to the command callback.
  *
  * Sending: any task may call radio_task_send_frame(); it takes the radio
  * mutex, so a send and a receive never interleave on the chip, and returns
@@ -18,18 +18,32 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "fc_config.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef enum {
     RADIO_SEND_OK = 0,
-    RADIO_SEND_TIMEOUT,  /* no TxDone in time */
-    RADIO_SEND_NO_RADIO, /* chip not set up or not answering */
-    RADIO_SEND_BAD_FRAME /* payload does not fit the frame type */
+    RADIO_SEND_TIMEOUT,   /* no TxDone in time */
+    RADIO_SEND_NO_RADIO,  /* chip not set up or not answering */
+    RADIO_SEND_BAD_FRAME, /* payload does not fit the frame type */
+    RADIO_SEND_HELD       /* a packet is arriving: not sent (polite) */
 } radio_send_result_t;
 
-typedef enum { RADIO_CMD_ARM = 1, RADIO_CMD_DISARM } radio_command_t;
+/* As radio_task_send_frame, but not while a packet is arriving: the radio
+ * cannot hear while it talks, and telemetry sent over the end of a
+ * command lost it about half the time (bench 2026-12-05). Holds for at most
+ * RADIO_HOLD_MAX_MS from the first held send (the wake preamble plus the
+ * frame), then sends anyway: a preamble that never became a packet must not
+ * silence the link. For telemetry, which simply skips a held frame. */
+#define RADIO_HOLD_MAX_MS 1300U
+radio_send_result_t radio_task_send_frame_polite(uint8_t type,
+                                                 const uint8_t* payload,
+                                                 uint8_t len);
+
+typedef enum { RADIO_CMD_ARM = 1, RADIO_CMD_ABORT } radio_command_t;
 
 typedef struct {
     uint8_t setup_step;     /* SetupStep: 0 = configured */
@@ -37,7 +51,8 @@ typedef struct {
     uint32_t setup_attempts;
     uint32_t frames_ok, frames_dropped, radio_errors, crc_errors;
     uint32_t tx_ok, tx_timeouts;
-    uint32_t arms, disarms;
+    uint32_t arms, aborts;
+    uint32_t tx_held; /* polite sends held: a packet was arriving */
 } radio_status_t;
 
 /* The last frame received (any type), with its signal quality. RSSI in
@@ -57,10 +72,18 @@ typedef struct {
 
 void radio_task_last_rx(radio_rx_t* out);
 
+/* First ARM frame accepted, waiting for the second. The bring-up task reads
+ * this for the yellow double-blink. False before the radio task exists. */
+bool radio_task_arm_pending(void);
+
 /* Called from the radio task when the ARM gate confirms a command. */
 void radio_task_on_command(void (*callback)(radio_command_t command));
 
 bool radio_task_start(void);
+
+/* New link settings (already checked): the radio task re-runs its full
+ * start-up with them, then returns to the RX mode it was in. */
+void radio_task_set_config(const fc_config_t* c);
 
 /* Switch the radio to sniff mode (SetRxDutyCycle, DS 13.1.7).
  * Safe to call from any task. The radio uses these parameters until

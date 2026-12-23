@@ -26,6 +26,7 @@
 #include <stdbool.h>
 #include "stm32h7xx.h"
 #include "mode.h"
+#include "usb_link.h"
 /* USER CODE END INCLUDE */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -258,11 +259,18 @@ static int8_t CDC_Control_HS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
 static int8_t CDC_Receive_HS(uint8_t* Buf, uint32_t *Len)
 {
   /* USER CODE BEGIN 11 */
+  usb_link_rx(Buf, *Len); /* copied out before the buffer is re-armed */
   USBD_CDC_SetRxBuffer(&hUsbDeviceHS, &Buf[0]);
   USBD_CDC_ReceivePacket(&hUsbDeviceHS);
 
-  /* Only in IDLE. Reset, and main() jumps before anything else starts. */
-  if (app_state() == FLIGHT_IDLE && is_bootloader_cmd(Buf, *Len))
+  /* Only in IDLE (or the never-flown Ethernet bench test, which stays in
+   * SELF_TEST). Reset, and main() jumps before anything else starts. */
+#ifdef BENCH_ETH
+  const bool may_reflash = true;
+#else
+  const bool may_reflash = app_state() == FLIGHT_IDLE;
+#endif
+  if (may_reflash && is_bootloader_cmd(Buf, *Len))
   {
     HAL_PWR_EnableBkUpAccess();
     RTC->BKP0R = BOOTLOADER_MAGIC;
@@ -327,6 +335,12 @@ bool usb_configured(void)
   return hUsbDeviceHS.dev_state == USBD_STATE_CONFIGURED; /* unplug reads as suspended */
 }
 
+bool usb_tx_ready(void)
+{
+  USBD_CDC_HandleTypeDef *hcdc = (USBD_CDC_HandleTypeDef*)hUsbDeviceHS.pClassData;
+  return hcdc != NULL && hcdc->TxState == 0;
+}
+
 bool usb_terminal_open(void)
 {
   return g_usb_terminal_connected && usb_configured();
@@ -343,9 +357,23 @@ static bool is_bootloader_cmd(const uint8_t *b, uint32_t n)
 void usb_bootloader_check(void)
 {
   __HAL_RCC_RTC_CLK_ENABLE();
+#ifdef BENCH_ETH
+  /* Back from the ROM bootloader (dfu-util :leave jumps here without a
+   * reset, and the board then stalls until a power cycle): reset once for
+   * real so the new firmware starts from a clean chip. */
+  if (RTC->BKP1R == BOOTLOADER_MAGIC)
+  {
+    HAL_PWR_EnableBkUpAccess();
+    RTC->BKP1R = 0;
+    NVIC_SystemReset();
+  }
+#endif
   if (RTC->BKP0R != BOOTLOADER_MAGIC) return;
   HAL_PWR_EnableBkUpAccess();
   RTC->BKP0R = 0;
+#ifdef BENCH_ETH
+  RTC->BKP1R = BOOTLOADER_MAGIC; /* the next start is the new firmware */
+#endif
   __set_MSP(*(volatile uint32_t *)BOOTLOADER_ADDR);
   ((void (*)(void))(*(volatile uint32_t *)(BOOTLOADER_ADDR + 4)))();
 }

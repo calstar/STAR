@@ -2,7 +2,7 @@
 
 Portable C logic for the flight computer's Idle state: a heartbeat over LoRa
 about every 10 s, a battery reading with each heartbeat, and listening for
-Arm/Disarm, with the MCU in Stop mode in between. Requirements are from
+Arm, with the MCU in Stop mode in between. Requirements are from
 [#137](https://github.com/calstar/STAR/issues/137) as recorded in `DEVICE_CHECKS.md` on
 `pranay/self-test-confirmed-requirements`. Host-tested only; no board adapter yet.
 
@@ -41,8 +41,8 @@ adapter serves both modules.
 ## What happens on each wake
 
 1. Drain up to `IDLE_MAX_COMMANDS_PER_WAKE` (4) commands. Arm returns
-   `ARM_REQUESTED` at once, without a heartbeat. Disarm is ignored, since
-   Idle is already disarmed.
+   `ARM_REQUESTED` at once, without a heartbeat. Abort is ignored, since
+   nothing is armed.
 2. If a heartbeat is due, or due within `wake_tolerance_ms`:
    1. Read the battery, **before** transmitting, so LoRa TX current does not
       sag the reading.

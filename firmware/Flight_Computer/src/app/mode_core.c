@@ -26,7 +26,7 @@ mode_route_t mode_route_command(flight_state_t state, mode_command_t command,
         return MODE_TO_IDLE_LOOP;
     }
     flight_event_t ev =
-        command == MODE_CMD_ARM ? FLIGHT_EV_ARM : FLIGHT_EV_UNARM;
+        command == MODE_CMD_ARM ? FLIGHT_EV_ARM : FLIGHT_EV_ABORT;
     flight_state_t to = flight_state_next(state, ev);
     if (to == state) {
         return MODE_IGNORE;

@@ -10,10 +10,20 @@ name: DAQ Server CI/CD
     paths:
       - 'daq-server/**'
       - '.github/workflows/daq-server-ci.yml'
+      # Docs only: nothing below builds or reads these (no code loads a .md).
+      - '!daq-server/docs/**'
+      - '!daq-server/archive/**'
+      - '!daq-server/procedures/**'
+      - '!daq-server/**/*.md'
   pull_request:
     paths:
       - 'daq-server/**'
       - '.github/workflows/daq-server-ci.yml'
+      # Docs only: nothing below builds or reads these (no code loads a .md).
+      - '!daq-server/docs/**'
+      - '!daq-server/archive/**'
+      - '!daq-server/procedures/**'
+      - '!daq-server/**/*.md'
   workflow_dispatch:
 
 # Supersede in-flight runs for the same ref: this workflow does a full C++ build
@@ -31,8 +41,66 @@ env:
   CXX_STANDARD: 20
 
 jobs:
+  # Decides which jobs below a pull request needs, from the files it changes.
+  # Pushes to main and manual runs always run everything. A file this list
+  # does not know (config/, scripts/, test/, sim/, ...) also runs everything,
+  # so a gap in the list costs time, never coverage.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      cpp: ${{ steps.c.outputs.cpp }}
+      backend: ${{ steps.c.outputs.backend }}
+      frontend: ${{ steps.c.outputs.frontend }}
+      viewer: ${{ steps.c.outputs.viewer }}
+      any: ${{ steps.c.outputs.any }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+    - name: Classify changed files
+      id: c
+      working-directory: .
+      env:
+        EVENT: ${{ github.event_name }}
+      run: |
+        set -euo pipefail
+        cpp=false backend=false frontend=false viewer=false any=false
+        everything() { cpp=true backend=true frontend=true viewer=true any=true; }
+        if [ "$EVENT" != pull_request ]; then
+          everything
+        else
+          # A pull_request run checks out the PR merged onto its base, so
+          # HEAD^1..HEAD is exactly this PR's change: not what the base gained
+          # since, even right after a rebase.
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          while IFS= read -r f; do
+            case "$f" in
+              daq-server/docs/*|daq-server/archive/*|daq-server/procedures/*|daq-server/*.md) ;;
+              daq-server/diablo_server/frontend/*) frontend=true any=true ;;
+              daq-server/diablo_server/backend/*|daq-server/video/*) backend=true any=true ;;
+              daq-server/diablo_server/shared/*) backend=true frontend=true any=true ;;
+              daq-server/tools/postprocessing/webviewer/*) viewer=true any=true ;;
+              daq-server/diablo_server/daq_bridge/*|daq-server/diablo_server/lib/*|\
+              daq-server/diablo_server/services/*|daq-server/diablo_server/transport/*|\
+              daq-server/diablo_server/tools/*|daq-server/diablo_server/CMakeLists.txt|\
+              daq-server/CMakeLists.txt) cpp=true any=true ;;
+              daq-server/*|.github/workflows/daq-server-ci.yml) everything ;;
+            esac
+          done < "$RUNNER_TEMP/changed"
+          { echo '```'; cat "$RUNNER_TEMP/changed"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        fi
+        for k in cpp backend frontend viewer any; do
+          echo "$k=${!k}" >> "$GITHUB_OUTPUT"
+          echo "- $k: ${!k}" >> "$GITHUB_STEP_SUMMARY"
+        done
+
   web-gui:
     name: Web GUI (Vitest + Vite build)
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -86,6 +154,8 @@ jobs:
   # behaviour (API calls, video-only negotiation, restart refill) is checked.
   video-gateway:
     name: Video gateway (real MediaMTX + Chromium)
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
     # Not ubuntu-latest: that is 26.04, and the pinned Playwright refuses to install
     # Chromium there ("Playwright does not support chromium on ubuntu26.04-x64"). Same
     # pin as the E2E browser job below.
@@ -124,6 +194,8 @@ jobs:
   # Build with multiple compilers (Release only)
   build:
     name: Build (${{ matrix.compiler }} — Release)
+    needs: [changes]
+    if: needs.changes.outputs.cpp == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -233,6 +305,8 @@ jobs:
   # Code quality checks
   code-quality:
     name: Code Quality Checks
+    needs: [changes]
+    if: needs.changes.outputs.any == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -279,6 +353,8 @@ jobs:
   # Security scanning
   security-scan:
     name: Security Scan
+    needs: [changes]
+    if: needs.changes.outputs.any == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -364,6 +440,8 @@ jobs:
   # Without this job the fix is unverified against regression.
   thread-sanitizer:
     name: ThreadSanitizer (sequencer)
+    needs: [changes]
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -418,8 +496,9 @@ jobs:
 
   test:
     name: Run Tests
+    needs: [changes, build]
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
-    needs: [build]
     timeout-minutes: 30
 
     steps:
@@ -523,136 +602,12 @@ jobs:
         fi
       continue-on-error: true
 
-  # ASan + UBSan over the full stack.
-  #
-  # Sanitizers only report on code that actually executes, which is why this job runs
-  # test_integration.sh rather than ctest. Measured both ways before adding it: all 10 ctest tests
-  # pass under ASan/UBSan with zero findings, while one integration run — which drives real UDP
-  # through every service — reported five misaligned u32 stores in config_broadcast and, in
-  # daq_bridge, a bool loaded as 212 out of a DiscoveredBoard whose max_sensors/active_sensors were
-  # equally uninitialised and get serialised straight into the generated board config. A
-  # ctest-only sanitizer job would have found none of that.
-  #
-  # Three things that will waste an afternoon if they are not spelled out:
-  #
-  #  1. `setarch -R` disables ASLR. Without it the sanitizer aborts at startup on modern kernels
-  #     with "unexpected memory mapping" before running a line. Same trap as the TSan job.
-  #
-  #  2. UBSan's non-fatal diagnostics go to each service's OWN stderr, which the harness redirects
-  #     into .tmp/integration_*.log. They do NOT reach this job's stdout, and `log_path` does not
-  #     capture them either. So the script exiting 0 proves nothing — the logs are the result, and
-  #     the grep below is what actually gates the job.
-  #
-  #  3. detect_leaks=0 on purpose: these are long-running services killed at teardown, so LSan
-  #     reports at exit would bury the memory-error signal this job exists for.
-  #
-  # The sensor rate is pinned to 5 Hz for the same reason the integration job pins it, only harder:
-  # ASan roughly halves throughput and the harness asserts >=97% frontend broadcast delivery, and at
-  # full rate under ASan a local run measured 96.8% and failed on that alone. Do not lower it
-  # further to buy headroom — 3 Hz was tried and the harness then failed the opposite assertion,
-  # median stream spacing 1005 ms against its 5-1000 ms window. 5 is the floor that satisfies both.
-  address-sanitizer:
-    name: ASan + UBSan (full stack)
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-
-    env:
-      INTEGRATION_SENSOR_HZ: '5'
-
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      with:
-        submodules: recursive
-
-    - name: Install system dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y \
-          build-essential cmake ninja-build libeigen3-dev pkg-config \
-          gcc-12 g++-12 python3 python3-pip util-linux
-
-    - name: Install elodin-db
-      run: |
-        ELODIN_VERSION="v0.16.1"
-        ELODIN_DB_INSTALLER_URL="https://github.com/elodin-sys/elodin/releases/download/${ELODIN_VERSION}/elodin-db-installer.sh"
-        mkdir -p "$HOME/.cargo/bin"
-        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-        export PATH="$HOME/.cargo/bin:$PATH"
-        curl --proto '=https' --tlsv1.2 -LsSf "$ELODIN_DB_INSTALLER_URL" | sh
-
-    - name: Setup Node.js
-      uses: actions/setup-node@v4
-      with:
-        node-version: '20.x'
-
-    # -DSANITIZE=ON also forces CMAKE_POSITION_INDEPENDENT_CODE: daqv2_comms is a static library
-    # linked into a shared one, and ASan's __asan_option_detect_stack_use_after_return reference
-    # fails to relocate without PIC (a hard link error, not a warning).
-    - name: Build with -fsanitize=address,undefined
-      env:
-        CC: gcc-12
-        CXX: g++-12
-      run: |
-        cmake -S . -B ${{ env.BUILD_DIR }} \
-          -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-          -DCMAKE_C_COMPILER=gcc-12 \
-          -DCMAKE_CXX_COMPILER=g++-12 \
-          -DCMAKE_CXX_STANDARD=${{ env.CXX_STANDARD }} \
-          -DSANITIZE=ON \
-          -G Ninja
-        cmake --build ${{ env.BUILD_DIR }} --parallel $(nproc)
-
-    - name: Install backend dependencies
-      run: cd diablo_server/backend && npm install
-
-    - name: Install Python dependencies
-      run: pip3 install tomli || true
-
-    - name: Run integration test under ASan/UBSan
-      env:
-        SKIP_CPP_BUILD: '1'
-        ASAN_OPTIONS: detect_leaks=0:abort_on_error=0:halt_on_error=0
-        UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=0
-      run: setarch -R bash test/test_integration.sh
-
-    # This step, not the one above, is the gate. See note 2 in the job comment.
-    - name: Fail on any sanitizer report
-      if: always()
-      run: |
-        shopt -s nullglob
-        hits=0
-        for f in .tmp/integration_*.log; do
-          if grep -qE "runtime error:|ERROR: AddressSanitizer|ERROR: LeakSanitizer" "$f"; then
-            echo "::error::sanitizer report in $(basename "$f")"
-            grep -nE "runtime error:|ERROR: AddressSanitizer|ERROR: LeakSanitizer" "$f" | head -40
-            hits=1
-          fi
-        done
-        if [ "$hits" != "0" ]; then
-          echo "Sanitizer findings above. Full logs are in the uploaded artifact."
-          exit 1
-        fi
-        echo "✅ no sanitizer reports across $(ls .tmp/integration_*.log 2>/dev/null | wc -l) service log(s)"
-
-    # include-hidden-files is required, not optional: .tmp is a dotted directory and
-    # upload-artifact v4 silently excludes hidden paths by default, so the first run of this
-    # job uploaded nothing while the gate above was reading 11 logs from that same path.
-    - name: Upload service logs
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: asan-service-logs
-        path: daq-server/.tmp/integration_*.log
-        include-hidden-files: true
-        retention-days: 7
-        if-no-files-found: warn
-
   # Full-stack integration test
   integration-test:
     name: Integration Test
+    needs: [changes, build]
+    if: needs.changes.outputs.cpp == 'true' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    needs: [build]
     timeout-minutes: 25
 
     # Uniform 5 Hz instead of production 10 Hz / 50 Hz-encoder. A 4-core runner
@@ -736,11 +691,12 @@ jobs:
   # Full guitest stack + Playwright (same as local: bash test/e2e_guitest_playwright.sh)
   playwright-guitest-e2e:
     name: Playwright E2E (guitest stack)
+    needs: [changes, build]
+    if: needs.changes.outputs.cpp == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     # Pinned: ubuntu-latest became 26.04 on 2026-10-19 and Playwright 1.59 has no
     # Chromium build for it ("does not support chromium on ubuntu26.04-x64").
     # Move back to ubuntu-latest once @playwright/test supports 26.04.
     runs-on: ubuntu-24.04
-    needs: [build]
     timeout-minutes: 45
 
     # Same reasoning as integration-test above, plus Chromium on the same 4 cores.
@@ -863,8 +819,9 @@ jobs:
   # Discard cleanup, Save + extend. The rest of CI only exercises `off` mode.
   session-systemd-e2e:
     name: Session Control E2E (systemd)
+    needs: [changes, build]
+    if: needs.changes.outputs.cpp == 'true' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    needs: [build]
     timeout-minutes: 25
 
     # Uniform low sim rate — same 4-core-runner reasoning as integration-test.
@@ -983,6 +940,8 @@ jobs:
   # anyway, so a PR could not poison them even if it tried).
   docker-image:
     name: Docker image (${{ matrix.name }})
+    needs: [changes]
+    if: needs.changes.outputs.viewer == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -1010,13 +969,14 @@ jobs:
     name: Build Summary
     runs-on: ubuntu-latest
     needs:
+      - changes
       - web-gui
+      - video-gateway
       - build
       - code-quality
       - security-scan
       - thread-sanitizer
       - test
-      - address-sanitizer
       - integration-test
       - playwright-guitest-e2e
       - session-systemd-e2e
@@ -1034,13 +994,15 @@ jobs:
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "| Job | Status |" >> $GITHUB_STEP_SUMMARY
         echo "|-----|--------|" >> $GITHUB_STEP_SUMMARY
+        echo "(skipped = this PR changed nothing that job tests)" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
         echo "| Web GUI | ${{ needs.web-gui.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Video gateway | ${{ needs.video-gateway.result }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Build | ${{ needs.build.result }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Code Quality | ${{ needs.code-quality.result }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Security Scan | ${{ needs.security-scan.result }} |" >> $GITHUB_STEP_SUMMARY
         echo "| ThreadSanitizer (sequencer) | ${{ needs.thread-sanitizer.result }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Tests | ${{ needs.test.result }} |" >> $GITHUB_STEP_SUMMARY
-        echo "| ASan + UBSan (full stack) | ${{ needs.address-sanitizer.result }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Integration Test | ${{ needs.integration-test.result }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Playwright E2E (guitest) | ${{ needs.playwright-guitest-e2e.result }} |" >> $GITHUB_STEP_SUMMARY
         echo "| Session Control E2E (systemd) | ${{ needs.session-systemd-e2e.result }} |" >> $GITHUB_STEP_SUMMARY

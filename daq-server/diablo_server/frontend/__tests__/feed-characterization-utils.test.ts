@@ -165,15 +165,11 @@ describe('valve plans', () => {
   const GATE = 'Ox Main';
 
   it('sends nothing when the operator has changed nothing', () => {
-    // The whole opt-in property: an untouched card has to produce the frame this page sent before
-    // plans existed, which is the one with no VALVES field at all.
     expect(buildValvePlan(VALVES, {})).toEqual({});
     expect(plannedHoldMs(1000, VALVES, {}, GATE)).toBe(1500);
   });
 
   it('cancelling a configured stagger is a real override, and shortens the hold', () => {
-    // "Make both mains open together": the ox main's 500 ms becomes 0. The hold must follow —
-    // reading the stagger from config here would hold the valves open half a second too long.
     const settings = { 'Ox Main': { shut: false, delayMs: 0 } };
     expect(buildValvePlan(VALVES, settings)).toEqual({ 'Ox Main': { delayMs: 0 } });
     expect(plannedHoldMs(1000, VALVES, settings, GATE)).toBe(1000);
@@ -191,8 +187,6 @@ describe('valve plans', () => {
   });
 
   it('holding the gate shut moves the window to the valve that does open', () => {
-    // Characterizing the fuel side alone. A window still measured on the shut gate would hold the
-    // state 1500 ms for a 1000 ms request, with the fuel main open for all of it.
     const settings = { 'Ox Main': { shut: true, delayMs: 500 } };
     expect(buildValvePlan(VALVES, settings)).toEqual({ 'Ox Main': { shut: true } });
     expect(referenceValve(VALVES, settings, GATE)).toBe('Fuel Main');

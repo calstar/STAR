@@ -23,7 +23,7 @@ static void test_table(void) {
     }
     want[FLIGHT_SELF_TEST][FLIGHT_EV_SELF_TEST_DONE] = FLIGHT_IDLE;
     want[FLIGHT_IDLE][FLIGHT_EV_ARM] = FLIGHT_ARMED;
-    want[FLIGHT_ARMED][FLIGHT_EV_UNARM] = FLIGHT_IDLE;
+    want[FLIGHT_ARMED][FLIGHT_EV_ABORT] = FLIGHT_IDLE;
     want[FLIGHT_ARMED][FLIGHT_EV_LAUNCH_DETECTED] = FLIGHT_LAUNCHED;
     want[FLIGHT_LAUNCHED][FLIGHT_EV_APOGEE_DETECTED] = FLIGHT_RECOVERY;
     for (int s = 0; s < S; ++s) {
@@ -37,7 +37,7 @@ static void test_table(void) {
     CHECK(flight_state_next(FLIGHT_IDLE, FLIGHT_EVENT_COUNT) == FLIGHT_IDLE);
 }
 
-/* At this stage the log starts at ARMED (no launch detection yet). */
+/* The log starts at ARMED: the pad and the launch are in it. */
 static void test_logging_states(void) {
     CHECK(!flight_state_logs_to_emmc(FLIGHT_SELF_TEST));
     CHECK(!flight_state_logs_to_emmc(FLIGHT_IDLE));

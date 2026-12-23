@@ -7,6 +7,7 @@
  */
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useReadOnly } from '@stardesign-ui'
 import type { Analysis, Component, ComponentType, MaterialDb, ParamValue, Params, RocketDocument } from '../../types'
 import { Tabs, Window } from '../swing'
 import { EditCtx, type EditCtxValue } from './fields'
@@ -25,7 +26,7 @@ const WIDTH: Partial<Record<ComponentType, number>> = {
   parachute: 850, streamer: 850, rocket: 680, stage: 640,
 }
 
-function tabsFor(c: Component): Tab[] {
+export function tabsFor(c: Component): Tab[] {
   const common = (extra: Tab[] = []): Tab[] => [
     ...extra,
     { id: 'override', label: 'Override', body: <P.OverrideTab /> },
@@ -123,7 +124,7 @@ function FinTabsStub() {
 }
 
 export function ComponentConfigDialog({
-  c, doc, analysis, materials, resolved, onParams, onRename, onCancel, onClose, isNew,
+  c, doc, analysis, materials, resolved, onParams, onRename, onCancel, onClose, isNew, initialTab,
 }: {
   c: Component
   doc: RocketDocument
@@ -135,10 +136,13 @@ export function ComponentConfigDialog({
   onCancel: () => void
   onClose: () => void
   isNew: boolean
+  /** The tab to open on (the read-only render test walks every one). */
+  initialTab?: string
 }) {
   const u = useUnits()
+  const readOnly = useReadOnly()
   const tabs = useMemo(() => tabsFor(c), [c])
-  const [tab, setTab] = useState<string>(tabs[0].id)
+  const [tab, setTab] = useState<string>(initialTab ?? tabs[0].id)
   const active = tabs.find((t) => t.id === tab) ?? tabs[0]
   const row = analysis?.components.find((r) => r.id === c.id)
   const isFin = c.type === 'trapezoidfinset' || c.type === 'ellipticalfinset' || c.type === 'freeformfinset'
@@ -176,6 +180,7 @@ export function ComponentConfigDialog({
           <span>{name}</span>
           <input
             className="orw-field"
+            disabled={readOnly}
             style={{ flex: 1 }}
             value={c.name}
             onChange={(e) => onRename(c.id, e.target.value)}
@@ -185,7 +190,7 @@ export function ComponentConfigDialog({
           />
           {HAS_PRESETS.has(c.type) && (
             <>
-              <select className="orw-field italic" style={{ width: 216 }} value="custom" onChange={() => {}} aria-label="Preset">
+              <select className="orw-field italic" disabled={readOnly} style={{ width: 216 }} value="custom" onChange={() => {}} aria-label="Preset">
                 <option value="custom">Custom</option>
               </select>
               <button type="button" className="orw-btn" disabled title="The component preset database is not part of this milestone">
@@ -220,11 +225,14 @@ export function ComponentConfigDialog({
               <span style={{ width: 24 }} />
             </>
           )}
-          <button type="button" className="orw-btn" style={{ minWidth: 72 }} onClick={onCancel} title={isNew ? 'Undo adding this component' : 'Discard the changes made in this dialog'}>
-            Cancel
-          </button>
+          {/* Read-only there is nothing to cancel: one Close. */}
+          {!readOnly && (
+            <button type="button" className="orw-btn" style={{ minWidth: 72 }} onClick={onCancel} title={isNew ? 'Undo adding this component' : 'Discard the changes made in this dialog'}>
+              Cancel
+            </button>
+          )}
           <button type="button" className="orw-btn default" style={{ minWidth: 72 }} onClick={onClose}>
-            OK
+            {readOnly ? 'Close' : 'OK'}
           </button>
         </div>
       </EditCtx.Provider>

@@ -11,6 +11,7 @@
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Api } from '../api/client'
+import { useDisabled, useReadOnly } from '@stardesign-ui'
 import type { Component, MotorConfig, MotorSearchResult, Params, RocketDocument } from '../types'
 import { Btn, Check, Combo, Group, Radio, Spinner, Tabs, Window } from './swing'
 import { configLabel, motorLabel, motorMounts } from '../workbench/configs'
@@ -45,7 +46,7 @@ export function MotorsTab({
   doc: RocketDocument
   apply: Apply
   onParams: (id: string, fn: (p: Params) => Params, key: string) => void
-  /** Inner diameter per mount id, for the motor search's diameter filter. */
+  /** Inner radius of a mount (the chooser doubles it for its diameter filter). */
   analysisInner: (mount: Component) => number | null
 }) {
   const u = useUnits()
@@ -265,7 +266,11 @@ export function MotorsTab({
         <MotorChooser
           api={api}
           mount={dialog.mount}
-          diameter={analysisInner(dialog.mount)}
+          diameter={(() => {
+            // analysisInner is the mount's inner *radius*; the search filters by diameter.
+            const r = analysisInner(dialog.mount)
+            return r == null ? null : 2 * r
+          })()}
           current={doc.motorConfigs.find((c) => c.id === dialog.cfg)?.motors[dialog.mount.id] ?? null}
           onCancel={() => setDialog(null)}
           onChoose={(m, delay) => {
@@ -422,6 +427,7 @@ function ConfigTable({
   render: (cfg: MotorConfig, col: Component, sel: boolean) => ReactNode
   shaded?: (cfg: MotorConfig, col: Component) => boolean
 }) {
+  const readOnly = useReadOnly()
   return (
     <div style={{ background: 'white', border: '1px solid #d6d6d6', height, overflow: 'auto' }}>
       <table className="orw-table orw-cfgtable" data-testid={testId} style={{ tableLayout: 'fixed' }}>
@@ -449,7 +455,7 @@ function ConfigTable({
                     data-col={m.id}
                     style={sel ? { background: 'var(--or-select)', color: 'white' } : dim ? { color: 'var(--or-text-dim)' } : undefined}
                     onMouseDown={() => onCell({ cfg: cfg.id, col: m.id })}
-                    onDoubleClick={() => onOpen({ cfg: cfg.id, col: m.id })}
+                    onDoubleClick={() => !readOnly && onOpen({ cfg: cfg.id, col: m.id })}
                   >
                     {render(cfg, m, sel)}
                   </td>
@@ -525,7 +531,7 @@ function OkCancel({ onOk, onCancel }: { onOk: () => void; onCancel: () => void }
       <Btn isDefault style={{ width: 72 }} onClick={onOk}>
         OK
       </Btn>
-      <Btn style={{ width: 72 }} onClick={onCancel}>
+      <Btn view style={{ width: 72 }} onClick={onCancel}>
         Cancel
       </Btn>
     </div>
@@ -601,10 +607,11 @@ function EventDialog({ kind, title, eventLabel, options, configName, initial, sc
 /** RenameConfigDialog. */
 function RenameForm({ initial, onOk, onCancel }: { initial: string; onOk: (s: string) => void; onCancel: () => void }) {
   const [v, setV] = useState(initial)
+  const disabled = useDisabled()
   return (
     <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <span>Name for flight configuration:</span>
-      <input className="orw-field" autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && onOk(v)} aria-label="Configuration name" />
+      <input className="orw-field" disabled={disabled} autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && onOk(v)} aria-label="Configuration name" />
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
         <Btn isDefault onClick={() => onOk(v)}>
           OK
@@ -612,7 +619,7 @@ function RenameForm({ initial, onOk, onCancel }: { initial: string; onOk: (s: st
         <Btn onClick={() => onOk('')} title="Name it after its motors again">
           Reset to default
         </Btn>
-        <Btn onClick={onCancel}>Cancel</Btn>
+        <Btn view onClick={onCancel}>Cancel</Btn>
       </div>
     </div>
   )
@@ -636,6 +643,7 @@ function MotorChooser({
   const [sel, setSel] = useState<MotorSearchResult | null>(null)
   const [delay, setDelay] = useState(String(current?.delay ?? 5))
   const [err, setErr] = useState<string | null>(null)
+  const disabled = useDisabled()
   useEffect(() => {
     let live = true
     const t = setTimeout(() => {
@@ -660,9 +668,9 @@ function MotorChooser({
       <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
           <span>Search:</span>
-          <input className="orw-field" style={{ width: 260 }} autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. C6, Estes, AeroTech G" aria-label="Motor search" />
+          <input className="orw-field" disabled={disabled} style={{ width: 260 }} autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. C6, Estes, AeroTech G" aria-label="Motor search" />
           <Check
-            label={diameter != null ? `Limit motor to mount diameter (${u.fmt('length', diameter * 2)})` : 'Limit motor to mount diameter'}
+            label={diameter != null ? `Limit motor to mount diameter (${u.fmt('length', diameter)})` : 'Limit motor to mount diameter'}
             checked={matchDia}
             disabled={diameter == null}
             onChange={setMatchDia}
@@ -705,10 +713,10 @@ function MotorChooser({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span>Ejection charge delay:</span>
-          <input className="orw-field" style={{ width: 70 }} value={delay} onChange={(e) => setDelay(e.target.value)} aria-invalid={!Number.isFinite(d) || undefined} aria-label="Delay" />
+          <input className="orw-field" disabled={disabled} style={{ width: 70 }} value={delay} onChange={(e) => setDelay(e.target.value)} aria-invalid={!Number.isFinite(d) || undefined} aria-label="Delay" />
           <span>seconds</span>
           <span style={{ flex: 1 }} />
-          <Btn onClick={onCancel}>Cancel</Btn>
+          <Btn view onClick={onCancel}>Cancel</Btn>
           <Btn isDefault disabled={!sel || !Number.isFinite(d)} onClick={() => sel && onChoose(sel, d)}>
             OK
           </Btn>

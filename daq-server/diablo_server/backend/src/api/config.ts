@@ -12,8 +12,11 @@
  */
 
 import * as fs from 'fs';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
 import { IncomingMessage, ServerResponse } from 'http';
 import { readConfig, readDeployedConfig, getConfigPath, getRunningConfigPath, validateControllerActuators } from '../routes/config.js';
+import { checkoutConfigDir, readStandPid, standPidDir } from '../routes/stand-pid.js';
 import {
   getActiveProfileName, readActiveProfile, writeActiveProfile, deployActiveProfile,
   getActiveProfilePath,
@@ -22,6 +25,9 @@ import { sessionManager } from '../session-manager.js';
 import { validateActiveProfile } from '../config-validation.js';
 import { isConfigWriteAuthorized } from './http.js';
 import type { APIHandlerOptions } from './http.js';
+
+// ESM has no __dirname global (see api-server.ts).
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export async function handleConfigRequest(req: IncomingMessage, res: ServerResponse, url: URL, opts: APIHandlerOptions): Promise<boolean> {
   const { onConfigUpdated } = opts;
@@ -38,6 +44,13 @@ export async function handleConfigRequest(req: IncomingMessage, res: ServerRespo
     // active profile), which differs from it during a session and in every simulated run.
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ config: readDeployedConfig(), path: getRunningConfigPath() }));
+    return true;
+  }
+  if (url.pathname === '/api/stand-pid' && req.method === 'GET') {
+    // The Schematic page's drawing (routes/stand-pid.ts), beside config.toml.
+    const answer = readStandPid(standPidDir(getConfigPath()), checkoutConfigDir(path.join(__dirname, '..', 'routes')));
+    res.writeHead(answer.status, { 'Content-Type': 'application/json' });
+    res.end(answer.body);
     return true;
   }
   if (url.pathname === '/api/config' && req.method === 'POST') {

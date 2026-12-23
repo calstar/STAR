@@ -1,16 +1,5 @@
-/**
- * The wire grammar of a per-run valve plan.
- *
- * What is being pinned is not the happy path but the two ways this can go wrong silently:
- *
- *   1. A plan that cannot be written down must be REFUSED, not mangled. The list is comma- and
- *      equals-separated, so a role name containing either would split into two entries naming
- *      valves that do not exist — and the sequencer would refuse the whole transition with a
- *      message about a valve nobody asked about.
- *   2. An empty plan must send NOTHING. `:VALVES=` is a parse error at the sequencer, and a
- *      transition with no overrides has to stay byte-for-byte the frame it was before plans
- *      existed — that is what makes the feature opt-in.
- */
+/** The valve-plan wire grammar: an unsendable plan is refused, not mangled, and an empty plan
+ *  sends nothing. */
 import { describe, it, expect } from 'vitest';
 import { valvePlanSuffix, MAX_VALVE_DELAY_MS } from '../valve-plan.js';
 
@@ -30,8 +19,6 @@ describe('valvePlanSuffix', () => {
   });
 
   it('sends an explicit 0 — the override that cancels a configured stagger', () => {
-    // An absent role means "use the CSV's delay", which is the opposite instruction, so a valve
-    // the operator set to 0 has to appear on the wire as 0 rather than be omitted.
     expect(ok(valvePlanSuffix({ 'Ox Main': { delayMs: 0 } }))).toBe(':VALVES=Ox Main=0');
     expect(ok(valvePlanSuffix({ 'Ox Main': {} }))).toBe(':VALVES=Ox Main=0');
   });
@@ -62,8 +49,6 @@ describe('valvePlanSuffix', () => {
   });
 
   it('shut wins over a delay on the same valve', () => {
-    // The card disables the delay input when a valve is held shut, but the two fields can still
-    // arrive together from a stale client. A valve that is not opening has nothing to wait for.
     expect(ok(valvePlanSuffix({ 'Ox Main': { shut: true, delayMs: 300 } }))).toBe(':VALVES=Ox Main=shut');
   });
 });

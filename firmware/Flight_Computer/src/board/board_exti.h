@@ -12,6 +12,10 @@
  *
  * The ISR only stamps the edge time (board_time_us) and sets the task's
  * thread flags; all bus traffic happens in the task.
+ *
+ * A pin can also keep every edge's time in a ring (board_exti_ring) and
+ * wake its task only every Nth edge: the IMU at 6667 Hz is read from its
+ * FIFO in batches, and each sample still gets its own data-ready time.
  */
 
 #include <stdbool.h>
@@ -29,6 +33,13 @@ bool board_exti_route(uint16_t pin, osThreadId_t thread, uint32_t flags);
 
 /* board_time_us() of the most recent edge on pin (0 before the first). */
 uint32_t board_exti_last_us(uint16_t pin);
+
+/* Keep every edge on pin: edge k's time goes to times[k & mask] and *count
+ * becomes k + 1 (both written in the ISR; mask + 1 a power of two). The
+ * task's flags are set every `every`th edge (1 = each edge). Call before
+ * board_exti_route, or again with the chip's interrupt output off. */
+bool board_exti_ring(uint16_t pin, volatile uint32_t* times, uint32_t mask,
+                     volatile uint32_t* count, uint32_t every);
 
 #ifdef __cplusplus
 }

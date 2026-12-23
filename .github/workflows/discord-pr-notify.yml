@@ -32,6 +32,12 @@ jobs:
             const discordIds = {
               "github-login": "123456789012345678",
               "roshantaneja": "886062573131276290",
+              "cytocracy": "426757674886103051",
+              "inez9": "801322076749037599",
+              "swissskimmilk": "339854294364717057",
+              "carlsaurus": "1221152735919996962",
+              "aahilsyed72": "231907974799425546",
+              "pranayD21": "913943160516907048",
             };
             function mention(login) {
               if (discordIds[login]) return `<@${discordIds[login]}>`;

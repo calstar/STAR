@@ -20,11 +20,11 @@ void setUp(void) {
 void tearDown(void) {
 }
 
-static Frame arm_frame(uint16_t seq, uint32_t key, uint32_t inv,
-                       uint8_t target) {
+static Frame arm_frame(uint16_t seq, uint32_t key, uint32_t inv, uint8_t target,
+                       FrameType type = FrameType::Arm) {
     Frame f;
     memset(&f, 0, sizeof f);
-    f.type = FrameType::Arm;
+    f.type = type;
     f.seq = seq;
     f.payload_len = kArmLen;
     put_u32(f.payload, key);
@@ -35,6 +35,10 @@ static Frame arm_frame(uint16_t seq, uint32_t key, uint32_t inv,
 
 static Frame good_arm(uint16_t seq) {
     return arm_frame(seq, kArmKey, ~kArmKey, kMe);
+}
+
+static Frame good_abort(uint16_t seq) {
+    return arm_frame(seq, kArmKey, ~kArmKey, kMe, FrameType::Abort);
 }
 
 static Frame simple(FrameType type, uint16_t seq) {
@@ -148,25 +152,41 @@ static void test_time_counter_wraps(void) {
 
 static void test_tick_expires_pending(void) {
     TEST_ASSERT_EQUAL(ArmAction::Pending, feed(good_arm(1), 0));
+    TEST_ASSERT_TRUE(g.arm_pending());
     g.tick(kArmConfirmWindowMs + 1);
-    TEST_ASSERT_FALSE(g.pending());
+    TEST_ASSERT_FALSE(g.arm_pending());
 }
 
-static void test_un_arm_always_honored(void) {
-    TEST_ASSERT_EQUAL(ArmAction::Disarm, feed(simple(FrameType::UnArm, 5), 0));
+static void test_two_consecutive_aborts_abort(void) {
+    TEST_ASSERT_EQUAL(ArmAction::Pending, feed(good_abort(5), 0));
+    TEST_ASSERT_FALSE(g.arm_pending());  // the LED's "first Arm" is not lit
+    TEST_ASSERT_EQUAL(ArmAction::Abort, feed(good_abort(6), 1100));
 }
 
-static void test_un_arm_honored_even_when_stale(void) {
-    TEST_ASSERT_EQUAL(ArmAction::Pending, feed(good_arm(50), 0));
-    TEST_ASSERT_EQUAL(ArmAction::Disarm, feed(simple(FrameType::UnArm, 1), 5));
+static void test_abort_passes_every_arm_rule(void) {
+    const FrameType A = FrameType::Abort;
+    // No key, half a key, another rocket's: refused.
+    TEST_ASSERT_EQUAL(ArmAction::RejectKey, feed(simple(A, 1), 0));
+    TEST_ASSERT_EQUAL(ArmAction::RejectKey,
+                      feed(arm_frame(2, kArmKey, kArmKey, kMe, A), 0));
+    TEST_ASSERT_EQUAL(ArmAction::RejectTarget,
+                      feed(arm_frame(3, kArmKey, ~kArmKey, kMe + 1, A), 0));
+    // One frame, or two too far apart: not an Abort.
+    TEST_ASSERT_EQUAL(ArmAction::Pending, feed(good_abort(10), 0));
+    TEST_ASSERT_EQUAL(ArmAction::Pending,
+                      feed(good_abort(11), kArmConfirmWindowMs + 1));
+    TEST_ASSERT_EQUAL(ArmAction::Abort,
+                      feed(good_abort(12), kArmConfirmWindowMs + 2));
+    // A replay: stale.
+    TEST_ASSERT_EQUAL(ArmAction::RejectStale, feed(good_abort(11), 5000));
+    TEST_ASSERT_EQUAL(ArmAction::RejectStale, feed(good_abort(12), 5010));
 }
 
-// UN_ARM reusing seq 1 does not advance last_seq, so ARM seq 2 would look
-// consecutive to the first ARM. Only the cancel rule stops it arming.
-static void test_un_arm_cancels_pending_arm(void) {
+static void test_arm_and_abort_never_confirm_each_other(void) {
     TEST_ASSERT_EQUAL(ArmAction::Pending, feed(good_arm(1), 0));
-    TEST_ASSERT_EQUAL(ArmAction::Disarm, feed(simple(FrameType::UnArm, 1), 5));
-    TEST_ASSERT_EQUAL(ArmAction::Pending, feed(good_arm(2), 10));
+    TEST_ASSERT_EQUAL(ArmAction::Pending, feed(good_abort(2), 10));
+    TEST_ASSERT_EQUAL(ArmAction::Pending, feed(good_arm(3), 20));
+    TEST_ASSERT_EQUAL(ArmAction::Arm, feed(good_arm(4), 30));
 }
 
 static void test_other_frame_types_ignored(void) {
@@ -184,17 +204,15 @@ static void test_other_frames_do_not_cancel_pending(void) {
 
 // Pins today's behaviour when the ground station reboots and its sequence
 // counter restarts (review A1): every ARM is RejectStale until the rocket
-// reboots. Fail-safe, but confusing on launch day. The fix (ground keeps its
-// counter, or ARM carries a session number) is a decision for the lead; this
-// test must change with it. UN_ARM still works, as disarming is always safe.
-static void test_ground_reboot_rejects_arm_until_rocket_reboots(void) {
+// reboots. Fail-safe, but confusing on launch day. ABORT passes the same rule.
+// Our ground station keeps its counter in flash (Ground_Station README).
+static void test_ground_reboot_rejects_both_until_rocket_reboots(void) {
     TEST_ASSERT_EQUAL(ArmAction::Pending, feed(good_arm(100), 0));
     TEST_ASSERT_EQUAL(ArmAction::Arm, feed(good_arm(101), 10));
     // Ground station restarts at 1.
     TEST_ASSERT_EQUAL(ArmAction::RejectStale, feed(good_arm(1), 5000));
     TEST_ASSERT_EQUAL(ArmAction::RejectStale, feed(good_arm(2), 5010));
-    TEST_ASSERT_EQUAL(ArmAction::Disarm,
-                      feed(simple(FrameType::UnArm, 3), 5020));
+    TEST_ASSERT_EQUAL(ArmAction::RejectStale, feed(good_abort(3), 5020));
 }
 
 int main(void) {
@@ -215,11 +233,11 @@ int main(void) {
     RUN_TEST(test_sequence_wraps);
     RUN_TEST(test_time_counter_wraps);
     RUN_TEST(test_tick_expires_pending);
-    RUN_TEST(test_un_arm_always_honored);
-    RUN_TEST(test_un_arm_honored_even_when_stale);
-    RUN_TEST(test_un_arm_cancels_pending_arm);
+    RUN_TEST(test_two_consecutive_aborts_abort);
+    RUN_TEST(test_abort_passes_every_arm_rule);
+    RUN_TEST(test_arm_and_abort_never_confirm_each_other);
     RUN_TEST(test_other_frame_types_ignored);
     RUN_TEST(test_other_frames_do_not_cancel_pending);
-    RUN_TEST(test_ground_reboot_rejects_arm_until_rocket_reboots);
+    RUN_TEST(test_ground_reboot_rejects_both_until_rocket_reboots);
     return UNITY_END();
 }

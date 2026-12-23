@@ -98,3 +98,28 @@ describe('reviveOrkConfig', () => {
     expect(reviveOrkConfig(null)).toBe(null)
   })
 })
+
+describe('the OpenRocket tab is part of the design', () => {
+  const doc = {
+    version: 1,
+    rocket: { id: 'r', type: 'rocket', name: 'Rocket', params: {}, children: [] },
+    motorConfigs: [{ id: 'c', name: '', default: true, stages: { '0': true }, motors: {} }],
+    selectedConfig: 'c',
+  }
+
+  it('round-trips the document', () => {
+    const back = reviveOrkConfig(JSON.stringify({ ...defaultOrkConfig(), openrocket: doc }))!
+    expect(back.openrocket).toEqual(doc)
+  })
+
+  it('reads none from a design saved before the tab was part of it', () => {
+    const before = { version: 1, cad: defaultOrkConfig().cad, recovery: defaultOrkConfig().recovery }
+    expect(reviveOrkConfig(JSON.stringify(before))!.openrocket).toBe(null)
+  })
+
+  it('reads none, rather than crashing the workbench, from something not a document', () => {
+    for (const junk of [{ rocket: 1 }, { rocket: {}, motorConfigs: 'x' }, [doc], 'doc', 7]) {
+      expect(reviveOrkConfig(JSON.stringify({ openrocket: junk }))!.openrocket).toBe(null)
+    }
+  })
+})

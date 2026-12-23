@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Component } from '../types'
 import { componentIcon } from '../workbench/icons'
+import { useReadOnly } from '@stardesign-ui'
 
 const INDENT = 26
 const ROW = 22
@@ -32,6 +33,7 @@ export function ComponentTree({
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [renaming, setRenaming] = useState<string | null>(null)
+  const readOnly = useReadOnly()
   const box = useRef<HTMLDivElement>(null)
 
   const rows = useMemo(() => {
@@ -92,9 +94,9 @@ export function ComponentTree({
       toggle(rows[i].c.id)
     } else if (e.key === 'Enter' && selectedId) {
       onEdit(selectedId)
-    } else if (e.key === 'F2' && selectedId) {
+    } else if (e.key === 'F2' && selectedId && !readOnly) {
       setRenaming(selectedId)
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId && i > 0) {
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId && i > 0 && !readOnly) {
       e.preventDefault()
       onDelete(selectedId)
     }
@@ -165,6 +167,7 @@ export function ComponentTree({
               {renaming === r.c.id ? (
                 <input
                   className="rename"
+                  disabled={readOnly}
                   autoFocus
                   defaultValue={r.c.name}
                   onMouseDown={(e) => e.stopPropagation()}

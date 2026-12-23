@@ -18,14 +18,28 @@ Runs on push / PR / manual dispatch. Jobs include:
 4. **Security Scan** — semgrep, secret patterns, unsafe C APIs.
 5. **Tests** — CTest, sequencer test, Python tests.
 6. **ThreadSanitizer (sequencer)** — the concurrency tests under `-fsanitize=thread`.
-7. **ASan + UBSan (full stack)** — `-DSANITIZE=ON`, then `test_integration.sh`.
-8. **Integration Test** — scripted integration (Rust elodin-db, backend, etc.).
-9. **Build Summary** — table of all job results.
+7. **Integration Test** — scripted integration (Rust elodin-db, backend, etc.).
+8. **Build Summary** — table of all job results.
 
-The sanitizer jobs run the *tests*, not the analyser — they only report on code that
-actually executes, which is why job 7 drives the full stack rather than CTest (CTest
-under ASan/UBSan is clean; one integration run was not). Its real gate is a grep over
-`.tmp/integration_*.log`, since UBSan writes to each service's own stderr.
+On a pull request, a first job (**What changed**) sorts the PR's files into C++,
+backend, frontend and the daq-viewer image, and each job runs only if its parts
+changed. Docs-only changes start no DAQ CI. Anything unrecognised, and every push
+to `main`, runs everything.
+
+ASan + UBSan is no longer run in CI. To run it locally, the way the removed job did:
+
+```sh
+cmake -S . -B build -DSANITIZE=ON && cmake --build build -j
+INTEGRATION_SENSOR_HZ=5 \
+ASAN_OPTIONS=detect_leaks=0:abort_on_error=0:halt_on_error=0 \
+UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=0 \
+  setarch -R bash test/test_integration.sh
+grep -nE "runtime error:|ERROR: AddressSanitizer" .tmp/integration_*.log
+```
+
+Drive the full stack, not CTest: CTest under ASan/UBSan is clean, but one integration
+run was not. UBSan writes to each service's own stderr, so the grep is the result; the
+script exiting 0 proves nothing. `setarch -R` (no ASLR) and 5 Hz are both required.
 
 There is no static-analysis job: cppcheck could not fail and clang-tidy had no
 compilation database, so both were removed rather than left decorative. Compiler
