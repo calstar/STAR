@@ -1,7 +1,11 @@
 name: Flight Computer GUI CI
 
 on:
+  # Branches are tested by pull_request; push runs only for main, like the
+  # other workflows. Without this every push to any branch also ran all
+  # three OS jobs, duplicating the PR run.
   push:
+    branches: [main]
     paths:
       - 'Test-GUI/FlightComputer-GUI/**'
       - 'firmware/Flight_Computer/src/app/emmc_log.*'
