@@ -30,6 +30,7 @@ extern SPI_HandleTypeDef hspi4;
 #define LOG_CHUNKS 5U         /* 80 KB: ~0.45 s of NAND stall at ~176 kB/s */
 #define DATA_MAX_HZ 8000000UL /* SPI4 after init */
 #define INIT_MAX_HZ 400000UL  /* identification */
+#define DRAIN_BYTES 520U      /* > token + 512 data + 2 CRC */
 #define INIT_MS 1000U         /* ACMD41 loop (SD spec: 1 s) */
 #define TOKEN_TRIES 2000U     /* bytes to wait for a read data token */
 #define DATA_START 2048UL     /* 1 MB: the log starts here, check gap below */
@@ -167,6 +168,13 @@ static bool data_in(uint8_t* out, uint16_t len, uint32_t deadline) {
     if (token != SD_DATA_TOKEN) {
         return data_fail(2, token, i);
     }
+    /* The card is now sending the block: finish it, whatever the caller's
+     * deadline. Abandoned, it stays queued in the card and the next command
+     * clocks out its bytes as replies (Saleae, bench 2026-12-22: this task
+     * paused 572 ms after 61 of 515 bytes at boot; every start-up after it
+     * read old data as R1 until the log gave up). The rest is < 1 ms of bus
+     * time, so a fresh second only waits out this task being paused. */
+    deadline = board_now_ms() + 1000U;
     if (board_spi_shift(DEV, NULL, out, len, deadline) != BOARD_SPI_OK) {
         return data_fail(3, token, i);
     }
@@ -189,13 +197,23 @@ static uint32_t address(uint32_t lba) {
 
 /* ---- the port ------------------------------------------------------------ */
 
+/* Clock out anything the card is still sending (a block or CSD whose read
+ * was cut short, at most token + 512 + CRC) with CS low: else the next
+ * command's reply is that data. 0xFF on MOSI is never a command. ~10 ms at
+ * the init clock. */
+static void drain(uint32_t deadline) {
+    board_spi_select(DEV);
+    (void)board_spi_shift(DEV, NULL, NULL, DRAIN_BYTES, deadline);
+    board_spi_deselect(DEV);
+}
+
 static emmc_status_t port_start(void* context, uint32_t* block_count) {
     (void)context;
-    /* This task is low priority: right after arming the sensors task and
-     * the eMMC's mount take the CPU, and a 3 s budget for the whole start-up
-     * ran out mid-CSD (bench 2026-12-05: token 0xFE read, then the data
-     * timed out, and every retry with it). Room for that, and a fresh
-     * second per CSD try below. */
+    /* This task is low priority: at power-up (and at Arm, if the card is
+     * not mounted yet) the sensors task and the eMMC's mount take the CPU,
+     * and a 3 s budget for the whole start-up ran out mid-CSD (bench
+     * 2026-12-05: token 0xFE read, then the data timed out, and every retry
+     * with it). Room for that, and a fresh second per CSD try below. */
     uint32_t deadline = board_now_ms() + 10000U;
     diag_starts++;
     if (board_spi_lock(DEV, deadline) != BOARD_SPI_OK) {
@@ -206,6 +224,7 @@ static emmc_status_t port_start(void* context, uint32_t* block_count) {
     uint8_t r1 = 0xFF, r7[4], ocr[4], csd[16];
     uint32_t step = 2; /* CMD0 */
     set_clock(INIT_MAX_HZ);
+    drain(deadline);
     (void)board_spi_idle_clocks(DEV, 10, deadline); /* >= 74 clocks, CS high */
     bool ok = false;
     for (int i = 0; i < 5 && !ok; ++i) {
@@ -249,13 +268,15 @@ static emmc_status_t port_start(void* context, uint32_t* block_count) {
         goto done;
     }
     step = 7; /* CMD9, CSD */
-    /* The CSD read comes back corrupted about 1 time in 6 on the first
-     * start-up after arming (R1 0x00, then no data token or a bad CRC16;
-     * bench 2026-12-05, while the sensors start). Read it again. */
+    /* The CSD read came back corrupted about 1 time in 6 on the first
+     * start-up while the sensors start (R1 0x00, then no data token or a bad
+     * CRC16; bench 2026-12-05). Drain what the card was still sending and
+     * read it again. */
     ok = false;
     for (int i = 0; i < 3 && !ok; ++i) {
         if (i) {
             diag_csd_retries++;
+            drain(deadline);
         }
         const uint32_t try_end = board_now_ms() + 1000U;
         ok = command(SD_CMD9_SEND_CSD, 0, &r1, try_end) && r1 == 0x00U &&
@@ -386,11 +407,17 @@ emmc_status_t nand_stm32_init(void) {
         return EMMC_ERR_NOT_READY;
     }
     emmc_log_config_t config = emmc_log_default_config();
-    /* The SD NAND's start-up at its first mount (on arming) failed 1 time
-     * in 6 on the bench (2026-12-05, a corrupted CSD read) and the whole
-     * backup was lost. Start it again on the next chunks (each failed try
-     * loses its chunk); the eMMC does not. */
+    /* If the power-up mount (nand_stm32_writer_task) has not succeeded by
+     * Arm, the log mounts at the first chunk. A failed start-up there once
+     * lost the whole backup (bench 2026-12-05, a corrupted CSD read), so
+     * start it again on the next chunks (each failed try loses its chunk);
+     * the eMMC does not. */
     config.mount_attempts = 3U;
+    /* Low priority: at boot the other tasks' start-up can pause this one for
+     * over half a second (bench 2026-12-22). Reads only run at mount and for
+     * USB read-back, so a slow read costs nothing; a timed-out one costs the
+     * mount. */
+    config.read_budget_ms = 1000U;
     config.data_start_lba = DATA_START;
     return emmc_log_init(&flight_log, &port, NULL, &config, chunks, LOG_CHUNKS,
                          scratch);
@@ -404,8 +431,25 @@ emmc_writer_t* nand_stm32_writer(void) {
     return &writer;
 }
 
+/* Mount at power-up, in Idle, instead of at the first chunk after Arm. A
+ * slow or failed first start-up then costs nothing: at Arm it cost the
+ * flight. Bench 2026-12-22: the first start-up after a wipe failed, the
+ * retry came after the 5-chunk queue had filled, and only the first 1.97 s
+ * of a 10 s recording were kept (11 548 records dropped).
+ * emmc_log_open() never formats: a card with no log volume stays as it is
+ * and is formatted at the first chunk after Arm, as before. Arm during these
+ * tries ends them; the log's own mount at the first chunk takes over. */
+#define BOOT_MOUNT_TRIES 3U
+#define BOOT_MOUNT_RETRY_MS 1000U
+
 void nand_stm32_writer_task(void* argument) {
     (void)argument;
+    for (uint32_t i = 0; i < BOOT_MOUNT_TRIES && !flight_log.recording; ++i) {
+        if (emmc_log_open(&flight_log) == EMMC_OK) {
+            break;
+        }
+        osDelay(BOOT_MOUNT_RETRY_MS);
+    }
     emmc_writer_run(&writer, false); /* HEALTH_LOG watches the eMMC */
 }
 
