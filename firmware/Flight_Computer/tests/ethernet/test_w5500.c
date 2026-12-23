@@ -41,7 +41,7 @@ int main(void) {
     CHECK(w5500_udp_send(&d, ip, 5006, data, 1) == 1);
     f.socket[2] = 0x18;
     CHECK(w5500_udp_sent(&d) == -1);
-    CHECK(w5500_udp_send(&d, ip, 5006, data, 513) == -1);
+    CHECK(w5500_udp_send(&d, ip, 5006, data, W5500_MAX_DATAGRAM + 1) == -1);
     be16(f.socket + 0x20, 0);
     CHECK(w5500_udp_send(&d, ip, 5006, data, 1) == 0);
     f.unstable = true;

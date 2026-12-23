@@ -24,7 +24,9 @@ typedef struct {
     bool sending;
 } w5500_udp_t;
 
-enum { W5500_MAX_DATAGRAM = 512 };
+/* 1472 = Ethernet MTU 1500 - IPv4 20 - UDP 8: the W5500 does not fragment.
+ * Fits the 2 KiB socket rings with the 8-byte receive header. */
+enum { W5500_MAX_DATAGRAM = 1472 };
 /* 1: success, 0: not ready/busy/empty, -1: bus/chip error. On error the
  * owner closes/reopens the interface before using it again. */
 int w5500_udp_open(w5500_udp_t* dev, w5500_bus_t bus, const w5500_net_t* net);

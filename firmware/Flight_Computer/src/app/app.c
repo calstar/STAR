@@ -15,6 +15,7 @@
 #include "telemetry_task.h"
 #ifdef STAR_BENCH
 #include "bench_task.h"
+bool eth_test_start(void);
 #endif
 
 static bool start_emmc(void) {
@@ -71,9 +72,15 @@ bool app_start(void) {
      * sensors and GPS running, so their readings can be watched over SWD.
      * Not Idle, not ARMED: no sleep, no eMMC recording, no pyro. Never
      * flown. */
+#ifndef BENCH_ETH /* the Ethernet test wants the CPU to itself */
     sensors_task_set_active(true);
     gnss_task_set_active(true);
+#endif
+#ifdef BENCH_ETH
+    ok = eth_test_start() && ok; /* ethernet_test/eth_test.c */
+#else
     ok = bench_task_start() && ok;
+#endif
 #else
     /* Every task starts stopped; the state decides what runs (mode_core).
      * Telemetry sends only while armed (not in the bench build, whose own
