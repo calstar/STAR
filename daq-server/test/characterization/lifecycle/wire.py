@@ -1,6 +1,6 @@
 """Decode DAQ wire packets into one-field-per-line text for the lifecycle goldens.
 
-Layouts follow lib/daq-protocol/src/DiabloPackets.h (all structs packed, little-endian host):
+Layouts follow lib/daq-protocol/src/DaqPackets.h (all structs packed, little-endian host):
 
   PacketHeader             type u8 @0, version u8 @1, timestamp u32 @2          (6 bytes)
   BoardHeartbeatPacket     firmware_hash[32] @6, board_id @38, engine_state @39,

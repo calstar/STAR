@@ -1,5 +1,5 @@
 // DESIGN STUB (DESIGN-WP9 §2, move-only step 2) — not compiled. Becomes
-// diablo_server/services/calibration/SensorModels.{hpp,cpp}.
+// star_server/services/calibration/SensorModels.{hpp,cpp}.
 //
 // Which model each PT/LC/T7 sensor streams through (cubic, robust, blend, physics; linear, cubic,
 // physics), the per-sensor physics parameters, and the selection functions that apply them.

@@ -19,7 +19,7 @@ The debate transcripts and the judge's verdict are beside this file (`round*-*.m
 _Verbatim from `DESIGN-WP6.md` lines 3-121 at `bcb96252`._
 
 Target-design note required by LEDGER D17(a) before the WP6 split. Design only: nothing here has
-been executed. Paths are relative to `daq-server/diablo_server/backend/src/` unless stated.
+been executed. Paths are relative to `daq-server/star_server/backend/src/` unless stated.
 
 **Baseline.** Line numbers are `server.ts` on `backend-remastered` @ `b2599617` (1885 lines). WP6
 runs after WP5 (BLOAT-MAP DAG), which removes `server.ts:1409-1467` (the two `sendTo*Service`
@@ -30,7 +30,7 @@ this note says `sendToActuatorService` it means `sendToSequencer` from `sequence
 WP5 [A1].
 
 **Prerequisites.** C1 merged on `backend-remastered`, and `npx tsc --noEmit` in
-`diablo_server/backend/` added to `gate.sh` as a merge-gate step (orchestrator). WP5 merged.
+`star_server/backend/` added to `gate.sh` as a merge-gate step (orchestrator). WP5 merged.
 
 **Amendments (design/ts2, 2026-11-16).** The deeper pass (alternatives, interface stubs,
 walkthroughs — sections at the end) and the research note `research/node-realtime-backend.md`
@@ -107,7 +107,7 @@ replacement beside it. In short:
   fixture, not a sim-config edit.
 
 Line numbers added by this amendment were verified with `git show backend-remastered:…` at
-`c3af6e62`, where `diablo_server/`, `sim/` and `test/characterization/pipeline/` are identical to
+`c3af6e62`, where `star_server/`, `sim/` and `test/characterization/pipeline/` are identical to
 `b2599617`; `test/test_integration.sh` changed in C1 (+1 line at 239, +7 at 697, +26 at 1092, +1
 at 1163), so the verdict's `:516, :674`, which fall in the +1 region, are cited here as `:517,
 :675`; later lines of that file moved further, and this amendment does not re-cite them.
@@ -172,7 +172,7 @@ Rules for every commit in step 1:
   only while it stays effect-free. Check:
 
   ```bash
-  cd diablo_server/backend/src
+  cd star_server/backend/src
   have=$(grep -oE "from '\./[^']+'" server.ts | sed "s/from '\.\///; s/'$//" | sort -u)
   need=$(grep -ohE "from '\.\./[^']+'" server/*.ts | sed "s/from '\.\.\///; s/'$//" | sort -u)
   comm -13 <(echo "$have") <(echo "$need")   # prints nothing
@@ -273,7 +273,7 @@ _Verbatim from `DESIGN-WP6.md` lines 644-703 at `bcb96252`._
 
 **Every commit** (no ports, no lock unless stated):
 
-1. `npx tsc --noEmit` in `diablo_server/backend/` — exit 0 (required, decision D-c).
+1. `npx tsc --noEmit` in `star_server/backend/` — exit 0 (required, decision D-c).
 2. Backend `npm test`, no failure outside `test/characterization/baseline_vitest_failures.txt`.
 3. Cycle grep: no `server/*` file imports `ws-connection`, `commands` or `ingest`, and none imports
    `api-server` or `api/`; plus the import-closure check of R1.
@@ -285,7 +285,7 @@ _Verbatim from `DESIGN-WP6.md` lines 644-703 at `bcb96252`._
    `httpServer.on` / `listen`, `process.on` — and compare with the expected list derived from §1.3:
 
    ```bash
-   cd diablo_server/backend/src
+   cd star_server/backend/src
    grep -E "^(setInterval\(|elodin\.on\('|wss\.on\('|(init|load|reload|start)[A-Za-z]*\(|attachWebSocketServer\(|video\.start\(|httpServer\.(on|listen)\(|process\.on\()" server.ts \
      | sed -E 's/\{.*$//' > /tmp/startup-order.txt
    diff /tmp/startup-order.txt startup-order.expected   # must print nothing
@@ -305,7 +305,7 @@ _Verbatim from `DESIGN-WP6.md` lines 644-703 at `bcb96252`._
    graph has no lazy `__esm` wrappers, so the list is exact:
 
    ```bash
-   cd diablo_server/backend
+   cd star_server/backend
    order() { npx esbuild src/server.ts --bundle --platform=node --format=esm --packages=external \
      --log-level=error | grep -E '^// (src|\.\./)' \
      | awk '{last[$2]=NR; o[NR]=$2} END{for(i=1;i<=NR;i++) if(last[o[i]]==i) print o[i]}'; }
@@ -324,7 +324,7 @@ rule 7's hold limit (≤ ~5-10 min per hold; split across holds if needed): `pip
 queue's full gate.
 
 Review with `git diff --color-moved=dimmed-zebra
---color-moved-ws=allow-indentation-change backend-remastered -- diablo_server/backend/src`: every
+--color-moved-ws=allow-indentation-change backend-remastered -- star_server/backend/src`: every
 non-moved line must be an import (including an R1a bare import [A2]), an `export` keyword, a
 function wrapper for a former inline arrow, a setter from §6.2, or a startup statement in
 `server.ts`. A line that only re-indents or rewraps a moved statement (a timer arrow's body
@@ -893,12 +893,12 @@ The public surface of every module of §2 is written as stubs in
 module stating what it owns, what it must not know about or import, its contract surfaces and
 the golden that freezes them, its import-time effects, error paths and side effects (STYLE-S36).
 Bodies are `throw new Error('stub')` or `declare` only. The stubs are **not** under
-`diablo_server/`, are imported by nothing, and are excluded from the product's `tsc` (its
+`star_server/`, are imported by nothing, and are excluded from the product's `tsc` (its
 `include` is `src/**/*`). They type-check against the product's real types:
 
 ```bash
 cd daq-server/docs/remaster/design-stubs/ts
-npx --prefix ../../../../diablo_server/backend tsc --noEmit -p .    # exit 0 at 85a02f9a
+npx --prefix ../../../../star_server/backend tsc --noEmit -p .    # exit 0 at 85a02f9a
 ```
 
 (`src/product-types.ts` re-exports the product types the stubs name; a deliberate wrong name there

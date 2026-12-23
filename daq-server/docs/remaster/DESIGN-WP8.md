@@ -12,9 +12,9 @@ the walkthroughs and the first gate classification — is preserved verbatim in
 [`debates/WP8/history.md`](debates/WP8/history.md).
 
 **Baseline.** Every line number below is from `git show backend-remastered:daq-server/<path>` at
-`backend-remastered` @ **`91ee0bc8`**, whose `diablo_server/` is byte-identical to `main` @
+`backend-remastered` @ **`91ee0bc8`**, whose `star_server/` is byte-identical to `main` @
 `15b5a0c5` (and to `b2599617`, the reviewed note's anchor). Paths are relative to
-`daq-server/diablo_server/` unless they start with `test/`, `docs/` or `lib/CMakeLists.txt`. C1
+`daq-server/star_server/` unless they start with `test/`, `docs/` or `lib/CMakeLists.txt`. C1
 (`packets/`, `elodin/`) is on the tip. Function names, not numbers, are the contract: if WP3
 lands first, re-anchor with `grep -n`.
 

@@ -6,9 +6,9 @@ HTTP/WS surface, the 14 operator gates, the OTA path (LEDGER D-OTA / D-FORK), th
 auth boundary (Caddy `forward_auth` + `auth/`), and config-writing routes.
 
 Path legend (repo-relative under `daq-server/` unless noted):
-- **A** = `diablo_server/backend/src/api-server.ts`
-- **S** = `diablo_server/backend/src/server.ts`
-- **O** = `diablo_server/services/ota/ota_service_main.cpp`
+- **A** = `star_server/backend/src/api-server.ts`
+- **S** = `star_server/backend/src/server.ts`
+- **O** = `star_server/services/ota/ota_service_main.cpp`
 - **B** = `deploy/bootstrap_daq.sh`
 - **C** = `../deploy/caddy/Caddyfile` (repo root `deploy/`)
 - **V** = `../auth/main.py` (repo root `auth/`)
@@ -257,7 +257,7 @@ or a pre-forked helper. Matches ledger D-FORK.
 
 ## Refactor-specific note (not a product defect)
 
-Nothing in `diablo_server/backend/src/__tests__/` asserts any HTTP 403 or the OTA gate state — a
+Nothing in `star_server/backend/src/__tests__/` asserts any HTTP 403 or the OTA gate state — a
 grep for "Not an approved operator" across the tests returns zero, and `operators.test.ts` only
 unit-tests `isOperator`. The 14 HTTP gates and the WS control gate are therefore unpinned by
 backend tests. The characterization goldens `test/characterization/lifecycle/golden/ota.txt` and

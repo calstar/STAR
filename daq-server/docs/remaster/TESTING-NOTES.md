@@ -6,7 +6,7 @@ test, not a design decision; the decisions are in `LEDGER.md` and the `DESIGN-WP
 ## Backend vitests of `server/*` modules (WP6)
 
 From DESIGN-WP6 (LEDGER D48, moved here by D49). Backend vitests live in
-`diablo_server/backend/src/__tests__/`; paths below are spelled from there.
+`star_server/backend/src/__tests__/`; paths below are spelled from there.
 
 A vitest that imports a `server/*` module of layer 2 or above (DESIGN-WP6 §2) needs:
 

@@ -140,9 +140,9 @@ or change C0's test.
 
 | file | change | effect on the build |
 |---|---|---|
-| `diablo_server/services/CMakeLists.txt` | remove the `uWebSockets`/`usockets` block (old lines 85-99) | the configure log loses one line, `-- uWebSockets not found, skipping usockets`; nothing else changes |
-| `diablo_server/lib/CMakeLists.txt` | remove the comment `# src/calibration/IMUCalibration.cpp  (disabled)` | none |
-| `diablo_server/lib/include/config/Config.hpp` | remove the comment naming `lib/include/Config.h` | none (comment only; clang-format 19.1.7 clean) |
+| `star_server/services/CMakeLists.txt` | remove the `uWebSockets`/`usockets` block (old lines 85-99) | the configure log loses one line, `-- uWebSockets not found, skipping usockets`; nothing else changes |
+| `star_server/lib/CMakeLists.txt` | remove the comment `# src/calibration/IMUCalibration.cpp  (disabled)` | none |
+| `star_server/lib/include/config/Config.hpp` | remove the comment naming `lib/include/Config.h` | none (comment only; clang-format 19.1.7 clean) |
 | `flash/flash.sh`, `flash/dependencies.txt` | drop the seven dead executable entries | none (`bash -n flash.sh` ok) |
 
 ## 4. Verification
@@ -230,7 +230,7 @@ holds `db.hpp`:
   `hashFiles(..., 'daq-server/archive/legacy/utl/**/*.cpp', 'daq-server/archive/legacy/utl/**/*.hpp', ...)`.
   The deletions change the hash value once (a cold ccache on the first CI run), not the key's shape.
 - `.github/workflows/daq-server-ci.yml:303,325,383,397`: the TODO, include, secrets and unsafe-function
-  greps over `diablo_server/ archive/legacy/utl/`. All are warning-only (`|| true` or
+  greps over `star_server/ archive/legacy/utl/`. All are warning-only (`|| true` or
   `continue-on-error`), so fewer files means fewer warnings and cannot fail.
 - `Doxyfile:60-63` INPUT includes `daq-server`, and `Doxyfile:86` excludes `daq-server/archive`.
   Deleted non-archive headers simply drop out of the generated docs, so no change is needed.
@@ -301,14 +301,14 @@ done < "$DEL"
 ### daq-server/archive/legacy/cpp/data_logger/data_logger_main.cpp   [patterns: data_logger_main.cpp data_logger_main]
 ### daq-server/archive/legacy/cpp/data_logger/sensor-data-logger.service   [patterns: sensor-data-logger.service]
 ### daq-server/archive/legacy/cpp/fsw_web_bridge.cpp   [patterns: fsw_web_bridge.cpp fsw_web_bridge]
-  [CODE] daq-server/diablo_server/services/CMakeLists.txt:85:# ── uWebSockets (optional, for future fsw_web_bridge) ────────────────────────
+  [CODE] daq-server/star_server/services/CMakeLists.txt:85:# ── uWebSockets (optional, for future fsw_web_bridge) ────────────────────────
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:194
   [DOC] daq-server/docs/remaster/LEDGER.md:74
   [DOC] daq-server/README.md:102
   [DOC] daq-server/README.md:241
   [SCRIPT] daq-server/scripts/export_sensor_config.py:63:    # fsw_web_bridge can handle the fallback.
 ### daq-server/archive/legacy/cpp/main.cpp   [patterns: main.cpp]
-  [CODE] daq-server/diablo_server/tools/CMakeLists.txt:12:    state_script_check/main.cpp
+  [CODE] daq-server/star_server/tools/CMakeLists.txt:12:    state_script_check/main.cpp
   [DOC] daq-server/docs/CONFIGURATION_GUIDE.md:86
   [DOC] daq-server/docs/IMPROVEMENTS.md:40
   [DOC] daq-server/docs/IMPROVEMENTS.md:52
@@ -366,16 +366,16 @@ done < "$DEL"
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:331
 ### daq-server/archive/legacy/utl/Elodin.hpp   [patterns: Elodin.hpp]
 ### daq-server/archive/legacy/utl/TCPSocket.hpp   [patterns: TCPSocket.hpp TCPSocket]
-  [CODE] daq-server/diablo_server/transport/include/transport/NetworkSocket.hpp:116:class TCPSocket : public NetworkSocket {
-  [CODE] daq-server/diablo_server/transport/include/transport/NetworkSocket.hpp:123:    TCPSocket(const std::string& remote_address, uint16_t remote_port);
-  [CODE] daq-server/diablo_server/transport/include/transport/NetworkSocket.hpp:125:    ~TCPSocket() override;
-  [CODE] daq-server/diablo_server/transport/src/transport/NetworkSocket.cpp:218:TCPSocket::TCPSocket(const std::string& remote_address, uint16_t remote_port) : socket_fd_(-1) {
-  [CODE] daq-server/diablo_server/transport/src/transport/NetworkSocket.cpp:222:TCPSocket::~TCPSocket() {
-  [CODE] daq-server/diablo_server/transport/src/transport/NetworkSocket.cpp:228:void TCPSocket::setup_socket(const std::string& remote_address, uint16_t remote_port) {
-  [CODE] daq-server/diablo_server/transport/src/transport/NetworkSocket.cpp:258:ssize_t TCPSocket::receive(uint8_t* buffer, size_t max_size) {
-  [CODE] daq-server/diablo_server/transport/src/transport/NetworkSocket.cpp:278:ssize_t TCPSocket::send(const uint8_t* data, size_t size) {
-  [CODE] daq-server/diablo_server/transport/src/transport/NetworkSocket.cpp:295:bool TCPSocket::is_valid() const {
-  [CODE] daq-server/diablo_server/transport/src/transport/NetworkSocket.cpp:299:std::string TCPSocket::last_error() const {
+  [CODE] daq-server/star_server/transport/include/transport/NetworkSocket.hpp:116:class TCPSocket : public NetworkSocket {
+  [CODE] daq-server/star_server/transport/include/transport/NetworkSocket.hpp:123:    TCPSocket(const std::string& remote_address, uint16_t remote_port);
+  [CODE] daq-server/star_server/transport/include/transport/NetworkSocket.hpp:125:    ~TCPSocket() override;
+  [CODE] daq-server/star_server/transport/src/transport/NetworkSocket.cpp:218:TCPSocket::TCPSocket(const std::string& remote_address, uint16_t remote_port) : socket_fd_(-1) {
+  [CODE] daq-server/star_server/transport/src/transport/NetworkSocket.cpp:222:TCPSocket::~TCPSocket() {
+  [CODE] daq-server/star_server/transport/src/transport/NetworkSocket.cpp:228:void TCPSocket::setup_socket(const std::string& remote_address, uint16_t remote_port) {
+  [CODE] daq-server/star_server/transport/src/transport/NetworkSocket.cpp:258:ssize_t TCPSocket::receive(uint8_t* buffer, size_t max_size) {
+  [CODE] daq-server/star_server/transport/src/transport/NetworkSocket.cpp:278:ssize_t TCPSocket::send(const uint8_t* data, size_t size) {
+  [CODE] daq-server/star_server/transport/src/transport/NetworkSocket.cpp:295:bool TCPSocket::is_valid() const {
+  [CODE] daq-server/star_server/transport/src/transport/NetworkSocket.cpp:299:std::string TCPSocket::last_error() const {
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:191
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:220
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:221
@@ -393,20 +393,20 @@ done < "$DEL"
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:194
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:295
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:331
-### daq-server/diablo_server/transport/include/comms/Timer.hpp   [patterns: Timer.hpp]
+### daq-server/star_server/transport/include/comms/Timer.hpp   [patterns: Timer.hpp]
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:209
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:331
-### daq-server/diablo_server/transport/include/comms/math/LinearAlgebra.hpp   [patterns: LinearAlgebra.hpp]
-### daq-server/diablo_server/transport/include/comms/math/Matrix.hpp   [patterns: Matrix.hpp]
-### daq-server/diablo_server/transport/include/comms/messages/Messages.hpp   [patterns: Messages.hpp]
+### daq-server/star_server/transport/include/comms/math/LinearAlgebra.hpp   [patterns: LinearAlgebra.hpp]
+### daq-server/star_server/transport/include/comms/math/Matrix.hpp   [patterns: Matrix.hpp]
+### daq-server/star_server/transport/include/comms/messages/Messages.hpp   [patterns: Messages.hpp]
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:211
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:331
-### daq-server/diablo_server/transport/test/fake_calibrated_pt.cpp   [patterns: fake_calibrated_pt.cpp fake_calibrated_pt]
+### daq-server/star_server/transport/test/fake_calibrated_pt.cpp   [patterns: fake_calibrated_pt.cpp fake_calibrated_pt]
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:212
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:214
-### daq-server/diablo_server/transport/test/send_all_sensors.cpp   [patterns: send_all_sensors.cpp send_all_sensors]
+### daq-server/star_server/transport/test/send_all_sensors.cpp   [patterns: send_all_sensors.cpp send_all_sensors]
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:214
-### daq-server/diablo_server/transport/test/send_fake_pt.cpp   [patterns: send_fake_pt.cpp send_fake_pt]
+### daq-server/star_server/transport/test/send_fake_pt.cpp   [patterns: send_fake_pt.cpp send_fake_pt]
   [DOC] daq-server/docs/ELODIN_GROUNDSTATION_SETUP.md:7
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:143
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:144
@@ -415,15 +415,15 @@ done < "$DEL"
   [SCRIPT] daq-server/test/test_pt_db.sh:22:TEST_BIN="$PROJECT_ROOT/build/daq_comms/send_fake_pt"
   [SCRIPT] daq-server/test/test_pt_db.sh:24:    echo "❌ Error: send_fake_pt not found at $TEST_BIN"
   [SCRIPT] daq-server/test/test_pt_db.sh:25:    echo "   Build it first: cmake --build build --target send_fake_pt"
-### daq-server/diablo_server/lib/include/nav/EKFNavigationEnhanced.hpp   [patterns: EKFNavigationEnhanced.hpp EKFNavigationEnhanced]
+### daq-server/star_server/lib/include/nav/EKFNavigationEnhanced.hpp   [patterns: EKFNavigationEnhanced.hpp EKFNavigationEnhanced]
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:215
   [DOC] daq-server/docs/ROBUST_DDP_AND_CALIBRATION.md:102
   [DOC] daq-server/docs/ROBUST_DDP_AND_CALIBRATION.md:107
   [DOC] daq-server/docs/ROBUST_DDP_AND_CALIBRATION.md:83
   [DOC] daq-server/docs/ROBUST_DDP_AND_CALIBRATION.md:84
   [DOC] daq-server/docs/ROBUST_DDP_AND_CALIBRATION.md:95
-### daq-server/diablo_server/lib/include/calibration/IMUCalibration.hpp   [patterns: IMUCalibration.hpp IMUCalibration]
-  [CODE] daq-server/diablo_server/lib/CMakeLists.txt:42:    # src/calibration/IMUCalibration.cpp  (disabled)
+### daq-server/star_server/lib/include/calibration/IMUCalibration.hpp   [patterns: IMUCalibration.hpp IMUCalibration]
+  [CODE] daq-server/star_server/lib/CMakeLists.txt:42:    # src/calibration/IMUCalibration.cpp  (disabled)
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:216
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:331
   [DOC] daq-server/docs/remaster/LEDGER.md:157
@@ -443,8 +443,8 @@ done < "$DEL"
   [DOC] daq-server/test/characterization/calibration/README.md:71
   [DOC] daq-server/tools/calibration/README_IMU.md:64
   [DOC] daq-server/tools/calibration/README_IMU.md:67
-### daq-server/diablo_server/lib/src/calibration/IMUCalibration.cpp   [patterns: IMUCalibration.cpp IMUCalibration]
-  [CODE] daq-server/diablo_server/lib/CMakeLists.txt:42:    # src/calibration/IMUCalibration.cpp  (disabled)
+### daq-server/star_server/lib/src/calibration/IMUCalibration.cpp   [patterns: IMUCalibration.cpp IMUCalibration]
+  [CODE] daq-server/star_server/lib/CMakeLists.txt:42:    # src/calibration/IMUCalibration.cpp  (disabled)
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:216
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:331
   [DOC] daq-server/docs/remaster/LEDGER.md:157
@@ -464,7 +464,7 @@ done < "$DEL"
   [DOC] daq-server/test/characterization/calibration/README.md:71
   [DOC] daq-server/tools/calibration/README_IMU.md:64
   [DOC] daq-server/tools/calibration/README_IMU.md:67
-### daq-server/diablo_server/lib/test/test_imu_calibration.cpp   [patterns: test_imu_calibration.cpp test_imu_calibration]
+### daq-server/star_server/lib/test/test_imu_calibration.cpp   [patterns: test_imu_calibration.cpp test_imu_calibration]
   [DOC] daq-server/docs/IMPROVEMENTS.md:188
   [DOC] daq-server/docs/IMPROVEMENTS.md:191
   [DOC] daq-server/docs/IMPROVEMENTS.md:193
@@ -475,14 +475,14 @@ done < "$DEL"
   [SCRIPT] daq-server/flash/flash.sh:30:    "test_imu_calibration"          # IMU calibration test (if built)
   [DOC] daq-server/flash/README.md:108
   [DOC] daq-server/flash/README.md:12
-### daq-server/diablo_server/lib/include/Config.h   [patterns: Config.h]
-  [CODE] daq-server/diablo_server/lib/include/config/Config.hpp:10:// NOTE: distinct from the unrelated legacy global `class Config` in lib/include/Config.h.
+### daq-server/star_server/lib/include/Config.h   [patterns: Config.h]
+  [CODE] daq-server/star_server/lib/include/config/Config.hpp:10:// NOTE: distinct from the unrelated legacy global `class Config` in lib/include/Config.h.
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:217
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:331
-### daq-server/diablo_server/backend/register-vtables-helper.cpp   [patterns: register-vtables-helper.cpp register-vtables-helper]
+### daq-server/star_server/backend/register-vtables-helper.cpp   [patterns: register-vtables-helper.cpp register-vtables-helper]
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:218
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:331
-### daq-server/diablo_server/backend/test_massive_sub.js   [patterns: test_massive_sub.js]
+### daq-server/star_server/backend/test_massive_sub.js   [patterns: test_massive_sub.js]
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:219
   [DOC] daq-server/docs/remaster/BLOAT-MAP.md:331
 ```

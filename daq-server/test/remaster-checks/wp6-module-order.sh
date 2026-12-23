@@ -12,9 +12,9 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd "$HERE/../.." && pwd -P)"           # daq-server/
-BACKEND="$ROOT/diablo_server/backend"
+BACKEND="$ROOT/star_server/backend"
 ESB="$BACKEND/node_modules/.bin/esbuild"
-[ -x "$ESB" ] || { echo "wp6-module-order: $ESB missing — npm ci in diablo_server/backend" >&2; exit 2; }
+[ -x "$ESB" ] || { echo "wp6-module-order: $ESB missing — npm ci in star_server/backend" >&2; exit 2; }
 BASE="${1:?base rev}"; HEADREV="${2:-}"
 
 order() {  # <backend dir>
@@ -24,16 +24,16 @@ order() {  # <backend dir>
 }
 export_rev() {  # <rev> <dir>
   mkdir -p "$2"
-  git -C "$(git -C "$ROOT" rev-parse --show-toplevel)" archive "$1" daq-server/diablo_server/backend/src daq-server/diablo_server/backend/tsconfig.json \
-    daq-server/diablo_server/shared | tar -x -C "$2"
+  git -C "$(git -C "$ROOT" rev-parse --show-toplevel)" archive "$1" daq-server/star_server/backend/src daq-server/star_server/backend/tsconfig.json \
+    daq-server/star_server/shared | tar -x -C "$2"
 }
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 export_rev "$BASE" "$TMP/base"
-order "$TMP/base/daq-server/diablo_server/backend" > "$TMP/before.txt"
+order "$TMP/base/daq-server/star_server/backend" > "$TMP/before.txt"
 if [ -n "$HEADREV" ]; then
   export_rev "$HEADREV" "$TMP/head"
-  order "$TMP/head/daq-server/diablo_server/backend" > "$TMP/after.txt"
+  order "$TMP/head/daq-server/star_server/backend" > "$TMP/after.txt"
 else
   order "$BACKEND" > "$TMP/after.txt"
 fi

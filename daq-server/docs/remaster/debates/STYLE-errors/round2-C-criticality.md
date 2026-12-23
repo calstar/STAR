@@ -1,6 +1,6 @@
 # STYLE S8–S14 debate — round 2, advocate C: class × phase
 
-Anchors: 85a02f9a, under `daq-server/diablo_server/`.
+Anchors: 85a02f9a, under `daq-server/star_server/`.
 
 ## A's weakest point: S11(c) "runtime invariant broken → stop; `Restart=always` restores it"
 

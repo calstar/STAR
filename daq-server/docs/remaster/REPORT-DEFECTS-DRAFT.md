@@ -21,7 +21,7 @@ re-diagnosed. Ledger revision read: `backend-remastered` @ `d20852e9`.
   will turn that test red, and the fix package must change the golden deliberately (D20). "Not
   stated" means the ledger does not say whether a golden pins that symptom.
 - **Line numbers** are against `main` @ `15b5a0c5` (product code on `backend-remastered` is
-  identical). The STYLE verdict's paths are under `daq-server/diablo_server/` unless prefixed.
+  identical). The STYLE verdict's paths are under `daq-server/star_server/` unless prefixed.
   `actuator_config.h` and the board `main.cpp` are ESP32 firmware, outside the refactor.
 - **"Proposal"** is a fix direction recorded in the ledger's Team proposals or a verdict. Each one
   changes what the stand does, so each is a team decision and lands as its own package, golden

@@ -2,7 +2,7 @@
 
 The rules every remastered file conforms to. Cite them as `STYLE-S<n>` (the design notes already use
 bare `S1`–`S4` and `R1`–`R10` for their own rules; see the conflicts section). Paths are relative to
-`daq-server/diablo_server/` unless they start with `test/`, `docs/` or `config/`. Line numbers are
+`daq-server/star_server/` unless they start with `test/`, `docs/` or `config/`. Line numbers are
 `backend-remastered` @ `85a02f9a` (product code = `main` @ `15b5a0c5`).
 
 **Precedence.** Behaviour beats style. AGENT-RULES 4–6 and D17 come first: a rule here that would

@@ -1,7 +1,7 @@
 # WP9 round 1 — B: `CalibrationService`, one owner for `main`'s frame
 
 Advocate B. Lines are `calibration_main.cpp` on `backend-remastered` (product = `main` @ 15b5a0c5);
-other paths under `daq-server/diablo_server/`.
+other paths under `daq-server/star_server/`.
 
 **Position.** The ~15 lambdas (999-1259, 1294-1391), the four Elodin lambdas (1483-1542) and the
 two stream branches (1823-2127) become member functions of one class whose data members are

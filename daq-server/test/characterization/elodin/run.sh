@@ -6,7 +6,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd "$HERE/../../.." && pwd -P)"
-BACKEND="$ROOT/diablo_server/backend"
+BACKEND="$ROOT/star_server/backend"
 [ -d "$BACKEND/node_modules" ] || { echo "elodin/run.sh: run npm ci in $BACKEND first" >&2; exit 2; }
 
 OUT="$(mktemp -d "${TMPDIR:-/tmp}/char-elodin.XXXXXX")"

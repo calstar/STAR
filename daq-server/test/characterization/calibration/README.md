@@ -99,7 +99,7 @@ for every one of them. Evidence, on x86-64 gcc 13 (Release), building the same
 | `-ffp-contract=fast -mfma` (what arm64 gets without the flag) | 15 | red: all 6 boundary codes move by one count, the 10 controls do not |
 
 To redo the search: compile `calibration_main.cpp` with the flags from
-`build/diablo_server/services/CMakeFiles/calibration_service.dir/flags.make` minus
+`build/star_server/services/CMakeFiles/calibration_service.dir/flags.make` minus
 `-ffp-contract=off`, plus `-ffp-contract=fast -mfma`, link it as `link.txt` does, and run
 `abort_search.py --unfused build/bin/calibration_service --fused <that binary>`.
 

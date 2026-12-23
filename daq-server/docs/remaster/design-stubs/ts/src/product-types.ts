@@ -19,19 +19,19 @@ export type {
   QueryHistoricalRequest,
   SensorUpdate,
   SystemState,
-} from '../../../../../diablo_server/shared/types.js';
+} from '../../../../../star_server/shared/types.js';
 
-export type { ClientOutbox, FlushPacer } from '../../../../../diablo_server/backend/src/client-outbox.js';
-export type { HistoryCache } from '../../../../../diablo_server/backend/src/history-cache.js';
+export type { ClientOutbox, FlushPacer } from '../../../../../star_server/backend/src/client-outbox.js';
+export type { HistoryCache } from '../../../../../star_server/backend/src/history-cache.js';
 export type {
   EnvelopeAccumulator,
   EnvelopePoint,
   GuiStreamConfig,
-} from '../../../../../diablo_server/backend/src/gui-stream.js';
-export type { ElodinClient, ElodinPacketHeader } from '../../../../../diablo_server/backend/src/elodin-client.js';
-export type { ParsedSensorData } from '../../../../../diablo_server/backend/src/elodin-protocol.js';
-export type { CalibrationHost } from '../../../../../diablo_server/backend/src/calibration-handler.js';
-export type { CalibrationCoefficients } from '../../../../../diablo_server/backend/src/calibration.js';
-export type { ElodinQueryClient } from '../../../../../diablo_server/backend/src/elodin-query.js';
-export type { VideoService } from '../../../../../diablo_server/backend/src/video/service.js';
-export type { SubscriptionPassResult } from '../../../../../diablo_server/backend/src/elodin-vtable-registry.js';
+} from '../../../../../star_server/backend/src/gui-stream.js';
+export type { ElodinClient, ElodinPacketHeader } from '../../../../../star_server/backend/src/elodin-client.js';
+export type { ParsedSensorData } from '../../../../../star_server/backend/src/elodin-protocol.js';
+export type { CalibrationHost } from '../../../../../star_server/backend/src/calibration-handler.js';
+export type { CalibrationCoefficients } from '../../../../../star_server/backend/src/calibration.js';
+export type { ElodinQueryClient } from '../../../../../star_server/backend/src/elodin-query.js';
+export type { VideoService } from '../../../../../star_server/backend/src/video/service.js';
+export type { SubscriptionPassResult } from '../../../../../star_server/backend/src/elodin-vtable-registry.js';

@@ -1,5 +1,5 @@
 // DESIGN STUB (DESIGN-WP8 §2.1; notice shape per D57) — not compiled. Becomes
-// diablo_server/lib/include/service/StopSignals.hpp
+// star_server/lib/include/service/StopSignals.hpp
 // (+ lib/src/service/StopSignals.cpp in fsw_daq_lib).
 //
 // The process stop flag and the SIGINT/SIGTERM/SIGPIPE installer every service main calls once.

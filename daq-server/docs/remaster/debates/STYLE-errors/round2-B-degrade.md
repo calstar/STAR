@@ -1,6 +1,6 @@
 # STYLE S8–S14, round 2 — Advocate B rebuttal
 
-Paths under `daq-server/diablo_server/` unless prefixed `firmware/`, `deploy/`; lines on
+Paths under `daq-server/star_server/` unless prefixed `firmware/`, `deploy/`; lines on
 `backend-remastered` @ `85a02f9a`.
 
 ## Correction to my round 1

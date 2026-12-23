@@ -20,9 +20,9 @@ if [ "$(hostname)" = "star-rfs" ] || ifconfig 2>/dev/null | grep -q 'inet 192\.1
   echo "wp6-startup-log: this is the stand. Refusing to run." >&2; exit 3
 fi
 BASE="${1:?base rev}"; HEADREV="${2:-}"
-BACKEND="$ROOT/diablo_server/backend"
+BACKEND="$ROOT/star_server/backend"
 TSX="$BACKEND/node_modules/.bin/tsx"
-[ -x "$TSX" ] || { echo "wp6-startup-log: $TSX missing — npm ci in diablo_server/backend" >&2; exit 2; }
+[ -x "$TSX" ] || { echo "wp6-startup-log: $TSX missing — npm ci in star_server/backend" >&2; exit 2; }
 PY="$(command -v python3)"
 P_ELODIN=26401 P_DAQ_UDP=26402 P_WS=26403 P_ACT_UDP=26404 P_LOG_UDP=26405
 P_SEQ=26406 P_CTRL=26407 P_HB_UDP=26408 P_START=26409 P_VID_API=26411 P_VID_RTC=26412 P_VID_AGENT=26413 P_OTA=26414
@@ -44,18 +44,18 @@ capture() {  # <label> <rev-or-empty> -> writes $WORK/<label>.norm
 EOJ
   "$PY" "$ROOT/test/characterization/pipeline/make_fixture.py" "$ROOT" "$FX" "$FX/ports.json" pt > "$FX/logs/fixture.log"
   SRV="$FX/srv"
-  mkdir -p "$SRV/diablo_server/backend" "$SRV/calibration" "$SRV/scripts/calibration"
+  mkdir -p "$SRV/star_server/backend" "$SRV/calibration" "$SRV/scripts/calibration"
   if [ -n "$rev" ]; then
-    git -C "$(git -C "$ROOT" rev-parse --show-toplevel)" archive "$rev" daq-server/diablo_server/backend/src daq-server/diablo_server/backend/package.json \
-      daq-server/diablo_server/shared | tar -x -C "$FX"
-    mv "$FX/daq-server/diablo_server/backend/src" "$FX/daq-server/diablo_server/backend/package.json" "$SRV/diablo_server/backend/"
-    mv "$FX/daq-server/diablo_server/shared" "$SRV/diablo_server/shared"
+    git -C "$(git -C "$ROOT" rev-parse --show-toplevel)" archive "$rev" daq-server/star_server/backend/src daq-server/star_server/backend/package.json \
+      daq-server/star_server/shared | tar -x -C "$FX"
+    mv "$FX/daq-server/star_server/backend/src" "$FX/daq-server/star_server/backend/package.json" "$SRV/star_server/backend/"
+    mv "$FX/daq-server/star_server/shared" "$SRV/star_server/shared"
     rm -rf "$FX/daq-server"
   else
-    cp -R "$BACKEND/src" "$BACKEND/package.json" "$SRV/diablo_server/backend/"
-    cp -R "$ROOT/diablo_server/shared" "$SRV/diablo_server/shared"
+    cp -R "$BACKEND/src" "$BACKEND/package.json" "$SRV/star_server/backend/"
+    cp -R "$ROOT/star_server/shared" "$SRV/star_server/shared"
   fi
-  ln -s "$BACKEND/node_modules" "$SRV/diablo_server/backend/node_modules"
+  ln -s "$BACKEND/node_modules" "$SRV/star_server/backend/node_modules"
   ln -s "$FX/scripts/calibration/calibrations" "$SRV/scripts/calibration/calibrations"
   [ -n "${CHAR_BUILD_DIR:-}" ] && ln -s "$CHAR_BUILD_DIR" "$SRV/build"
   local CFG="$FX/config/config.toml"
@@ -70,7 +70,7 @@ EOJ
     DAQ_OPERATORS_FILE="$FX/operators.txt" STAR_DHCP_HOSTS="$FX/no-dhcp-hosts" \
     VIDEO_GATEWAY_HOST=127.0.0.1 VIDEO_GATEWAY_API_PORT=$P_VID_API \
     VIDEO_GATEWAY_WEBRTC_PORT=$P_VID_RTC VIDEO_AGENT_PORT=$P_VID_AGENT \
-    "$TSX" "$SRV/diablo_server/backend/src/server.ts") > "$FX/logs/backend.log" 2>&1 &
+    "$TSX" "$SRV/star_server/backend/src/server.ts") > "$FX/logs/backend.log" 2>&1 &
   local pid=$!; PIDS+=($pid)
   sleep "$SECONDS_UP"
   kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true

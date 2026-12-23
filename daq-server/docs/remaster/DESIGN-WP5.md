@@ -2,7 +2,7 @@
 
 Target-design note for WP5 (BLOAT-MAP §2a, §3, WP5 row; LEDGER D39, D44, D60, D70). **Design
 final** (rounds 1-2: D60, D70). Design only: nothing here has been executed. Paths are relative to
-`daq-server/diablo_server/backend/src/` unless stated. Line numbers are `backend-remastered` @
+`daq-server/star_server/backend/src/` unless stated. Line numbers are `backend-remastered` @
 `85a02f9a` (product code equal to `main`), re-verified against `git show backend-remastered:…` @
 `7d9436b5` for the simplicity round 1 (D60) and @ `f04c00f7` for round 2 (D70).
 
@@ -39,7 +39,7 @@ to point here.
 | the slot rule `board_id % 10, 0 → 10` | **six** copies in the backend: `sensor-config.ts:59`, `:116`; `elodin-vtable-registry.ts:249`; `legacy/state-actuators.ts:122`; `api-server.ts:97` (`elodinSlotFromBoardId`); `server.ts:344` | BLOAT-MAP §3 (five) + DESIGN-WP6 R5 (sixth) |
 | `legacy/` | `state-actuators.ts`, `state-transitions.ts`, `state-ids.ts`: live (server.ts:39-41), misnamed | BLOAT-MAP §3 |
 | unused exports | `state-actuators.ts` `getActuatorChannel`, `getNumActuatorsFromCSV`; `state-transitions.ts` `buildTransitionMap`, `isTransitionAllowed`; `calibration.ts` `calculatePressure`, `inversePressureToAdc` | BLOAT-MAP §2a — **two of these are not unused, see §1.1** |
-| a stale C++ comment | `daq-server/diablo_server/services/ota/ota_service_main.cpp:13` "Protocol (matches ota-flash.ts)" (not under `backend/src/`) | BLOAT-MAP WP5 row |
+| a stale C++ comment | `daq-server/star_server/services/ota/ota_service_main.cpp:13` "Protocol (matches ota-flash.ts)" (not under `backend/src/`) | BLOAT-MAP WP5 row |
 | a module that goes dead at 5.4 | `shared-types.ts` (23 lines): its one value importer is `legacy/state-transitions.ts:8`, whose only value use of `SystemState` is inside `buildTransitionMap` (`:137`) | found in this note's review (§1.1); re-pointing the two `import type` importers is WP7/WP12's (§7) |
 
 ### 1.1 Corrections to BLOAT-MAP found while designing
@@ -174,7 +174,7 @@ Every caller keeps its own guard (`typeof … === 'number'`, the registry's `Num
 ## 4. Interfaces
 
 The public surface is written as type-checked stubs in `design-stubs/ts/src/` (see that directory's
-`tsconfig.json` and DESIGN-WP6 "Interfaces" for the command; not under `diablo_server/`, imported by
+`tsconfig.json` and DESIGN-WP6 "Interfaces" for the command; not under `star_server/`, imported by
 nothing):
 
 - `sequencer-client.ts` — `SEQUENCER_PORT`, `sendToSequencer` (its return type stays the inline
@@ -287,7 +287,7 @@ order, each green on its own:
 
 | # | commit | notes |
 |---|---|---|
-| 5.1 | delete `calibration-sidecar.ts`, `ota-flash.ts`, `server-types.ts`; reword `daq-server/diablo_server/services/ota/ota_service_main.cpp:13` to name the protocol without the deleted file ("Protocol (board OTA listener):") | the C++ change is a comment; `clang-format` the file per AGENT-RULES 10 |
+| 5.1 | delete `calibration-sidecar.ts`, `ota-flash.ts`, `server-types.ts`; reword `daq-server/star_server/services/ota/ota_service_main.cpp:13` to name the protocol without the deleted file ("Protocol (board OTA listener):") | the C++ change is a comment; `clang-format` the file per AGENT-RULES 10 |
 | 5.2 | `git mv src/operators.test.ts src/__tests__/operators.test.ts`; its `import('./operators.js')` → `'../operators.js'` | test count unchanged |
 | 5.3 | `git mv src/legacy src/state-csv`; `server.ts:39-41` and `__tests__/ball-valve.test.ts:22` import paths, **and any C0 test added since this note that imports `legacy/`** (G-W5 imports `legacy/state-actuators.js` for `resolveActuatorBoardSlotAndChannel`; the §6 grep after the commit proves `src` — vitests included — is clean; a C0 harness importing by path would be the Contract's frozen surface, and none does: `git grep -n "legacy/" backend-remastered -- daq-server/test` finds only this row's comments and `archive/legacy/…` paths, a different directory); **in the same commit**, the pipeline harness's comments (D44(7); D18, comments only): the literal paths at `test/characterization/pipeline/run.sh:186-187` (`legacy/state-actuators.ts`, `legacy/state-transitions.ts` → `state-csv/…`), and the prose "the legacy state-CSV loaders" at `run.sh:134` and `pipeline/README.md:57,:279` and "the backend's legacy loaders" at `pipeline/make_fixture.py:121` → "state-CSV loaders" | the loaders' `join(__dirname, '..', '..', '..', '..', rel)` keeps its depth (same nesting), and `join` normalises the directory name away, so the `Trying: <path>` log lines are byte-identical. The harness edits are comments and README prose: no golden, no harness logic. `docs/BALL_VALVE_BOARD_PLAN.md:153` also says `legacy/state-actuators.ts`; it is a design doc, WP12's (§7) |
 | 5.4 | drop `getActuatorChannel`, `getNumActuatorsFromCSV`, `buildTransitionMap`, `isTransitionAllowed` (and `_transitionMap`); make `state-transitions.ts:8` an explicit `import type { SystemState } from '../shared-types.js'` | **keep** `ACTUATOR_CHANNEL_BY_NAME` (used by `parseStateActuatorsCSV`; its import-time warning is in the startup log), `buildCSVSearchPaths`, and the `./state-ids.js` import (`csvStateMap` is still called at `:34`). Keep `calibration.ts` as is (§1.1). **Accepted order change, reviewed (D44(2)):** `shared-types.ts` leaves the esbuild module order (§1.1). Safe because (i) its only import-time act is `await import('../../shared/types.js')`, a module already evaluated at position 7 of 46, so nothing new runs and nothing stops running; (ii) `state-transitions.ts` has no top-level statement but its `__filename`/`__dirname` consts and function declarations (no log, no config read), so its body evaluating at its static position (35) instead of after the top-level-`await` deferral is not observable; (iii) with that `await import` gone the graph has no top-level await left, so the static order the check prints *is* the runtime order from 5.4 on |

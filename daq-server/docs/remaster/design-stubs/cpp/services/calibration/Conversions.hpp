@@ -1,5 +1,5 @@
 // DESIGN STUB (DESIGN-WP9 §2, move-only step 1) — not compiled. Becomes
-// diablo_server/services/calibration/Conversions.hpp, header-only, compiled into
+// star_server/services/calibration/Conversions.hpp, header-only, compiled into
 // calibration_service only (STYLE-S2). Bodies: calibration_main.cpp 263-278, 331-457, 464-477,
 // 479-530, moved verbatim with `static` → `inline`; the stray comment 464-466 moves with mono_ns
 // (STYLE-S38).

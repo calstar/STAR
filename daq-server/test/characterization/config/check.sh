@@ -150,7 +150,7 @@ EOF
 }
 
 run_ts() {
-  local backend=../../../diablo_server/backend out="$WORK/ts"
+  local backend=../../../star_server/backend out="$WORK/ts"
   mkdir -p "$out"
   # The TS loaders read and write under the config directory (getConfigPath self-heals by copying
   # a profile into config.toml), so they run against a scratch copy of config/, never the tree.

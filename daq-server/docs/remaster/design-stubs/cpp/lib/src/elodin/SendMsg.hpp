@@ -1,4 +1,4 @@
-// DESIGN STUB (DESIGN-WP3 §2.3) — not compiled. Becomes diablo_server/lib/src/elodin/SendMsg.hpp.
+// DESIGN STUB (DESIGN-WP3 §2.3) — not compiled. Becomes star_server/lib/src/elodin/SendMsg.hpp.
 //
 // Encode one db.hpp message (VTableMsg, SetComponentMetadata, SetEntityMetadata, …) and send it on
 // an Elodin connection. Replaces the two file-static copies in DatabaseConfig.cpp:16-24 and

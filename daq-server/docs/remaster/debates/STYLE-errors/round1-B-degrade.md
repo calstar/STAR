@@ -1,6 +1,6 @@
 # STYLE S8–S14, round 1 — Advocate B: keep running, degrade loudly
 
-Paths relative to `daq-server/diablo_server/` unless prefixed `firmware/` or `deploy/`; lines on
+Paths relative to `daq-server/star_server/` unless prefixed `firmware/` or `deploy/`; lines on
 `backend-remastered` @ `85a02f9a`.
 
 ## The case

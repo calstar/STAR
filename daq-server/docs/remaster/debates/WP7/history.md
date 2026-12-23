@@ -32,7 +32,7 @@ the front matter.
 _Verbatim from `DESIGN-WP7.md` lines 3-56 at `f13468e2`._
 
 Target-design note required by LEDGER D17(a) before the WP7 split. Design only: nothing here has
-been executed. Paths are relative to `daq-server/diablo_server/backend/src/` unless stated.
+been executed. Paths are relative to `daq-server/star_server/backend/src/` unless stated.
 
 **Baseline.** Line numbers are `api-server.ts` on `backend-remastered` @ `b2599617` (1269 lines).
 WP7 runs after WP5 (which adds `boardSlot()` to `sensor-config.ts`) and may run in parallel with WP6;
@@ -40,7 +40,7 @@ WP5 does not edit this file, so these line numbers stay valid. Read with `DESIGN
 seam between the two is `createAPIHandler(opts)`.
 
 **Prerequisites.** C1 merged on `backend-remastered`, and `npx tsc --noEmit` in
-`diablo_server/backend/` added to `gate.sh` as a merge-gate step (orchestrator). WP5 merged (WP7
+`star_server/backend/` added to `gate.sh` as a merge-gate step (orchestrator). WP5 merged (WP7
 appends to WP5's `sensor-config.ts`).
 
 **Amendments (design/ts2, 2026-11-16).** The deeper pass (alternatives, interface stubs,
@@ -114,7 +114,7 @@ Rules:
   no `api/*` import is ever the first import of anything:
 
   ```bash
-  cd diablo_server/backend/src
+  cd star_server/backend/src
   have=$(grep -oE "from '\./[^']+'" api-server.ts | sed "s/from '\.\///; s/'$//" | sort -u)
   need=$(grep -ohE "from '\.\./[^']+'" api/*.ts | sed "s/from '\.\.\///; s/'$//" | sort -u)
   comm -13 <(echo "$have") <(echo "$need")   # prints nothing
@@ -138,7 +138,7 @@ Rules:
   `api/calibration.ts` define `const SRC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');`
   and replace the two `path.join(__dirname, …)` candidates with `path.join(SRC_DIR, …)`, same
   strings. Do **not** move them unchanged: one level deeper, candidate 1 points at
-  `diablo_server/scripts/…` (absent) and candidate 2 happens to hit the same file — identical output
+  `star_server/scripts/…` (absent) and candidate 2 happens to hit the same file — identical output
   today by accident, invisible to the golden (H6).
 - **S4 (options).** Each group destructures the `opts` members its bodies name, at its top, so
   bodies are unchanged.
@@ -165,7 +165,7 @@ first inside the try), ten `if (await handle…Request(req, res, url, opts)) ret
 
 **Checks for every commit** (no ports):
 
-1. `npx tsc --noEmit` in `diablo_server/backend/` — exit 0 (required; merge-gate step).
+1. `npx tsc --noEmit` in `star_server/backend/` — exit 0 (required; merge-gate step).
 2. Backend `npm test`, no failure outside `test/characterization/baseline_vitest_failures.txt`
    (`t7.test.ts`, `config-profile-create-calibration.test.ts` exercise the exports).
 3. Import closure (S2) and the cycle grep (§8).
@@ -178,7 +178,7 @@ Under the stack lock, at the end of the step (and at most at one midpoint, withi
 **Route-table check** (the WP's DoD "path+method list diff empty"):
 
 ```bash
-cd daq-server/diablo_server/backend/src
+cd daq-server/star_server/backend/src
 routes() { grep -ohE "url\.pathname( === '[^']+'|\.startsWith\('[^']+'\))( && req\.method === '[A-Z]+')?" "$@" | sort; }
 git show backend-remastered:./api-server.ts > /tmp/api-old.ts
 diff <(routes /tmp/api-old.ts) <(routes api-server.ts api/*.ts)    # must print nothing

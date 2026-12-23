@@ -1,5 +1,5 @@
 // DESIGN STUB (DESIGN-WP10 §4.3, CLEANUP only) — not compiled. Becomes
-// diablo_server/daq_bridge/ElodinPublish.{hpp,cpp}. Two blocks of main's packet loop, each with one
+// star_server/daq_bridge/ElodinPublish.{hpp,cpp}. Two blocks of main's packet loop, each with one
 // call site (a split of a god function, not an abstraction: D43(3)): self-test publish 816-883 and
 // the raw batch publish 890-989 (885-888, `publishing` and its begin_batch, stay in main).
 //

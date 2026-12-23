@@ -1,6 +1,6 @@
 /**
  * Characterization: the backend's view of the Elodin schema and protocol, driven without vitest
- * and without sockets (run by elodin/run.sh via `npx tsx` from diablo_server/backend).
+ * and without sockets (run by elodin/run.sh via `npx tsx` from star_server/backend).
  *
  *   ts_registry.json  elodin-vtable-registry.ts: computeMsgId, buildVTableStreamSubscriptionList
  *                     for patched copies of config_base.toml and the default profile, an empty
@@ -26,7 +26,7 @@ if (!DAQ || !OUT) {
   console.error('usage: tsx ts_dump.mts <daq-server dir> <out dir>');
   process.exit(2);
 }
-const BACKEND = join(DAQ, 'diablo_server', 'backend');
+const BACKEND = join(DAQ, 'star_server', 'backend');
 const require = createRequire(join(BACKEND, 'package.json'));
 const { parse: parseToml } = require('smol-toml') as { parse: (s: string) => unknown };
 

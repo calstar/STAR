@@ -7,7 +7,7 @@
 # (golden_compare.py), because a Release and an unoptimised build differ in the last bits.
 find_package(Eigen3 REQUIRED)
 set(CHAR_CAL_DIR ${CMAKE_CURRENT_SOURCE_DIR})
-set(CHAR_CAL_LIB ${CMAKE_SOURCE_DIR}/diablo_server/lib)
+set(CHAR_CAL_LIB ${CMAKE_SOURCE_DIR}/star_server/lib)
 
 add_executable(char_calibration_lib lib_harness.cpp)
 target_include_directories(char_calibration_lib PRIVATE ${CHAR_CAL_DIR} ${CHAR_CAL_LIB}/include)

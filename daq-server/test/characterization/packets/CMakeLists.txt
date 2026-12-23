@@ -34,7 +34,7 @@ set_tests_properties(char_packets_pipeline_decode PROPERTIES
 # Transport-side message types and the Elodin TABLE frame. Pure: no sockets.
 add_executable(char_comms_messages comms_messages.cpp)
 target_include_directories(char_comms_messages PRIVATE
-    ${CMAKE_SOURCE_DIR}/diablo_server/lib/include ${CMAKE_SOURCE_DIR}/diablo_server/transport/include)
+    ${CMAKE_SOURCE_DIR}/star_server/lib/include ${CMAKE_SOURCE_DIR}/star_server/transport/include)
 target_link_libraries(char_comms_messages fsw_daq_lib daq_comms_lib)
 char_packets_target(char_comms_messages)
 add_test(NAME char_packets_comms_messages COMMAND char_comms_messages

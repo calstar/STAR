@@ -3,7 +3,7 @@
 # TypeScript and Python halves). CHAR_UPDATE=1 rewrites the goldens (only ever on main's behaviour).
 find_package(Eigen3 REQUIRED)
 set(_CFG_DIR ${CMAKE_CURRENT_SOURCE_DIR})
-set(_DS ${CMAKE_SOURCE_DIR}/diablo_server)
+set(_DS ${CMAKE_SOURCE_DIR}/star_server)
 set(_CFG_INCLUDES
     ${_DS}/lib/include
     ${_DS}/transport/include

@@ -3,7 +3,7 @@
 Topic brief: modern patterns for small long-running C++ daemons on Linux — signal handling,
 structured lifecycle, fail-fast config, socket RAII, framework vs thin layer — measured against
 WP8's constraint that today's `::signal` semantics, EINTR behaviour and per-service SIGPIPE
-dispositions are preserved in behaviour. Paths are relative to `daq-server/diablo_server/` unless
+dispositions are preserved in behaviour. Paths are relative to `daq-server/star_server/` unless
 they start with `deploy/`, `test/` or `docs/`. Line numbers are `backend-remastered` @ 85a02f9a
 (product code = `main` @ 15b5a0c5). Every idea is labelled **ADOPTABLE** (behaviour-preserving,
 may go into a WP8 pass) or **PROPOSAL** (changes something observable; for the team, never a

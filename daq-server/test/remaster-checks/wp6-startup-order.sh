@@ -7,7 +7,7 @@
 #   bash test/remaster-checks/wp6-startup-order.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-SRC="$(cd "$HERE/../.." && pwd -P)/diablo_server/backend/src"
+SRC="$(cd "$HERE/../.." && pwd -P)/star_server/backend/src"
 actual() {
   grep -E "^(setInterval\(|elodin\.on\('|wss\.on\('|(init|load|reload|start)[A-Za-z]*\(|attachWebSocketServer\(|video\.start\(|httpServer\.(on|listen)\(|process\.on\()" "$SRC/server.ts" \
     | sed -E 's/ *\{.*$//'

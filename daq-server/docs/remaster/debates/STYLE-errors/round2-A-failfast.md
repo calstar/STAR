@@ -1,6 +1,6 @@
 # STYLE S8–S14 debate — round 2, advocate A: fail fast (rebuttal)
 
-Paths under `daq-server/diablo_server/` unless prefixed; evidence from round 1 §1 is not restated.
+Paths under `daq-server/star_server/` unless prefixed; evidence from round 1 §1 is not restated.
 
 ## 1. Against B ("keep running, degrade loudly")
 

@@ -2,7 +2,7 @@
 
 Read-only survey of `/Users/roshantaneja/Downloads/STAR/.claude/worktrees/remaster/daq-server`.
 Nothing was built or run. "Tracked" = `git ls-files`. All greps exclude `node_modules/`, `.cache/`
-and `diablo_server/backend/dist/` unless stated. Paths are relative to `daq-server/`.
+and `star_server/backend/dist/` unless stated. Paths are relative to `daq-server/`.
 
 Tracked files: **6,902** total; **5,886** are `node_modules/`, **172** are `.cache/clangd`; 851 remain
 after removing those two. The remaster's C0 package owns `test/characterization/**` and
@@ -18,8 +18,8 @@ after removing those two. The remaster's C0 package owns `test/characterization/
 | `.cache/clangd/index/` | 172 `.idx` | 1.4 MB | none (`.gitignore` already has `.cache/`) | delete (WP1) |
 | `build-ci/FSW/*` | 11 ELF x86-64 binaries | 1.1 MB | none | delete (WP1) |
 | `build-clang-ci/{build.ninja,.ninja_deps,.ninja_log}` | 3 | 192 KB | none | delete (WP1) |
-| `diablo_server/backend/dist/**` | 27 `.js` (6,457 lines) | — | none (prod runs `tsx src/`) | delete (WP1) |
-| `diablo_server/frontend/dist/` | **0 tracked** | — | built at boot by `ensure_frontend_build.sh` | nothing to do |
+| `star_server/backend/dist/**` | 27 `.js` (6,457 lines) | — | none (prod runs `tsx src/`) | delete (WP1) |
+| `star_server/frontend/dist/` | **0 tracked** | — | built at boot by `ensure_frontend_build.sh` | nothing to do |
 | `output/lut/controller_lut.bin`, `controller_lut_ddp_small.npz` | 2 | 12 KB | none at runtime (config `lut_path` is `output/lut/controller_policy_fsw.bin`, untracked) | delete — low risk, WP1 |
 | `.DS_Store` | **0 tracked** | — | — | nothing to do |
 | `scripts/calibration/calibrations/cubic_calibration.json` | 1 (692 lines) | — | **live store** rewritten by calibration_service | **PARK — see trap below** |
@@ -38,14 +38,14 @@ Evidence:
   Every TS script under `test/` imports only `ws` plus node builtins
   (`grep -nE '^\s*import|require\(' test/*.ts`): `session_flow_test.ts:29`, `ws_data_flow_test.ts:30`,
   `ws_rate_probe.ts:18` import `ws`; `udp_listener.ts`, `test_duplicate_subscription.ts` use only
-  `dgram`/`fs`/`net`. All callers run them **from `diablo_server/backend` with
-  `NODE_PATH=.../diablo_server/backend/node_modules`** — `test/test_integration.sh:1062-1064`
+  `dgram`/`fs`/`net`. All callers run them **from `star_server/backend` with
+  `NODE_PATH=.../star_server/backend/node_modules`** — `test/test_integration.sh:1062-1064`
   (udp_listener), `:1099-1101` (ws_data_flow_test), `test/test_session.sh:49-51`
-  (session_flow_test), `diablo_server/backend/test/environmental-recovery.integration.ts:108`
+  (session_flow_test), `star_server/backend/test/environmental-recovery.integration.ts:108`
   (`--import tsx ../../test/ws_data_flow_test.ts`, cwd = backend). CI never installs at the root:
   `.github/workflows/daq-server-ci.yml` runs `npm ci`/`npm install` only in
-  `diablo_server/backend` and `diablo_server/frontend`. The only other package.json files are
-  `diablo_server/{backend,frontend,shared}/package.json` and
+  `star_server/backend` and `star_server/frontend`. The only other package.json files are
+  `star_server/{backend,frontend,shared}/package.json` and
   `tools/postprocessing/webviewer/frontend/package.json` — none reference the root.
   One residual risk: Node's *ESM* resolver ignores `NODE_PATH` and walks parent dirs from the
   importing file (`test/` → `daq-server/node_modules`); since `ws` is not in the root tree, that
@@ -59,9 +59,9 @@ Evidence:
   includes `actuator_service` and `send_all_sensors_from_config`, which no CMake target builds
   any more. Only references are the root `Doxyfile:88-89` (as `EXCLUDE` entries — remove those
   two lines with the dirs or leave them; harmless). `grep -rn 'build-ci|build-clang-ci'` → nothing else.
-- **`diablo_server/backend/dist/`**: production backend is `ExecStart=/usr/bin/npm run dev`
+- **`star_server/backend/dist/`**: production backend is `ExecStart=/usr/bin/npm run dev`
   (`deploy/systemd/sensor-backend.service`) → `"dev": "USE_CPP_CONTROLLER=true tsx watch src/server.ts"`
-  (`diablo_server/backend/package.json`). Dev launchers use `npx tsx src/server.ts`
+  (`star_server/backend/package.json`). Dev launchers use `npx tsx src/server.ts`
   (`deploy/startup/start_tmux_dev.sh:225,408`), the integration test uses `npx tsx src/server.ts`
   (`test/test_integration.sh:822`). `dist/` is stale: it contains modules deleted from `src/`
   (`data-logger.js`, `controller-elodin-publisher.js`, `elodin-relay-client.js`,
@@ -69,9 +69,9 @@ Evidence:
   (tsconfig `rootDir: "../"`), so `package.json` `"main": "dist/server.js"` / `"start": "node dist/server.js"`
   point at a file that does not exist even in the stale tree. `npm test` already passes
   `--exclude 'dist/**'`. Only other mention: `deploy/startup/stop_tmux.sh:37`
-  (`pkill -f ".../backend.*dist/server\.js"` — harmless, leave). Add `diablo_server/backend/dist/`
+  (`pkill -f ".../backend.*dist/server\.js"` — harmless, leave). Add `star_server/backend/dist/`
   to `.gitignore` in the same package.
-- **`diablo_server/shared/*.js|.d.ts|.map`** are committed on purpose (CI "Verify shared types are
+- **`star_server/shared/*.js|.d.ts|.map`** are committed on purpose (CI "Verify shared types are
   in sync", `shared/package.json` `check` script) — **not bloat**.
 - **Tracked-but-gitignored runtime state — the trap.** `git ls-files -i -c --exclude-standard`
   lists `scripts/calibration/calibrations/cubic_calibration.json` and `abort_thresholds.txt`
@@ -82,7 +82,7 @@ Evidence:
   **not** untrack them in a refactor; it needs a stand-side procedure (copy aside, pull, restore)
   owned by the team. PARK.
 - **`calibration/` (13 JSON, Feb 2026) is live, not junk.** `loadPTCalibration()`
-  (`diablo_server/backend/src/calibration.ts:348-352`) searches
+  (`star_server/backend/src/calibration.ts:348-352`) searches
   `scripts/calibration/calibrations/` → `calibration/` → `backend/data/` for files starting with
   `calibration` and loads the newest by mtime. The first dir holds no `calibration*` file
   (`cubic_calibration*.json` start with `cubic`), so on a fresh checkout the backend's PT map comes
@@ -91,7 +91,7 @@ Evidence:
 
 ## 2. Dead code
 
-### 2a. Backend TS (`diablo_server/backend/src`, 76 tracked files)
+### 2a. Backend TS (`star_server/backend/src`, 76 tracked files)
 
 Entrypoints (from `package.json`, `deploy/systemd/*.service`, `deploy/startup/*`,
 `test/test_integration.sh`):
@@ -187,7 +187,7 @@ the **Python** heartbeat (`archive/legacy/python-services/heartbeat_service.py`)
 
 | subtree | compiled / run? | evidence | verdict |
 |---|---|---|---|
-| `archive/legacy/utl/db.hpp` (4,850) | **YES — compiled** | `#include "db.hpp"` in `lib/src/elodin/DatabaseConfig.cpp:7`, `lib/src/control/PressureStateMachine.cpp:14`, `lib/src/control/ControllerService.cpp:31`; `lib/CMakeLists.txt` puts `archive/legacy/utl` on `fsw_daq_lib`'s SYSTEM PUBLIC include path; `services/CMakeLists.txt` `COMMON_INCLUDES` too | **not archive** — it is the Elodin VTable/postcard encoder (a contract surface). Move to `diablo_server/lib/third_party/elodin/` (WP3), keep bytes identical |
+| `archive/legacy/utl/db.hpp` (4,850) | **YES — compiled** | `#include "db.hpp"` in `lib/src/elodin/DatabaseConfig.cpp:7`, `lib/src/control/PressureStateMachine.cpp:14`, `lib/src/control/ControllerService.cpp:31`; `lib/CMakeLists.txt` puts `archive/legacy/utl` on `fsw_daq_lib`'s SYSTEM PUBLIC include path; `services/CMakeLists.txt` `COMMON_INCLUDES` too | **not archive** — it is the Elodin VTable/postcard encoder (a contract surface). Move to `star_server/lib/third_party/elodin/` (WP3), keep bytes identical |
 | `archive/legacy/utl/{dbConfig,Elodin,TCPSocket,LinearAlgebra,LinearAlgebra_impl}.hpp` | see §2c | | |
 | `archive/legacy/python-services/{heartbeat,config_broadcast}_service.py` | **referenced as fallbacks** | systemd `sensor-heartbeat.service` / `sensor-config-broadcast.service` ExecStart `else exec python3 archive/...`; `start_tmux_dev.sh:274,280,371`; `test_integration.sh:801-803` (when `CONFIG_BROADCAST_SVC` empty) | PARK (fallbacks only fire if the C++ binary is missing; `start_tmux_dev.sh:371` runs it unconditionally) |
 | `archive/legacy/python-services/{data_logger_service,config_packet_builder}.py` | `data_logger_service.py` only from `start_tmux_dev_legacy.sh:175` | | delete with the legacy launchers |
@@ -205,18 +205,18 @@ CMake targets: `daqv2_comms` (`../lib/daq-protocol`), `daq_comms_lib` (`transpor
 
 | file(s) | lines | status | evidence |
 |---|---|---|---|
-| `lib/src/control/PressureStateMachine.cpp` + `lib/include/control/PressureStateMachine.hpp` | 771 + 246 | **compiled into `fsw_daq_lib`, zero callers** | `grep -rn PressureStateMachine diablo_server test` outside its own files → only comments (`PressureFeed.cpp:160`, `ControllerMessages.hpp:71`). Pulls in `db.hpp`, `NetworkSocket`. |
+| `lib/src/control/PressureStateMachine.cpp` + `lib/include/control/PressureStateMachine.hpp` | 771 + 246 | **compiled into `fsw_daq_lib`, zero callers** | `grep -rn PressureStateMachine star_server test` outside its own files → only comments (`PressureFeed.cpp:160`, `ControllerMessages.hpp:71`). Pulls in `db.hpp`, `NetworkSocket`. |
 | `transport/include/comms/{Barometer,GPS,IMU,Navigation,EngineControl,Calibration,PT,RTD,TC,SystemHealth,ValveControl}Message.hpp`, `comms/Timer.hpp` | ~700 | included by nothing | each only includes `CommsMessage.hpp` |
 | `transport/include/comms/math/{LinearAlgebra,Matrix}.hpp` | 349 | only include each other | |
 | `transport/include/comms/messages/Messages.hpp`, `messages/flight/FlightMessages.hpp` | 103 | included by nothing | |
 | `transport/include/comms/messages/filtered/FilteredMessages.hpp` | 61 | only by `transport/test/fake_calibrated_pt.cpp` (not built) | |
 | `transport/include/comms/messages/control/ControlMessages.hpp` | 53 | only by dead `PressureStateMachine` | delete with it |
-| `transport/test/{fake_calibrated_pt,send_all_sensors,send_fake_pt}.cpp` | 445 | in no target; `#include "../../utl/db.hpp"` — `diablo_server/utl` does not exist, so they cannot compile | referenced only by broken `test/test_pt_db.sh`, `test/test_elodin_groundstation.sh` |
+| `transport/test/{fake_calibrated_pt,send_all_sensors,send_fake_pt}.cpp` | 445 | in no target; `#include "../../utl/db.hpp"` — `star_server/utl` does not exist, so they cannot compile | referenced only by broken `test/test_pt_db.sh`, `test/test_elodin_groundstation.sh` |
 | `lib/include/nav/EKFNavigationEnhanced.hpp` | 92 | included by nothing; itself includes non-existent `EKFNavigation.hpp` | |
 | `lib/include/calibration/IMUCalibration.hpp`, `lib/src/calibration/IMUCalibration.cpp`, `lib/test/test_imu_calibration.cpp` | 249+453+112 | `.cpp` commented out (`lib/CMakeLists.txt:42`); test has no `add_executable` (`docs/IMPROVEMENTS.md:188-193` already says so) | still listed in `flash/flash.sh:30`, `flash/dependencies.txt:13`, `flash/README.md:108` |
 | `lib/include/Config.h` | 133 | no `#include "Config.h"` anywhere; superseded by `config/Config.hpp` | |
-| `diablo_server/backend/register-vtables-helper.cpp` | 42 | in no target, no reference | |
-| `diablo_server/backend/test_massive_sub.js` | — | no reference | |
+| `star_server/backend/register-vtables-helper.cpp` | 42 | in no target, no reference | |
+| `star_server/backend/test_massive_sub.js` | — | no reference | |
 | `archive/legacy/utl/{dbConfig,Elodin,TCPSocket,LinearAlgebra,LinearAlgebra_impl}.hpp` | ~1,700 | not included by any compiled source (only each other) | `db.hpp` is the one live header (§2e) |
 | `transport/NetworkSocket` `TCPSocket` class | — | unused outside transport (only `UDPSocket` is used) | park — part of a shared lib |
 
@@ -237,7 +237,7 @@ Live despite appearances: `transport/include/protocol/EncryptedFrame.hpp` (used 
 | file | lines | distinct responsibilities (line ranges) | split risk |
 |---|---|---|---|
 | `services/calibration/calibration_main.cpp` | 2139 | sensor-model globals 73-153; model lookup/selection 156-336; raw→engineering conversions 267-457 (pure except `convert_hp_pt_to_pressure` 339 writes `g_hp_ma_live`); signals/time 459-480; UID resolution + abort-threshold inversion 483-595; `main` 596-2139: argv 602-618, adjustments discovery 620-652, manager loads 661-700, board maps 709-760, fill globals from config 764-925, stores 927-993, ~15 capture/clear lambdas 999-1293 (`write_abort_thresholds` 1032), `reload_live_store` 1294-1388, startup restore/audit 1389-1476 (ordering load-bearing: tares before reload), Elodin connect/subscribe 1477-1559, read loop 1564-2139 (hand-parsed Elodin header 1611-1613, cal commands 0x46 ~1630-1820, T7 1823-1910, ESP32 raw dispatch 1980-2139) | pure conversions: low. Globals+selection → `SensorModelRegistry` with the 764-925 filler: medium. Lambdas capture ~10 `main` locals by ref → `CalibrationController` class: medium-high. Contract: calibrated Elodin tables, `cubic_calibration.json`, `abort_thresholds.txt`, `lc_tare.json` |
-| `diablo_server/backend/src/server.ts` | 1885 | config/stream budget 59-120; history cache 120-131; GUI stream downsampling 131-295; mission time 295-305; PT calibration state 305-386; board status 386-424, 519-620; state-actuator expectations 424-472; actuator mismatch 472-519; board notifications 620-726; packet stats 726-756; boot state 756-777; HTTP+WS server + deployed-config change 777-941; keepalive 941-962; client connect/history 962-1205; WS message + command handling 1205-1409; TCP forwarding to :9998/:9999 1409-1469; Elodin connection/resubscribe/status 1469-1818; crash guards 1818-1831; start/session sync 1831-1885 | module-level `let` state shared across sections (`STATE_ACTUATOR_MAP`, `ptCalibration`, board maps, `elodin`); split by passing a context object. Contract: WS message shapes (`shared/types.ts`), TCP :9998/:9999 lines |
+| `star_server/backend/src/server.ts` | 1885 | config/stream budget 59-120; history cache 120-131; GUI stream downsampling 131-295; mission time 295-305; PT calibration state 305-386; board status 386-424, 519-620; state-actuator expectations 424-472; actuator mismatch 472-519; board notifications 620-726; packet stats 726-756; boot state 756-777; HTTP+WS server + deployed-config change 777-941; keepalive 941-962; client connect/history 962-1205; WS message + command handling 1205-1409; TCP forwarding to :9998/:9999 1409-1469; Elodin connection/resubscribe/status 1469-1818; crash guards 1818-1831; start/session sync 1831-1885 | module-level `let` state shared across sections (`STATE_ACTUATOR_MAP`, `ptCalibration`, board maps, `elodin`); split by passing a context object. Contract: WS message shapes (`shared/types.ts`), TCP :9998/:9999 lines |
 | `services/sequencer/SequencerService.cpp` | 1295 | command queue 56-138; config `loadConfig`/`applyConfig` 140-569 (CSVs 221-255, NIC/abort 242-263, `[fire]` 264-325, holds 326-372, `[flow]` 373-482, scripts 483-557); `init` 570-625; transitions 626-940 (`doTransitionTo` 666-940); debug/manual/extend-fire 941-1004; controller TCP notify client 1005-1115; publish/script status 1116-1252; Elodin retry 1253-1294 | one class → more TUs, no behaviour change. 8 CMake test targets list its sources (introduce a `SEQUENCER_SOURCES` variable). Contract: TCP :9998, actuator UDP, Elodin sequencer tables |
 | `api-server.ts` | 1269 | `buildSensorConfig` + slot helpers 47-310; types 310-345; auth/body helpers 345-368; route ladder 368-1269: video 390, config 394-507, states/state-csv/state-script 508-690, profiles 691-785, query 785, pressure-limits/gui-config/sensor-config/sensors 816-878, board-logs 878-925, debug/engine_state 925-933, calibration/cubic/ball-valve/lc-tare/feed-char/cal-profiles 933-1093, config_packets 1093, OTA 1097-1269 | low-medium; HTTP paths/shapes are the contract. `t7.test.ts` imports `buildSensorConfig` from here — keep a re-export |
 | `lib/src/control/ControllerService.cpp` | 1160 | lifecycle 68-233; setters + fire gate 234-386; PWM encode/UDP 387-535 (hand-rolled); `controllerLoop` 536-762; Elodin subscriber 763-921; tables/DB writes 922-1112 (`send_msg` dup of `DatabaseConfig.cpp:17`); thrust curve 1113-1158 | members only; split into TUs. Contract: PWM UDP bytes, controller Elodin tables, TCP :9999 (via controller_main) |
@@ -317,19 +317,19 @@ No `procedures/*.md`, `dev.sh`, `check_env.sh`, backend route or C++ service inv
 ## Work packages
 
 Rules: each package owns the listed files exclusively. **Shared surfaces** — the CMake files and
-`diablo_server/backend/package.json` — are edited by more than one package, so those packages are
+`star_server/backend/package.json` — are edited by more than one package, so those packages are
 serialized in the DAG (noted per package), never run concurrently. Files **outside `daq-server/`**
 (root `format.sh`, `.github/workflows/daq-server-ci.yml`, `Doxyfile`) are orchestrator-owned: a
 package lists the line it needs changed, and the orchestrator applies it. `test/characterization/**`
-and `docs/remaster/**` belong to C0. Frontend is out of scope except `diablo_server/shared/**`
+and `docs/remaster/**` belong to C0. Frontend is out of scope except `star_server/shared/**`
 (and nothing below needs to touch it). Every package's DoD includes: clean build with no new warnings
 vs `baseline_warnings.txt`, `ctest`, backend `npm test`, `gate.sh` green, and no golden changed.
 
 | id | goal | files owned | contract surfaces touched | risk | depends on | definition of done |
 |---|---|---|---|---|---|---|
-| **WP1** | Remove tracked generated/vendored junk | `node_modules/**` (root), `.cache/**`, `build-ci/**`, `build-clang-ci/**`, `diablo_server/backend/dist/**`, `output/lut/controller_lut.bin`, `output/lut/controller_lut_ddp_small.npz`, `.gitignore` (add `diablo_server/backend/dist/`, `build-ci/`, `build-clang-ci/`); orchestrator: drop `Doxyfile:88-89` excludes (optional) | none | low | C0 | `git ls-files` for those paths is empty; `test_integration.sh` (it runs `npx tsx` from `backend/` with `NODE_PATH`) and `test_session.sh` green; `npm test` green. **Do NOT touch** `scripts/calibration/calibrations/{cubic_calibration.json,abort_thresholds.txt}` or `calibration/` (§1 trap) |
+| **WP1** | Remove tracked generated/vendored junk | `node_modules/**` (root), `.cache/**`, `build-ci/**`, `build-clang-ci/**`, `star_server/backend/dist/**`, `output/lut/controller_lut.bin`, `output/lut/controller_lut_ddp_small.npz`, `.gitignore` (add `star_server/backend/dist/`, `build-ci/`, `build-clang-ci/`); orchestrator: drop `Doxyfile:88-89` excludes (optional) | none | low | C0 | `git ls-files` for those paths is empty; `test_integration.sh` (it runs `npx tsx` from `backend/` with `NODE_PATH`) and `test_session.sh` green; `npm test` green. **Do NOT touch** `scripts/calibration/calibrations/{cubic_calibration.json,abort_thresholds.txt}` or `calibration/` (§1 trap) |
 | **WP2** | Delete dead C++/build-orphaned sources that no target compiles | `archive/legacy/cpp/**`, `archive/legacy/pre-daqv2-tools/**`, `archive/legacy/utl/{dbConfig,Elodin,TCPSocket,LinearAlgebra,LinearAlgebra_impl}.hpp`, `archive/legacy/utl/README.md`, `archive/README.md`, the 12 unused `transport/include/comms/*Message.hpp` + `Timer.hpp`, `transport/include/comms/math/**`, `transport/include/comms/messages/{Messages.hpp,flight/**,filtered/**}`, `transport/test/**`, `lib/include/nav/**`, `lib/include/calibration/IMUCalibration.hpp`, `lib/src/calibration/IMUCalibration.cpp`, `lib/test/test_imu_calibration.cpp`, `lib/include/Config.h`, `backend/register-vtables-helper.cpp`, `backend/test_massive_sub.js`, `flash/flash.sh`, `flash/dependencies.txt` (drop dead targets) | none (none of these are compiled; `db.hpp` stays) | low | WP1 | build output identical file list in `build/bin`; full gate green; grep for each deleted basename returns only docs owned by WP12 |
-| **WP3** | C++ library hygiene: drop the dead `PressureStateMachine`, move the live `db.hpp` out of `archive/`, split `Parser.cpp` printer and `DatabaseConfig.cpp` by family, one `send_msg<T>` | `lib/src/control/PressureStateMachine.cpp`, `lib/include/control/PressureStateMachine.hpp`, `transport/include/comms/messages/control/ControlMessages.hpp`, `archive/legacy/utl/db.hpp` → `diablo_server/lib/third_party/elodin/db.hpp`, `lib/CMakeLists.txt`, `services/CMakeLists.txt` (`COMMON_INCLUDES`), `lib/src/script/Parser.cpp` (+ new `Printer.cpp`), `lib/src/elodin/DatabaseConfig.cpp` (+ new per-family TUs), new `lib/include/elodin/SendMsg.hpp`; orchestrator: `format.sh` TARGETS + CI ccache key/greps `archive/legacy/utl` → new path | **Elodin VTable/postcard encoding** (`db.hpp` bytes must be identical — move, don't edit), Elodin table registration | medium | WP2 | `db.hpp` diff is a pure rename (`git diff -M100%`); characterization Elodin/registration goldens unchanged; `state_script_check` canonical-print golden unchanged; `archive/` contains no compiled header |
+| **WP3** | C++ library hygiene: drop the dead `PressureStateMachine`, move the live `db.hpp` out of `archive/`, split `Parser.cpp` printer and `DatabaseConfig.cpp` by family, one `send_msg<T>` | `lib/src/control/PressureStateMachine.cpp`, `lib/include/control/PressureStateMachine.hpp`, `transport/include/comms/messages/control/ControlMessages.hpp`, `archive/legacy/utl/db.hpp` → `star_server/lib/third_party/elodin/db.hpp`, `lib/CMakeLists.txt`, `services/CMakeLists.txt` (`COMMON_INCLUDES`), `lib/src/script/Parser.cpp` (+ new `Printer.cpp`), `lib/src/elodin/DatabaseConfig.cpp` (+ new per-family TUs), new `lib/include/elodin/SendMsg.hpp`; orchestrator: `format.sh` TARGETS + CI ccache key/greps `archive/legacy/utl` → new path | **Elodin VTable/postcard encoding** (`db.hpp` bytes must be identical — move, don't edit), Elodin table registration | medium | WP2 | `db.hpp` diff is a pure rename (`git diff -M100%`); characterization Elodin/registration goldens unchanged; `state_script_check` canonical-print golden unchanged; `archive/` contains no compiled header |
 | **WP4** | Remove dead launchers and broken/superseded test scripts; wire the real orphan test | `deploy/startup/{start_tmux_dev_legacy,start_web_gui,start_calibration_stack,stop_calibration_stack,start_fake_data_stack,start_tmux_data_to_db_only,startup}.sh`, `deploy/startup/stop_tmux.sh` (drop `server-legacy`/relay pkill lines), `sim/{setup,teardown}_sim_network.sh`, `test/{test_fsw_elodin,test_pt_db,test_elodin_groundstation,test_system,debug_packet_reception,diagnose_network,test_network_connectivity,test_packet_reception,test_udp_reception,verify_packet_reception}.sh`, `test/{capture_raw_packets,send_sensor_config_manual,test_calibration_system,test_human_input_system,test_robustness_system,test_udp_receive}.py`, `test/{test_duplicate_subscription,ws_rate_probe}.ts`, `test/test_integration.sh` (remove only the `--legacy`/`server-legacy.ts` branch, `:21,42,824-837`), `test/test_stacklight.sh` (keep; register as a ctest via WP8's CMake slot or document), `archive/legacy/python-services/data_logger_service.py`; orchestrator: delete the no-op CI "Run integration tests" step | TCP/UDP ports only via tests (no runtime change) | low-medium (integration script is the oracle — only the dead branch moves) | WP1 | `test_integration.sh` default path byte-identical except the removed branch; gate green; no remaining reference to deleted files outside WP12's docs. PARK: `test/test_udp_simple.py`, `scripts/test_udp.py` (operator fix scripts reference them), `deploy/setup/{fix_board_ip,fix_engine_sim,pull_all}.sh`, `open_firewall_web_gui.ps1`, Python `heartbeat_service.py`/`config_broadcast_service.py` fallbacks |
 | **WP5** | Backend dead TS + small dedupes | `backend/src/{calibration-sidecar,ota-flash,server-types}.ts` (delete), `backend/src/operators.test.ts` → `__tests__/`, `backend/src/calibration.ts` (drop unused exports after checking tests), `backend/src/legacy/**` → `backend/src/state-csv/**` (rename, drop unused exports), `backend/src/sensor-config.ts` (+ one `boardSlot()` helper), `backend/src/elodin-vtable-registry.ts` (use helper), new `backend/src/service-line-client.ts`, the `sendTo*Service` block of `server.ts:1409-1467` (moved out), `services/ota/ota_service_main.cpp:13` comment | TCP :9998/:9999 client (preserve `OK`/`OK:<ms>` vs exact `OK` predicates and 2 s timeout), Elodin subscription IDs | low-medium | WP1 | `npm test` green; `ws_data_flow_test` green; vtable subscription test unchanged; no behaviour change in replies. `elodin-relay.ts` + `npm run relay` PARK until WP11 confirms no tool uses ws :9090 |
 | **WP6** | Split `server.ts` into modules | `backend/src/server.ts` (remaining), new `backend/src/server/{board-status,notifications,actuator-mismatch,commands,elodin-link,ws-clients,gui-stream-config,history}.ts` | WS message shapes (`shared/types.ts` — read-only), TCP :9998/:9999, Elodin subscriptions, startup order | medium-high (shared module state) | WP5 | server.ts < 400 lines, entrypoint unchanged (`src/server.ts`); WS/HTTP characterization goldens and `ws_data_flow_test` unchanged; `npm test` green |
@@ -340,7 +340,7 @@ vs `baseline_warnings.txt`, `ctest`, backend `npm test`, `gate.sh` green, and no
 | **WP11** | `tools/` orphans and broken paths | `tools/gui/**`, `tools/calibration/{smart_calibration_gui,calibration_sequence,calibration_performance_monitor,accelerometer_calibration,gyroscope_calibration,magnetometer_calibration}.py`, `tools/controller_lut/*.sh` + usage comments (fix `scripts.` → `tools.`), `tools/debug/**` usage comments; PARK: rest of `tools/calibration/**`, `tools/postprocessing/**` (webviewer is production) | none at runtime (`controller_policy_fsw.bin` format untouched) | low (but operator-facing: confirm with team before deleting GUIs) | WP4 | every remaining tools script's documented command resolves; deleted modules have no importer (`grep -rn import`); decision on Python calibration sidecar recorded in LEDGER |
 | **WP12** | Docs: delete/fix stale, collapse duplicates | `README.md`, `docs/**` (except `docs/remaster/**`), `config/README.md`, `flash/README.md`, `.github/README.md`, `tools/**/*.md`, `deploy/README.md` (absorb JETSON) | none | low | WP2, WP4, WP5, WP11 (docs describe their result) | every path/flag/binary in docs resolves (scripted check); `DAQv2-Comms` → `lib/daq-protocol`; delete `CALIBRATION_STACK_ARCHITECTURE.tex`, `CONTROLLER_STACK_AND_DB_WRITES.md`, `SENSOR_ASSIGNMENT_SYSTEM.md`, `web-gui/NETWORK_ACCESS.md`, `JETSON_DEPLOYMENT.md` (folded) |
 
-**Superseded rows (LEDGER D39, D43).** For WP6, WP7, WP8, WP9 and WP10 the file lists, shared surfaces and done-criteria in this table are superseded by `DESIGN-WP<n>.md` (reviewed, then deepened; WP3 and WP5 get their own notes). In particular: WP7's handlers go in `src/api/`, not `src/routes/`; `buildSensorConfig` moves into WP5's `sensor-config.ts`; WP8 adds functions, not the `UdpSender`/`LineCommandServer`/`SubscriberLoop` classes; WP9's new TUs go in `services/calibration/`, not `lib/`, and its `main < 400` criterion is waived (~430); WP10 owns `diablo_server/CMakeLists.txt` and may edit `test/characterization/config/CMakeLists.txt` (D18 extension); every split lands as two gated queue items (move-only, then cleanup).
+**Superseded rows (LEDGER D39, D43).** For WP6, WP7, WP8, WP9 and WP10 the file lists, shared surfaces and done-criteria in this table are superseded by `DESIGN-WP<n>.md` (reviewed, then deepened; WP3 and WP5 get their own notes). In particular: WP7's handlers go in `src/api/`, not `src/routes/`; `buildSensorConfig` moves into WP5's `sensor-config.ts`; WP8 adds functions, not the `UdpSender`/`LineCommandServer`/`SubscriberLoop` classes; WP9's new TUs go in `services/calibration/`, not `lib/`, and its `main < 400` criterion is waived (~430); WP10 owns `star_server/CMakeLists.txt` and may edit `test/characterization/config/CMakeLists.txt` (D18 extension); every split lands as two gated queue items (move-only, then cleanup).
 
 DAG: `C0 → WP1 → {WP2, WP4, WP5}`; `WP2 → WP3 → WP8 → WP9 → WP10`; `WP5 → {WP6, WP7}`; `WP4 → WP11`; `{WP2, WP4, WP5, WP11} → WP12`. WP6/WP7 run in parallel with the C++ chain.
 
@@ -348,7 +348,7 @@ DAG: `C0 → WP1 → {WP2, WP4, WP5}`; `WP2 → WP3 → WP8 → WP9 → WP10`; `
 
 - `scripts/calibration/calibrations/{cubic_calibration.json,abort_thresholds.txt}` — tracked but gitignored live stores; untracking deletes them on every other checkout at the next pull (the stand included).
 - `calibration/*.json` (13) — the backend's live PT-coefficient fallback (`calibration.ts:348-352`); `tools/calibration/calibrations/*` — third store.
-- `diablo_server/backend/src/elodin-relay.ts` + `package.json` `relay` script — no live consumer found, but tools may connect to ws :9090.
+- `star_server/backend/src/elodin-relay.ts` + `package.json` `relay` script — no live consumer found, but tools may connect to ws :9090.
 - `archive/legacy/python-services/{heartbeat,config_broadcast}_service.py` (+ `config_packet_builder.py` if imported by them) — fallbacks in two systemd units, `start_tmux_dev.sh` (`:371` runs the Python heartbeat unconditionally in the non-tmux branch) and `test_integration.sh:801-803`.
 - B4: replacing hand-rolled PWM/config/abort encoders with `daq::create_*` — version byte may change on the wire.
 - `transport` `TCPSocket` class; `deploy/setup/*` one-offs; `test/test_udp_simple.py`, `scripts/test_udp.py`; dead `!IS_THIN` branches in `ws_data_flow_test.ts`.

@@ -114,9 +114,9 @@ if [ "$ELODIN_VER" != "$ELODIN_PIN" ]; then
   echo "          Point ELODIN_DB at a $ELODIN_PIN binary (release elodin-db-<arch>.tar.gz)." >&2
   exit 2
 fi
-BACKEND="$ROOT/diablo_server/backend"
+BACKEND="$ROOT/star_server/backend"
 TSX="$BACKEND/node_modules/.bin/tsx"
-[ -x "$TSX" ] || { echo "pipeline: $TSX missing — npm ci in diablo_server/backend" >&2; exit 2; }
+[ -x "$TSX" ] || { echo "pipeline: $TSX missing — npm ci in star_server/backend" >&2; exit 2; }
 PY="$(command -v python3)"
 
 # Private port range. 5008 is the one port daq_bridge hard-codes (FSWConfigManager); the stack
@@ -249,10 +249,10 @@ fi
 # change to it is what runs. (The backend's legacy PT store, <srv>/calibration/*.json, was deleted
 # with calibration.ts, C3-2, so pt and nocal now start the backend identically.)
 SRV="$FX/srv"
-mkdir -p "$SRV/diablo_server/backend" "$SRV/scripts/calibration"
-cp -R "$BACKEND/src" "$BACKEND/package.json" "$SRV/diablo_server/backend/"
-ln -s "$BACKEND/node_modules" "$SRV/diablo_server/backend/node_modules"
-cp -R "$ROOT/diablo_server/shared" "$SRV/diablo_server/shared"
+mkdir -p "$SRV/star_server/backend" "$SRV/scripts/calibration"
+cp -R "$BACKEND/src" "$BACKEND/package.json" "$SRV/star_server/backend/"
+ln -s "$BACKEND/node_modules" "$SRV/star_server/backend/node_modules"
+cp -R "$ROOT/star_server/shared" "$SRV/star_server/shared"
 ln -s "$FX/scripts/calibration/calibrations" "$SRV/scripts/calibration/calibrations"
 ln -s "$BUILD" "$SRV/build"
 CFG="$FX/config/config.toml"
@@ -291,7 +291,7 @@ start_backend() {  # the one backend command every session and startlog run (env
     DAQ_OPERATORS_FILE="$FX/operators.txt" STAR_DHCP_HOSTS="$FX/no-dhcp-hosts" \
     VIDEO_GATEWAY_HOST=127.0.0.1 VIDEO_GATEWAY_API_PORT=$P_VID_API \
     VIDEO_GATEWAY_WEBRTC_PORT=$P_VID_RTC VIDEO_AGENT_PORT=$P_VID_AGENT \
-    "$TSX" "$SRV/diablo_server/backend/src/server.ts") > "$FX/logs/backend.log" 2>&1 &
+    "$TSX" "$SRV/star_server/backend/src/server.ts") > "$FX/logs/backend.log" 2>&1 &
   PIDS+=($!)
 }
 
@@ -402,7 +402,7 @@ fi
 
 # The backend runs from char/backend: its state-CSV loaders (state-csv/state-actuators.ts,
 # state-csv/state-transitions.ts) look in <cwd>/../../config, as production's cwd
-# (diablo_server/backend) sees daq-server/config.
+# (star_server/backend) sees daq-server/config.
 start_backend; wait_port $P_WS backend 30
 
 # The simulator sends each board's SELF_TEST once, at start. The backend subscribes to the

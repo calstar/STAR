@@ -35,10 +35,10 @@ unless they start with `elodin/` (= github.com/elodin-sys/elodin at tag `v0.16.1
    to. Under the blanket `Msg` impl (`elodin/libs/impeller2/src/types.rs:588-590`) its msg id is
    the FNV-16 of `"VTableMsg"`; the backend's own `computeMsgId` gives `[0x47, 0xB7]` (computed,
    not yet captured on the wire). `ElodinClient` drops it: it is `ty=MSG` and 0x47 is not in
-   `isLikelyDataPacket` (`diablo_server/backend/src/elodin-client.ts:187-203,283-289`).
+   `isLikelyDataPacket` (`star_server/backend/src/elodin-client.ts:187-203,283-289`).
 
 **D-SUB, stated with those facts.** With board 60 in slot 10, `(10-1)*0x20+0x10+1` wraps to
-`0x31` in a `uint8_t` (`diablo_server/lib/src/elodin/DatabaseConfig.cpp:371`; raw at `:272`),
+`0x31` in a `uint8_t` (`star_server/lib/src/elodin/DatabaseConfig.cpp:371`; raw at `:272`),
 so `PT10_Cal.CH1` and `PT2_Cal.CH1` are both registered at `[0x20,0x31]`; `Config.cpp:49-53`
 only logs. The registrar writes PT10 then PT2 (last-wins). A backend subscribe landing between
 the two binds to PT10's components. daq_bridge/calibration publish rows by packet id, the DB

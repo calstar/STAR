@@ -1,5 +1,5 @@
 // DESIGN STUB (DESIGN-WP9 §2-§3, move-only step 5) — not compiled. Becomes
-// diablo_server/services/calibration/RawStream.{hpp,cpp}. Bodies: 1827-1910 (T7) and 1913-2127
+// star_server/services/calibration/RawStream.{hpp,cpp}. Bodies: 1827-1910 (T7) and 1913-2127
 // (ESP32 filter, decode, per-type publish, then the 10000-count log and the 5-minute robust
 // auto-save, which therefore still run only after an ESP32 packet). Outer-loop `continue`s inside
 // them become `return` (1829, 1838, 1841, 1845, 1910, 1915, 1922, 1924, 1930, 1939).

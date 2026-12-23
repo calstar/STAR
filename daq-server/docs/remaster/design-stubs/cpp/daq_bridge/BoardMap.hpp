@@ -1,5 +1,5 @@
 // DESIGN STUB (DESIGN-WP10 §4.3, commit 1) — not compiled. Becomes
-// diablo_server/daq_bridge/BoardMap.{hpp,cpp}, linked into daq_bridge and char_cfg_daq_bridge only.
+// star_server/daq_bridge/BoardMap.{hpp,cpp}, linked into daq_bridge and char_cfg_daq_bridge only.
 // Bodies: daq_bridge_main.cpp 139-305, `static` removed (external linkage, STYLE-S27 lists it),
 // default arguments moved to this declaration. Lands in ONE commit with the harness re-pointing
 // (char_config_services.cpp includes this header instead of the main; D18 extension, §7.3).

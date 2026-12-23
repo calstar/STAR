@@ -1,6 +1,6 @@
 #!/bin/bash
 # WP3's include guard (LEDGER D71, D83, D96): the vendored Elodin header under
-# diablo_server/lib/third_party/elodin is SYSTEM on fsw_daq_lib, so its gcc-12/clang-18 warnings
+# star_server/lib/third_party/elodin is SYSTEM on fsw_daq_lib, so its gcc-12/clang-18 warnings
 # stay out of the build, and PRIVATE to it, so daq_bridge_main.cpp.o compiles without it. Ninja
 # writes `-isystem <path>` with a space; the space-less form matches nothing. Skips while the
 # directory is not in the tree (WP3 not merged), fails if ninja cannot resolve either target.
@@ -9,12 +9,12 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 BUILD="${1:?usage: include_guard.sh <build-dir>}"
-if [ ! -d "$ROOT/diablo_server/lib/third_party/elodin" ]; then
-  echo "include guard: diablo_server/lib/third_party/elodin is not in this tree (pre-WP3); skipped"
+if [ ! -d "$ROOT/star_server/lib/third_party/elodin" ]; then
+  echo "include guard: star_server/lib/third_party/elodin is not in this tree (pre-WP3); skipped"
   exit 0
 fi
 pat='isystem *[^ ]*third_party/elodin'
-BRIDGE_OBJ=diablo_server/daq_bridge/CMakeFiles/daq_bridge.dir/daq_bridge_main.cpp.o
+BRIDGE_OBJ=star_server/daq_bridge/CMakeFiles/daq_bridge.dir/daq_bridge_main.cpp.o
 lib_cmds="$(ninja -C "$BUILD" -t commands fsw_daq_lib 2>&1)" ||
   { echo "include guard: ninja cannot resolve fsw_daq_lib in $BUILD: $lib_cmds"; exit 1; }
 bridge_cmds="$(ninja -C "$BUILD" -t commands -s "$BRIDGE_OBJ" 2>&1)" ||

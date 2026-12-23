@@ -10,7 +10,7 @@ directory. The relevant workflow is
 Runs on push / PR / manual dispatch. Jobs include:
 
 1. **Web GUI** — `npm run test` (Vitest) and `npm run test:build` (Next.js
-   build) in `daq-server/diablo_server/frontend`.
+   build) in `daq-server/star_server/frontend`.
 2. **Build** — GCC 12 and Clang 18, **Release** only; Clang is pinned to GCC
    12's libstdc++ (`--gcc-install-dir`) to avoid libstdc++ 14 + C++20
    `<format>`/`<chrono>` breakage.

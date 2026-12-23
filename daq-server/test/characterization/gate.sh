@@ -93,7 +93,7 @@ ctest_all() {
 # Backend tests that fail on main on this machine are listed in baseline_vitest_failures.txt
 # ("file > describe > test", as vitest prints them); any other failure fails the gate.
 backend_vitest() {
-  (cd "$ROOT/diablo_server/backend" && npx vitest run --exclude 'dist/**' --reporter=json --outputFile="$LOG/backend-vitest.json") ||
+  (cd "$ROOT/star_server/backend" && npx vitest run --exclude 'dist/**' --reporter=json --outputFile="$LOG/backend-vitest.json") ||
     true
   node -e '
     const r = require(process.argv[1]); const fs = require("fs");
@@ -106,21 +106,21 @@ backend_vitest() {
     if (!r.testResults.length) { console.log("no test results"); process.exit(1); }
     if (fresh.length) { console.log("NEW VITEST FAILURES:\n" + fresh.join("\n")); process.exit(1); }
     if (failed.length) console.log("(only baseline-known failures)");
-  ' "$LOG/backend-vitest.json" "$CHAR/baseline_vitest_failures.txt" "$ROOT/diablo_server/backend"
+  ' "$LOG/backend-vitest.json" "$CHAR/baseline_vitest_failures.txt" "$ROOT/star_server/backend"
 }
-frontend_vitest() { (cd "$ROOT/diablo_server/frontend" && npm test); }
-frontend_lint() { (cd "$ROOT/diablo_server/frontend" && npm run lint); }
-frontend_build() { (cd "$ROOT/diablo_server/frontend" && npm run test:build); }
+frontend_vitest() { (cd "$ROOT/star_server/frontend" && npm test); }
+frontend_lint() { (cd "$ROOT/star_server/frontend" && npm run lint); }
+frontend_build() { (cd "$ROOT/star_server/frontend" && npm run test:build); }
 # tsx and vitest strip types without checking them, so a missed setter for a module's state (WP6) or
 # any type error would otherwise fail only at runtime (LEDGER D40). The backend type-checks clean.
-backend_tsc() { (cd "$ROOT/diablo_server/backend" && npx tsc --noEmit -p .); }
+backend_tsc() { (cd "$ROOT/star_server/backend" && npx tsc --noEmit -p .); }
 shared_types() {
-  (cd "$ROOT/diablo_server/frontend" && npm run build:shared) &&
-    git -C "$ROOT" diff --exit-code -- diablo_server/shared/
+  (cd "$ROOT/star_server/frontend" && npm run build:shared) &&
+    git -C "$ROOT" diff --exit-code -- star_server/shared/
 }
 # The 9 tests vitest skips by default (CI's separate video-gateway job). Needs
 # `scripts/video-gateway.sh --fetch` and `npx playwright-core install chromium` once.
-video_gateway() { (cd "$ROOT/diablo_server/backend" && bash "$CHAR/with_stack_lock.sh" npm run test:video-gateway); }
+video_gateway() { (cd "$ROOT/star_server/backend" && bash "$CHAR/with_stack_lock.sh" npm run test:video-gateway); }
 # Timing-sensitive steps (characterization, integration) wait until the 1-minute load average is
 # below the core count: at 2-3x oversubscription the lifecycle and pipeline goldens see real timing
 # drift that the stand never does (2026-11-16: load 33 on 14 cores). Gives up after 5 min.
@@ -161,7 +161,7 @@ format_check() {
   [ -n "$cf" ] || [ ! -d "$pinned" ] || cf="$pinned"
   export PATH="${cf:+$cf:}$PATH"
   clang-format --version | grep -q 'version 19\.' || { echo "need clang-format 19 (CLANG_FORMAT_19_DIR)"; return 1; }
-  (cd "$REPO" && git ls-files 'daq-server/diablo_server' 'daq-server/test' |
+  (cd "$REPO" && git ls-files 'daq-server/star_server' 'daq-server/test' |
     grep -E '\.(c|cc|cpp|h|hpp)$' | grep -v -E '/(nlohmann|toml\+\+)/' |
     xargs clang-format --dry-run --Werror) || return 1
   local newpy
@@ -180,7 +180,7 @@ tree_unchanged() {
 }
 
 step build build_clean
-# WP3's include guard (skips until diablo_server/lib/third_party/elodin exists; LEDGER D96).
+# WP3's include guard (skips until star_server/lib/third_party/elodin exists; LEDGER D96).
 step include-guard bash "$CHAR/include_guard.sh" "$ROOT/build-gate"
 step ctest ctest_all
 step backend-vitest backend_vitest

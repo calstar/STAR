@@ -1,5 +1,5 @@
 // DESIGN STUB (DESIGN-WP9 §2-§3, move-only step 3) — not compiled. Becomes
-// diablo_server/services/calibration/CalibrationActions.{hpp,cpp}. Bodies, in today's textual
+// star_server/services/calibration/CalibrationActions.{hpp,cpp}. Bodies, in today's textual
 // order: calibration_main.cpp 532-594 (file-static kMinAbortCalPoints, invert_abort_psi_to_adc),
 // 727-732, 994-1259 (the 994-998 banner comment leads sample_robust_curve, STYLE-S38; 1032-1108
 // write_abort_thresholds file-static) and 1294-1391; each lambda becomes a function of the same

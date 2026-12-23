@@ -104,8 +104,8 @@ by asking first.
 
 ```bash
 cd build && ctest --output-on-failure --parallel $(nproc)   # C++
-cd diablo_server/frontend && npm test && npm run lint       # TS (frontend)
-cd diablo_server/backend  && npm test                       # TS (backend, vitest)
+cd star_server/frontend && npm test && npm run lint       # TS (frontend)
+cd star_server/backend  && npm test                       # TS (backend, vitest)
 ```
 
 **`test/test_integration.sh` and `test/e2e_guitest_playwright.sh` launch the full stack and touch
