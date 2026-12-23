@@ -37,6 +37,11 @@ name: feed-twin CI
       - '.github/workflows/feed-twin-ci.yml'
   workflow_dispatch:
 
+# A newer push to the same PR cancels the older run; runs on main always finish.
+concurrency:
+  group: feed-twin-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # The physics core, on its own. Deliberately a separate job from the backend:
   # the whole premise of ADR-0001 is that this package stands up with no web
