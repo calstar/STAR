@@ -101,7 +101,7 @@ def test_cp_and_cna_agree_with_openrocket(client, name):
     assert s["cna"] == pytest.approx(ork["cp"]["cna"], rel=0.005)
 
 
-def test_the_reference_rocket_fixture_has_its_three_fins(tmp_path, monkeypatch, empty_version_assembly):
+def test_the_reference_rocket_fixture_has_its_three_fins(tmp_path, monkeypatch):
     """The checked-in BART rocket: its tubes are 30-facet scraps (make_fixtures.py), its
     three fins are whole. They must be found -- they were not, before the skin stopped
     taking fin faces."""
@@ -109,19 +109,7 @@ def test_the_reference_rocket_fixture_has_its_three_fins(tmp_path, monkeypatch, 
     from conftest import FakeClient as FC
     from test_fin_consistency import WORKSPACE_URL
 
-    def make_client(*a, **k):
-        c = FC()
-        orig = c.get_json
-
-        def gj(path, params=None):
-            if path.startswith("/assemblies/") and "/v/" in path:
-                return empty_version_assembly
-            return orig(path, params)
-
-        c.get_json = gj  # type: ignore[method-assign]
-        return c
-
-    monkeypatch.setattr(build_mod, "OnshapeClient", make_client)
+    monkeypatch.setattr(build_mod, "OnshapeClient", lambda *a, **k: FC())
     build_mod.build(WORKSPACE_URL, output_dir=tmp_path / "bart")
     monkeypatch.setattr(main, "CACHE_ROOT", tmp_path)
     c = TestClient(main.app)

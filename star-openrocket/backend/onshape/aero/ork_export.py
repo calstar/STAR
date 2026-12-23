@@ -68,6 +68,7 @@ import numpy as np
 from physics.atmosphere import Atmosphere
 from physics.site import FAR_ELEV_M, FAR_LAT, FAR_LON
 
+from ..geometry_store import face_extents
 from .barrowman_fins import DIVISIONS, fin_set_aero
 from .fins import FinSection
 from .stability import AeroCore, CPContribution, MotorAxial, merge_cp
@@ -191,10 +192,10 @@ def part_masses(store, axis, x_nose: float, manifest_parts: list[dict],
     """
     overrides = overrides or {}
     extent: dict[str, tuple[float, float, float]] = {}
-    for fg in store.iter_faces():
-        s, rho = axis.axial_radial(fg.triangles.reshape(-1, 3))
+    faces = [fg for fg in store.iter_faces() if len(fg.triangles)]
+    for fg, s_lo, s_hi, r_hi in zip(faces, *face_extents(faces, axis)):
         lo, hi, r = extent.get(fg.occurrence_key, (np.inf, -np.inf, 0.0))
-        extent[fg.occurrence_key] = (min(lo, float(s.min())), max(hi, float(s.max())), max(r, float(rho.max())))
+        extent[fg.occurrence_key] = (min(lo, float(s_lo)), max(hi, float(s_hi)), max(r, float(r_hi)))
 
     d = axis.direction
     u = np.cross(d, [1.0, 0.0, 0.0] if abs(d[0]) < 0.9 else [0.0, 1.0, 0.0])
@@ -271,6 +272,11 @@ def airframe_segments(
     xs, rs = x[idx], r[idx].copy()
 
     # Snap runs of near-equal radius (length-weighted mean, so the run's volume holds).
+    # The run holding the body's largest radius takes that radius instead: it is the
+    # reference diameter for OpenRocket and the app alike ("maximum"), and a mean
+    # pulled down by a run's first point -- the last of a tangent ogive, within ``tol``
+    # of the tube -- would hand OpenRocket a smaller one.
+    r_max = float(r.max())
     i = 0
     while i < len(rs) - 1:
         j = i
@@ -279,7 +285,10 @@ def airframe_segments(
         if j > i:
             w = np.diff(xs[i : j + 1])
             mid = 0.5 * (rs[i:j] + rs[i + 1 : j + 1])
-            rs[i : j + 1] = float(np.average(mid, weights=w)) if w.sum() > 0 else rs[i]
+            if rs[i : j + 1].max() >= r_max - tol:
+                rs[i : j + 1] = r_max
+            else:
+                rs[i : j + 1] = float(np.average(mid, weights=w)) if w.sum() > 0 else rs[i]
         i = j + 1 if j > i else i + 1
 
     return [
@@ -385,7 +394,7 @@ def _segment_xml(seg: Segment, n: int, children: str, indent: str) -> str:
 FIN_POINT_TOLERANCE = 1e-6
 
 
-def fin_points(core: AeroCore) -> list[tuple[float, float]]:
+def fin_points(core: AeroCore, root_end: float | None = None) -> list[tuple[float, float]]:
     """The freeform outline: root LE at (0, 0), x aft, y outward from the body surface.
 
     Leading edge root->tip, then trailing edge tip->root, through the 48 spanwise
@@ -395,6 +404,11 @@ def fin_points(core: AeroCore) -> list[tuple[float, float]]:
     overlaps between collinear edges as a crossing, and OpenRocket then silently
     swaps the whole outline for its default fin. Dropping them changes no chord,
     because OpenRocket interpolates linearly between the points that remain.
+
+    ``root_end`` is the parent's aft end in the same frame. A root trailing edge past
+    it by no more than the outline tolerance -- the root extrapolation's rounding, on
+    fins flush with the base -- is put on it: OpenRocket snaps it there itself, so
+    predicting from the unsnapped point misses its CNa and fin area.
     """
     pf = core.fin_pf
     y = np.linspace(0.0, pf.span, DIVISIONS)
@@ -411,6 +425,8 @@ def fin_points(core: AeroCore) -> list[tuple[float, float]]:
             out.append(p)
     out[0] = (0.0, 0.0)
     out[-1] = (out[-1][0], 0.0)
+    if root_end is not None and 0.0 < out[-1][0] - root_end <= FIN_POINT_TOLERANCE:
+        out[-1] = (root_end, 0.0)
     return out
 
 
@@ -429,13 +445,13 @@ def _strips(points: list[tuple[float, float]], span: float) -> tuple[np.ndarray,
 
 
 def _finset_xml(
-    core: AeroCore, offset: float, section: FinSection | None, indent: str
+    core: AeroCore, offset: float, root_end: float, section: FinSection | None, indent: str
 ) -> str:
     pf = core.fin_pf
     i2 = indent + "  "
     thickness = section.thickness if section else 0.003
     shape = section.shape if section else "square"
-    pts = "".join(f'{i2}  <point x="{_fmt(x)}" y="{_fmt(y)}"/>\n' for x, y in fin_points(core))
+    pts = "".join(f'{i2}  <point x="{_fmt(x)}" y="{_fmt(y)}"/>\n' for x, y in fin_points(core, root_end))
     return (
         f"{indent}<freeformfinset>\n"
         f"{i2}<name>Fins</name>\n"
@@ -565,7 +581,8 @@ def plan_export(
                 "the app roots them at; OpenRocket will use the local radius, so its fin "
                 "CP and CNa will differ."
             )
-        lead, trail = _strips(fin_points(core), pf.span)
+        root_end = segments[fin_parent].x1 - root_le
+        lead, trail = _strips(fin_points(core, root_end), pf.span)
         lead, trail = lead + root_le, trail + root_le
         fins = fin_set_aero(lead, trail, pf.span, fin_body_radius, pf.n_fins, r_ref, mach)
         contributions.append(CPContribution(cna=fins.cna, cp_axial=fins.cp))
@@ -832,7 +849,7 @@ def write_ork(
     if plan.fin_parent is not None:
         seg = plan.segments[plan.fin_parent]
         offset = float(core.fin_pf.chord_lead[0]) - x_nose - seg.x0
-        children[plan.fin_parent] = _finset_xml(core, offset, section, ind + "    ")
+        children[plan.fin_parent] = _finset_xml(core, offset, seg.length - offset, section, ind + "    ")
     if motor is not None:
         fore = motor.placed.fore_axial - x_nose
         k = _segment_at(plan.segments, motor.placed.aft_axial - x_nose - 1e-9)

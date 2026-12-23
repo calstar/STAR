@@ -36,23 +36,10 @@ WORKSPACE_URL = (
 
 
 @pytest.fixture
-def reference_rocket(tmp_path, monkeypatch, empty_version_assembly):
-    """The reference rocket built from fixtures (as test_build does), served by the app."""
-
-    def make_client(*args, **kwargs):
-        client = FakeClient()
-        original = client.get_json
-
-        def get_json(path, params=None):
-            if path.startswith("/assemblies/") and "/v/" in path:
-                client.requests.append((path, params or {}))
-                return empty_version_assembly
-            return original(path, params)
-
-        client.get_json = get_json  # type: ignore[method-assign]
-        return client
-
-    monkeypatch.setattr(build_mod, "OnshapeClient", make_client)
+def reference_rocket(tmp_path, monkeypatch):
+    """The reference rocket built from fixtures (as test_build does), served by the app.
+    A /w/ link builds the workspace as it is now, so no version is ever asked for."""
+    monkeypatch.setattr(build_mod, "OnshapeClient", lambda *a, **k: FakeClient())
     build_mod.build(WORKSPACE_URL, output_dir=tmp_path / "model")
     monkeypatch.setattr(main, "CACHE_ROOT", tmp_path)
     return TestClient(main.app), "model"
@@ -84,27 +71,27 @@ def test_fins_stability_and_export_agree_on_the_fins(reference_rocket):
     assert exported == (1 if guess["count"] else 0), (exported, counts)
 
 
-def test_degenerate_fins_are_rejected_and_say_why(reference_rocket):
-    """Force the old, re-fitted axis: the detector finds the slivers again, and the guard
-    must turn them away -- in /stability and in the .ork -- and say why.
+def test_degenerate_fins_are_rejected_and_say_why(reference_rocket, monkeypatch):
+    """The guard turns a planform that is no fin away -- in /stability and in the .ork
+    -- and says why.
 
-    With one axis per model (the fix above) this rocket no longer produces them at all,
-    so the axis that did is passed explicitly to exercise the guard end to end.
+    The re-fitted axis that once made this rocket's detector find slivers no longer
+    does: the planform is sliced from the mesh now, and that axis reads three whole
+    (if skewed) fins. So the threshold is raised past the real fins instead, which
+    sends them down the same rejection end to end.
     """
+    from backend.onshape.aero import fins as fins_mod
+
     client, mid = reference_rocket
-    from backend.onshape.aero.profile import build_profile
-
-    store = main._load_store(main._model_dir(mid))
     body = client.get(f"/api/models/{mid}/outer-surface").json()["faces"]
-    tris = np.concatenate([f.triangles for f in store.faces_for([(b["key"], b["faceId"]) for b in body])])
-    _, refit = build_profile(tris, axis=None)
-    axis = {"origin": refit.origin.tolist(), "direction": refit.direction.tolist()}
+    assert client.post(f"/api/models/{mid}/stability", json={"outerFaces": body}).json()["fins"]["count"] == 3
+    monkeypatch.setattr(fins_mod, "DEGENERATE_FIN_LENGTH", 1.0)
 
-    r = client.post(f"/api/models/{mid}/stability", json={"outerFaces": body, "axis": axis}).json()
+    r = client.post(f"/api/models/{mid}/stability", json={"outerFaces": body}).json()
     assert r["fins"]["count"] == 0 and r["fins"]["area"] == 0.0
     assert r["fins"]["note"] and "do not form one" in r["fins"]["note"], r["fins"]
 
-    xml = _ork_xml(client.post(f"/api/models/{mid}/export.ork", json={"outerFaces": body, "axis": axis}).content)
+    xml = _ork_xml(client.post(f"/api/models/{mid}/export.ork", json={"outerFaces": body}).content)
     assert not re.search(r"<(?:freeform|trapezoid)finset>", xml)
 
 
