@@ -8,6 +8,7 @@
 #include "board_spi.h"
 #include "board_time.h"
 #include "cmsis_os2.h"
+#include "daq_task.h"
 #include "emmc_stm32.h"
 #include "health_task.h"
 #include "main.h"
@@ -54,6 +55,7 @@ static backup_thin_t backup;
 
 static void to_emmc(void* ctx, uint8_t type, const void* data, uint8_t len) {
     (void)ctx;
+    daq_record(type, data, len);
     /* Non-blocking; false outside ARMED/LAUNCHED/RECOVERY or when every
      * chunk is full (the log counts and reports drops itself). */
     uint32_t t = osKernelGetTickCount();
