@@ -122,6 +122,23 @@ When the status layout changes, bump `STATUS_VERSION` in `include/status.h` *and
 `web/protocol.js`. The page refuses a version it doesn't know, and the test fails
 until both match.
 
+## iPhone app (`ios/`)
+
+A native SwiftUI app with the same card, confirmations, reconnect and firmware
+lookup as the web client, so an iPhone doesn't need Bluefy. It also remembers the
+switches you added and reconnects them when it opens, and keeps the screen on.
+
+```bash
+open ios/STARSwitch.xcodeproj               # pick your team under Signing & Capabilities, run on an iPhone
+cd ios/SwitchProtocol && swift test         # decoder vs the C StatusPacket and ble_link.cpp UUIDs (needs c++)
+cd ios && xcodegen                          # after adding/renaming a source file (project.yml is the source)
+```
+
+The simulator has no Bluetooth; it only shows the layout. `SwitchProtocol` holds
+the UUIDs and status decoder; it is the third copy of the contract (with
+`ble_link.cpp`/`status.h` and `web/protocol.js`), so a `STATUS_VERSION` bump means
+updating it too, and its tests fail until you do.
+
 ## Power
 
 Built as ESP-IDF 4.4 with Arduino as a component (`framework = arduino, espidf`),
