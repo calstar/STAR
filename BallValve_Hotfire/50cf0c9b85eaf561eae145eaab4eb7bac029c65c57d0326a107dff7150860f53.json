@@ -5,7 +5,8 @@
     "08dd159b1deecc72ae67d0d7e1d2329f1dbd6364",
     "658e8a12ee5ef23bc2800087767dea5054d58cfa",
     "8f3681086c78bf0dd99368a91abb01f385ff786a",
-    "b7c03767e8dcb9a2596999a5e6cf77d31614f35b"
+    "b7c03767e8dcb9a2596999a5e6cf77d31614f35b",
+    "c22e418b4d71c078dddda3af916255ba9990a620"
   ],
   "esptool": "tool-esptoolpy @ 2.41100.260830",
   "file_sha256": "6b8ef8fec576190ed0fa3ff964cf19cca3de0a302aebda88edd485103c85d544",
@@ -19,8 +20,8 @@
   "pio_env": "esp32s3",
   "platform": "espressif32 @ 7.1.3 (required: espressif32 @ 7.1.3)",
   "run_attempt": "1",
-  "run_id": "51236952351",
-  "run_url": "https://github.com/calstar/STAR/actions/runs/51236952351",
-  "subject": "Flight computer: W5500 UDP transport using DAQv2 packets (#177)",
+  "run_id": "51274760344",
+  "run_url": "https://github.com/calstar/STAR/actions/runs/51274760344",
+  "subject": "SD NAND: mount at power-up; recover from a read cut short (#275)",
   "toolchains": "toolchain-riscv32-esp @ 8.4.0+2021r2-patch5,toolchain-riscv32-esp @ 8.4.0+2021r2-patch5) toolchain-xtensa-esp32s3 @ 8.4.0+2021r2-patch5,toolchain-xtensa-esp32s3 @ 8.4.0+2021r2-patch5)"
 }
