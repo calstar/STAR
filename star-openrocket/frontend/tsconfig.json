@@ -26,6 +26,8 @@
          (and their node-only imports) out of this app's type-check. */
       "@openrocket-web": ["../../openrocket-web/frontend/src/index.ts"],
       "@openrocket-web/*": ["../../openrocket-web/frontend/src/*"],
+      /* The FAR imagery under the dispersion map (vite.config.ts says why). */
+      "@far-imagery/*": ["../physics/data/far_imagery/*"],
       /* The shared source is outside this project, so neither tsc nor Vite can
          resolve React by walking up from it. Both are pointed at our copy --
          which also guarantees one React instance rather than two. */

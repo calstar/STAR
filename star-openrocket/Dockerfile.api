@@ -23,8 +23,13 @@ ENV PIP_RETRIES=10 \
 # (Flight Dynamics tab, and design-mcp's openrocket_run_design) 501s without it.
 # CI leaves it out on purpose (heavy, and its tests skip when absent); the
 # server must not.
-COPY star-openrocket/requirements.txt star-openrocket/requirements-flight.txt ./
-RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements-flight.txt
+#
+# requirements-wind.txt (eccodes, cdsapi) is the dispersion's weather data: without
+# eccodes the HRRR historical winds and the GEFS forecast ensemble cannot be
+# decoded, and "auto" historical winds silently fall back to soundings or the
+# month's climatology. Like rocketpy, CI leaves it out; the server must not.
+COPY star-openrocket/requirements.txt star-openrocket/requirements-flight.txt star-openrocket/requirements-wind.txt ./
+RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements-flight.txt -r requirements-wind.txt
 
 # The shared design core: per-user storage, sharing, and version history. Copied
 # before the app so a change to the app alone reuses this layer.

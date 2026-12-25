@@ -16,6 +16,10 @@ export default defineConfig({
       // It brings its own icons and font through Vite imports, so nothing has to be
       // copied into public/; it uses no Tailwind classes, so no @source either.
       '@openrocket-web': fileURLToPath(new URL('../../openrocket-web/frontend/src', import.meta.url)),
+      // The FAR satellite imagery under the dispersion map. One copy, in the
+      // backend's physics/data (map.png draws on it too); frontend/Dockerfile
+      // copies that directory to the same relative place.
+      '@far-imagery': fileURLToPath(new URL('../physics/data/far_imagery', import.meta.url)),
       // The shared source sits outside this project, so Node resolution from it
       // walks up past any node_modules and cannot find React. Pin both to this
       // app's copies -- which also guarantees one React instance, not two.
@@ -32,6 +36,7 @@ export default defineConfig({
       allow: [
         searchForWorkspaceRoot(process.cwd()),
         fileURLToPath(new URL('../../openrocket-web/frontend/src', import.meta.url)),
+        fileURLToPath(new URL('../physics/data/far_imagery', import.meta.url)),
       ],
     },
     proxy: {

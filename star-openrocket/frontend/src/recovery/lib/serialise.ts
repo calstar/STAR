@@ -358,5 +358,6 @@ export function blankDevice(name: string): UiDevice {
     collapsed: false,
     // Cx and n start as the unmeasured bands; only flight data unlocks them.
     measured: false,
+    line_position_m: null,
   }
 }

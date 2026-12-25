@@ -769,3 +769,78 @@ export async function runEjection(
 export async function getPinCatalog(): Promise<ApiResponse<PinSpec[]>> {
   return request<PinSpec[]>('/ejection/pins')
 }
+
+// --- Monte Carlo dispersion (background jobs) --------------------------------
+
+/** GET /api/jobs/{id}: a background job's status, and its result once done. */
+export interface Job<T> {
+  id: string
+  kind: string
+  status: 'queued' | 'running' | 'done' | 'error'
+  phase: string
+  done: number
+  total: number
+  message: string
+  error: string | null
+  elapsed_s?: number
+  result?: T
+}
+
+/** POST /api/dispersion. Returns at once with a job id; poll `getJob`. No stub
+ *  fallback: a made-up landing area would send people to search the wrong field. */
+export async function startDispersion(spec: object): Promise<ApiResponse<{ jobId: string }>> {
+  return request<{ jobId: string }>('/dispersion', { method: 'POST', body: JSON.stringify(spec) })
+}
+
+/** POST /api/winds/historical. Resolves a launch time to wind profiles and an
+ *  error size (HRRR / ERA5 / IGRA / METAR / climatology). Also a job. */
+export async function startHistoricalWinds(body: {
+  launch_time_utc: string | null; top_agl: number; sources?: string[]
+}): Promise<ApiResponse<{ jobId: string }>> {
+  return request<{ jobId: string }>('/winds/historical', { method: 'POST', body: JSON.stringify(body) })
+}
+
+/** The GEFS ensemble for a launch within ~16 days (a job; one member per sample). */
+export async function startForecastWinds(body: {
+  launch_time_utc: string; top_agl: number
+}): Promise<ApiResponse<{ jobId: string }>> {
+  return request<{ jobId: string }>('/winds/forecast', { method: 'POST', body: JSON.stringify(body) })
+}
+
+/** The month's real past days (answered at once; one member per sample). */
+export async function getOutlookWinds<T>(body: { month: number; top_agl: number }): Promise<ApiResponse<T>> {
+  return request<T>('/winds/outlook', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export async function getJob<T>(id: string, points = 4000): Promise<ApiResponse<Job<T>>> {
+  return request<Job<T>>(`/jobs/${encodeURIComponent(id)}?points=${points}`)
+}
+
+/** Where a finished dispersion's files download from. */
+export function dispersionFileUrl(
+  id: string,
+  file: 'dispersion.kml' | 'landing_points.csv' | 'search_grid.csv' | 'report.md'
+    // The search areas, most likely spot and pad only: Google My Maps imports at
+    // most 2,000 features a layer, which dispersion.kml's samples exceed.
+    | 'google-my-maps.kml' | 'google-my-maps.kmz' | 'google-my-maps-areas.csv'
+    // The landings over the bundled FAR satellite imagery (matplotlib; 501 without).
+    | 'map.png',
+): string {
+  return `${API_BASE}/dispersion/${encodeURIComponent(id)}/${file}`
+}
+
+/** Poll a job until it finishes, reporting each status. Resolves with the last
+ *  status (done or error), or an ApiResponse error if the backend goes away. */
+export async function pollJob<T>(
+  id: string, onStatus: (j: Job<T>) => void, isCancelled: () => boolean = () => false,
+  periodMs = 1000,
+): Promise<ApiResponse<Job<T>>> {
+  for (;;) {
+    const res = await getJob<T>(id)
+    if (isCancelled()) return { error: 'cancelled' }
+    if (!res.data) return res
+    onStatus(res.data)
+    if (res.data.status === 'done' || res.data.status === 'error') return res
+    await new Promise((r) => setTimeout(r, periodMs))
+  }
+}

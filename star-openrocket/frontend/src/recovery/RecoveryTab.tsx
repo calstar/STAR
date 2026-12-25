@@ -13,9 +13,10 @@ import { CornersPanel } from './components/corners/CornersPanel'
 import { StudyPanel } from './components/study/StudyPanel'
 import { CrosscheckPanel } from './components/crosscheck/CrosscheckPanel'
 import { DriftPanel } from './components/drift/DriftPanel'
+import { DispersionPanel } from './components/dispersion/DispersionPanel'
 import { EjectionPanel } from './components/ejection/EjectionPanel'
 
-type Tab = 'recovery' | 'corners' | 'study' | 'drift' | 'ejection' | 'crosscheck'
+type Tab = 'recovery' | 'corners' | 'study' | 'drift' | 'dispersion' | 'ejection' | 'crosscheck'
 
 const TABS: { id: Tab; label: string; hint: string; accent: string }[] = [
   { id: 'recovery', label: 'Setup & Basic Run', hint: 'Descent, loads and off-nominal cases',
@@ -26,6 +27,9 @@ const TABS: { id: Tab; label: string; hint: string; accent: string }[] = [
     accent: 'border-amber-500 text-amber-400' },
   { id: 'drift', label: 'Drift', hint: 'Downwind drift and landing point under recovery',
     accent: 'border-sky-500 text-sky-400' },
+  { id: 'dispersion', label: 'Dispersion',
+    hint: 'Monte Carlo landing area, search grid and what drives the spread; find a lost rocket',
+    accent: 'border-teal-500 text-teal-400' },
   { id: 'ejection', label: 'Ejection & Pins',
     hint: 'Shear pins, black powder charges and avionics-bay vent holes',
     accent: 'border-emerald-500 text-emerald-400' },
@@ -100,6 +104,9 @@ export function RecoveryTab({ ui, onChange, design }: Props) {
           </div>
           <div className={tab === 'drift' ? '' : 'hidden'}>
             <DriftPanel ui={ui} onChange={onChange} />
+          </div>
+          <div className={tab === 'dispersion' ? '' : 'hidden'}>
+            <DispersionPanel ui={ui} />
           </div>
           <div className={tab === 'ejection' ? '' : 'hidden'}>
             <EjectionPanel ui={ui} onChange={onChange} design={design} />

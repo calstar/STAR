@@ -48,7 +48,8 @@ runs, and star-openrocket simulations.
 Results are kept small on purpose. Start from summaries; ask table_series / daq_series for a
 window of a few signals; table_plot / daq_plot to look at one; and take files (exports, parquet,
 .ork, .glb) as short-lived download links -- curl them, never ask for raw bytes. A slow call comes
-back as a job_id: poll job_status.
+back as a job_id: poll job_status. A landing dispersion or a wind fetch is star-openrocket's own
+job and comes back as an openrocket_job_id: poll openrocket_dispersion_status.
 """
 
 

@@ -35,6 +35,9 @@ COPY lib/stardesign-ui/ /build/lib/stardesign-ui/
 # Vite as @openrocket-web -> ../../openrocket-web/frontend/src. Its icons and font
 # are under src/assets and are bundled from there, so src/ is all it needs.
 COPY openrocket-web/frontend/src/ /build/openrocket-web/frontend/src/
+# The FAR satellite imagery under the dispersion map, imported as @far-imagery ->
+# ../physics/data/far_imagery (the backend's copy; there is one).
+COPY star-openrocket/physics/data/far_imagery/ /build/app/physics/data/far_imagery/
 COPY star-openrocket/frontend/ .
 RUN npm run build
 
